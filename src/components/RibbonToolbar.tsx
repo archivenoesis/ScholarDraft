@@ -1,4 +1,5 @@
 import React from 'react';
+import { PaperPartsMenu, type RemovedParts } from './PaperPartsMenu';
 import { Editor, useEditorState } from '@tiptap/react';
 import {
   Bold,
@@ -29,6 +30,7 @@ import {
 } from '../utils/shortcuts';
 
 interface RibbonToolbarProps {
+  removedParts: RemovedParts;
   editor: Editor | null;
   templateId: TemplateId;
   onInsertFigure: () => void;
@@ -58,6 +60,7 @@ const FONT_SIZES = ['8pt', '9pt', '10pt', '10.5pt', '11pt', '11.5pt', '12pt', '1
 const DEFAULT_SIZE = { ieee: '10pt', imrad: '11.5pt', slr: '10.5pt', apa: '12pt', blank: '11pt' };
 
 export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
+  removedParts,
   editor,
   templateId,
   onInsertFigure,
@@ -294,6 +297,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         className="flex flex-wrap items-center gap-1.5"
         onMouseDown={(e) => e.preventDefault()}
       >
+        <PaperPartsMenu editor={editor} removed={removedParts} />
         <div className="inline-flex rounded border border-slate-200 bg-white overflow-hidden">
           <button
             type="button"

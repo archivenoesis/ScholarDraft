@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor } from '@tiptap/react';
+import { rememberRemovedParts, type RemovedParts } from './components/PaperPartsMenu';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import Superscript from '@tiptap/extension-superscript';
@@ -71,6 +72,8 @@ import {
 import {
   analyzeDocument,
   formatAcademicFilename,
+  newReferenceId,
+  normalizeReferenceIds,
   sanitizeFilenameForDownload,
   TEMPLATE_METADATA,
 } from './utils/academicHelpers';
@@ -199,6 +202,7 @@ function loadInitialState(): {
 export default function App() {
   const [initialBoot] = useState(() => loadInitialState());
   const initialState = initialBoot.docState;
+  const startedFromTemplate = useRef(new URLSearchParams(window.location.search).get('template') === initialState.templateId);
 
   const [hasActivePaper, setHasActivePaper] = useState<boolean>(
     initialBoot.hasActivePaper
@@ -215,8 +219,11 @@ export default function App() {
   const [filenameMeta, setFilenameMeta] = useState<FilenameMeta>(
     initialState.filenameMeta
   );
-  const [references, setReferences] = useState<ReferenceItem[]>(
-    initialState.references
+  const [references, setReferences] = React.useReducer(
+    (prev: ReferenceItem[], update: React.SetStateAction<ReferenceItem[]>) =>
+      normalizeReferenceIds(typeof update === 'function' ? update(prev) : update),
+    initialState.references,
+    normalizeReferenceIds
   );
   const [editorJson, setEditorJson] = useState<Record<string, unknown>>(
     initialState.editorJson
@@ -241,7 +248,23 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('view') === 'overview';
   });
-  const [localPapersOpen, setLocalPapersOpen] = useState<boolean>(false);
+  const [projectDialog, setProjectDialog] = useState<'new' | 'recent' | null>(null);
+  const localPapersOpen = Boolean(projectDialog);
+  const projectInput = useRef<HTMLInputElement>(null);
+  const activeIdRef = useRef(activePaperId);
+  activeIdRef.current = activePaperId;
+  const bootId = useRef<string | null>(activePaperId);
+  // A template link starts a new project once. Reloads should resume the draft.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('template') === initialState.templateId) {
+      url.searchParams.delete('template');
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }, [initialState.templateId]);
+  const removedByProject = useRef(new Map<string, RemovedParts>());
+  if (!removedByProject.current.has(activePaperId)) removedByProject.current.set(activePaperId, new Map());
+  const removedParts = removedByProject.current.get(activePaperId)!;
   const [latexModalOpen, setLatexModalOpen] = useState<boolean>(false);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<DesktopUpdateStatus | null>(null);
@@ -311,13 +334,16 @@ export default function App() {
       ReferencesBlockNode,
       PaginationExtension,
     ],
-    content: initialState.editorJson,
+    content: editorJson,
     editorProps: {
       attributes: {
         class: 'paper-prose focus:outline-none',
       },
     },
-    onUpdate: ({ editor: ed }) => {
+    onUpdate: ({ editor: ed, transaction }) => {
+      if (!suppressNextUpdateRef.current && transaction.docChanged) {
+        rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
+      }
       if (suppressNextUpdateRef.current) {
         suppressNextUpdateRef.current = false;
       } else if (!hasActivePaperRef.current) {
@@ -368,7 +394,7 @@ export default function App() {
         setSelectedBlockId(null);
       }
     },
-  });
+  }, [activePaperId]); // New project, new editor and undo stack.
 
   const handleSelectBlock = useCallback((id: string | null) => {
     setSelectedBlockId(id);
@@ -595,8 +621,9 @@ export default function App() {
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     let cancelled = false;
+    if (activePaperId !== bootId.current) return;
     void loadLatestCrashRecovery().then((recovery) => {
-      if (cancelled || !recovery) return;
+      if (cancelled || !recovery || activeIdRef.current !== bootId.current) return;
       let cleared = false;
       try {
         cleared =
@@ -625,22 +652,13 @@ export default function App() {
         }
       }
 
-      const params =
-        typeof window !== 'undefined'
-          ? new URLSearchParams(window.location.search)
-          : null;
-      const tplParam = params?.get('template') as TemplateId | null;
-      const hasExplicitUrlTemplate = Boolean(
-        tplParam && ['blank', 'ieee', 'imrad', 'apa', 'slr'].includes(tplParam)
-      );
-
       const recoveryTime = new Date(recovery.updatedAt).getTime();
       const localTime = new Date(initialState.lastSavedAt).getTime();
       const missingLocal =
         !hasActivePaperRef.current || !localStorage.getItem(STORAGE_KEY);
 
       if (
-        !hasExplicitUrlTemplate &&
+        !startedFromTemplate.current &&
         recovery.activeDoc &&
         (missingLocal || recoveryTime > localTime + 500)
       ) {
@@ -745,23 +763,17 @@ export default function App() {
     mode: 'style-only' | 'load-blank' | 'load-sample'
   ) => {
     const meta = TEMPLATE_METADATA[nextId];
+    if (mode !== 'style-only') {
+      const bundle = buildTemplateBundle(nextId, mode === 'load-sample' ? 'sample' : 'blank');
+      loadParsedPaperState({ ...bundle, version: 1, paperSize: meta.defaultPaperSize,
+        citationStyle: meta.defaultCitationStyle, lastSavedAt: new Date().toISOString() });
+      return;
+    }
     setHasActivePaper(true);
     hasActivePaperRef.current = true;
     setTemplateId(nextId);
     setCitationStyle(meta.defaultCitationStyle);
     setPaperSize(meta.defaultPaperSize);
-
-    if (mode === 'load-blank' || mode === 'load-sample') {
-      const bundle = buildTemplateBundle(
-        nextId,
-        mode === 'load-sample' ? 'sample' : 'blank'
-      );
-      setFilenameMeta(bundle.filenameMeta);
-      setReferences(bundle.references);
-      setEditorJson(bundle.editorJson);
-      suppressNextUpdateRef.current = true;
-      editor?.commands.setContent(bundle.editorJson);
-    }
   };
 
   const handleSaveCustomTemplate = () => {
@@ -790,17 +802,8 @@ export default function App() {
     const raw = localStorage.getItem(CUSTOM_TEMPLATE_KEY);
     if (!raw) return;
     try {
-      const parsed = JSON.parse(raw) as PaperDocumentState;
-      setHasActivePaper(true);
-      hasActivePaperRef.current = true;
-      setTemplateId(parsed.templateId);
-      setPaperSize(parsed.paperSize);
-      setCitationStyle(parsed.citationStyle);
-      setFilenameMeta(parsed.filenameMeta);
-      setReferences(parsed.references);
-      setEditorJson(parsed.editorJson);
-      suppressNextUpdateRef.current = true;
-      editor?.commands.setContent(parsed.editorJson);
+      const parsed = validatePaperDocumentState(JSON.parse(raw));
+      if (parsed) loadParsedPaperState(parsed);
     } catch {
       // Ignore malformed custom template
     }
@@ -914,15 +917,15 @@ export default function App() {
   const handleAddReference = (ref: Omit<ReferenceItem, 'id'>) => {
     const newRef: ReferenceItem = {
       ...ref,
-      id: `ref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: newReferenceId(),
     };
     setReferences((prev) => [...prev, newRef]);
   };
 
   const handleAddReferencesBatch = (refs: Omit<ReferenceItem, 'id'>[]) => {
-    const newRefs: ReferenceItem[] = refs.map((r, idx) => ({
+    const newRefs: ReferenceItem[] = refs.map((r) => ({
       ...r,
-      id: `ref-${Date.now()}-${idx}`,
+      id: newReferenceId(),
     }));
     setReferences((prev) => [...prev, ...newRefs]);
   };
@@ -932,6 +935,7 @@ export default function App() {
   };
 
   const handleDeleteReference = (id: string) => {
+    setHighlightedRefId(current => current === id ? null : current);
     setReferences((prev) => prev.filter((r) => r.id !== id));
   };
 
@@ -1015,86 +1019,111 @@ export default function App() {
     exportToMarkdown(currentDocState);
   }, [currentDocState]);
 
-  const loadParsedPaperState = useCallback(
-    (
-      parsed: PaperDocumentState,
-      fileName?: string | null,
-      desktopPath?: string | null
-    ) => {
-      const newId = `paper-${Date.now()}`;
-      setHasActivePaper(true);
-      hasActivePaperRef.current = true;
-      try {
-        localStorage.removeItem(LIBRARY_CLEARED_KEY);
-      } catch {
-        // Ignore
-      }
-      setActivePaperId(newId);
-      setLinkedFileHandle(null);
-      setLinkedDesktopPath(desktopPath || null);
-      setLinkedFileName(fileName || null);
-      setTemplateId(parsed.templateId);
-      setPaperSize(parsed.paperSize);
-      setCitationStyle(parsed.citationStyle);
-      setFilenameMeta(parsed.filenameMeta);
-      setReferences(parsed.references);
-      setEditorJson(parsed.editorJson);
-      suppressNextUpdateRef.current = true;
-      editor?.commands.setContent(parsed.editorJson);
-      const nextAnalysis = analyzeDocument(
-        parsed.editorJson,
-        parsed.references,
-        parsed.templateId
-      );
-      const nextLibrary = upsertSavedPaper(newId, parsed, nextAnalysis.wordCount);
-      setSavedPapers(nextLibrary);
-      void saveCrashRecoverySnapshot({
-        activePaperId: newId,
-        activeDoc: parsed,
-        savedPapers: nextLibrary,
-        updatedAt: new Date().toISOString(),
-      });
-      setIsExitedScreen(false);
-      setShowOverviewPage(false);
-    },
-    [editor]
-  );
-
-  const handleImportJsonBackup = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const raw = JSON.parse(String(reader.result || ''));
-        const parsed = validatePaperDocumentState(raw);
-        if (parsed) {
-          loadParsedPaperState(parsed, file.name, null);
-        }
-      } catch {
-        // Ignore invalid JSON file
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const handleOpenFromDesktopDialog = useCallback(async () => {
-    const desktop = getDesktopBridge();
-    if (!desktop) {
-      setLocalPapersOpen(true);
+  // All project changes pass through the same checkpoint, including template
+  // loads. Keep the previous draft even when the 350 ms autosave is pending.
+  const loadParsedPaperState = useCallback((
+    parsed: PaperDocumentState,
+    fileName?: string | null,
+    desktopPath?: string | null,
+    existingId?: string,
+    handle?: FileSystemFileHandle,
+  ) => {
+    if (!editor || editor.isDestroyed) return;
+    try {
+      editor.schema.nodeFromJSON(parsed.editorJson).check();
+    } catch {
+      window.alert('This project contains unsupported or invalid paper content.');
       return;
     }
-    const res = await desktop.openPaper();
-    if (!res.cancelled && res.content) {
+    if (activePaperId === existingId) {
+      setIsExitedScreen(false);
+      setProjectDialog(null);
+      return;
+    }
+    if (hasActivePaperRef.current) {
+      const previous = { ...currentDocState, editorJson: editor.getJSON(), lastSavedAt: new Date().toISOString() };
       try {
-        const raw = JSON.parse(res.content);
-        const parsed = validatePaperDocumentState(raw);
-        if (parsed) {
-          loadParsedPaperState(parsed, res.fileName || null, res.filePath || null);
-        }
+        upsertSavedPaper(activePaperId, previous, analysis.wordCount, true);
       } catch {
-        // Ignore malformed JSON file
+        if (!window.confirm('This device could not store the current draft. Continue only if you already saved a project file. Switch projects anyway?')) return;
       }
     }
-  }, [loadParsedPaperState]);
+    const id = existingId ?? `paper-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    const state = { ...parsed, references: normalizeReferenceIds(parsed.references), lastSavedAt: new Date().toISOString() };
+    const count = analyzeDocument(state.editorJson, state.references, state.templateId).wordCount;
+    const library = upsertSavedPaper(id, state, count);
+    setSavedPapers(library);
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
+    bootId.current = null;
+    activeIdRef.current = id;
+    setActivePaperId(id);
+    setLinkedFileHandle(handle ?? null);
+    setLinkedDesktopPath(desktopPath ?? null);
+    setLinkedFileName(fileName ?? null);
+    setTemplateId(state.templateId);
+    setPaperSize(state.paperSize);
+    setCitationStyle(state.citationStyle);
+    setFilenameMeta(state.filenameMeta);
+    setReferences(state.references);
+    setEditorJson(state.editorJson);
+    setLastSavedAt(state.lastSavedAt);
+    setSelectedBlockId(null);
+    setHighlightedRefId(null);
+    setRefPaginationBreaks({});
+    setSaveFlash(false);
+    setProjectDialog(null);
+    setIsViewMode(false);
+    setIsExitedScreen(false);
+    setShowOverviewPage(false);
+    setFigureModal({ open: false });
+    setTableModal({ open: false });
+    setEquationModal({ open: false });
+    setLatexModalOpen(false);
+    try { localStorage.removeItem(LIBRARY_CLEARED_KEY); } catch { /* Storage unavailable */ }
+    void saveCrashRecoverySnapshot({ activePaperId: id, activeDoc: state, savedPapers: library,
+      customTemplate: readCustomTemplateSafe(), updatedAt: state.lastSavedAt });
+  }, [editor, activePaperId, currentDocState, analysis.wordCount]);
+
+  const openProjectContent = (text: string, name?: string, path?: string, handle?: FileSystemFileHandle) => {
+    try {
+      const parsed = validatePaperDocumentState(JSON.parse(text));
+      if (parsed) {
+        loadParsedPaperState(parsed, name, path, undefined, handle);
+        return;
+      }
+    } catch { /* Show one error for malformed and unrelated files. */ }
+    window.alert('Choose a valid ScholarDraft project (.scholardraft.json). Your current project is still open.');
+  };
+
+  const handleImportJsonBackup = async (file: File, handle?: FileSystemFileHandle) => {
+    try { openProjectContent(await file.text(), file.name, undefined, handle); }
+    catch { window.alert('Could not read that file. Your current project is still open.'); }
+  };
+
+  const handleOpenFile = async () => {
+    const desktop = getDesktopBridge();
+    if (desktop) {
+      const res = await desktop.openPaper();
+      if (res.cancelled) return;
+      if (res.error) return window.alert(res.error);
+      openProjectContent(res.content || '', res.fileName, res.filePath);
+      return;
+    }
+    const browser = window as Window & { showOpenFilePicker?: (options: object) => Promise<FileSystemFileHandle[]> };
+    if (window.self === window.top && browser.showOpenFilePicker) {
+      try {
+        const [file] = await browser.showOpenFilePicker({ types: [
+          { description: 'ScholarDraft project', accept: { 'application/json': ['.json'] } },
+        ] });
+        if (file) await handleImportJsonBackup(await file.getFile(), file);
+        return;
+      } catch (error) {
+        if ((error as Error).name === 'AbortError') return;
+      }
+    }
+    projectInput.current?.click();
+  };
 
   const triggerSaveFlash = useCallback(() => {
     setSaveFlash(true);
@@ -1129,7 +1158,8 @@ export default function App() {
     const nextLibrary = upsertSavedPaper(
       activePaperId,
       stateToSave,
-      analysis.wordCount
+      analysis.wordCount,
+      true
     );
     setSavedPapers(nextLibrary);
     await saveCrashRecoverySnapshot({
@@ -1140,7 +1170,9 @@ export default function App() {
       updatedAt: now,
     });
     if (linkedFileHandle || linkedDesktopPath) {
-      await writeHandleIfLinked(stateToSave, linkedFileHandle, linkedDesktopPath);
+      if (!await writeHandleIfLinked(stateToSave, linkedFileHandle, linkedDesktopPath)) {
+        throw new Error('The linked file could not be written.');
+      }
     }
     triggerSaveFlash();
   }, [
@@ -1159,60 +1191,26 @@ export default function App() {
   ]);
 
   const handleSaveAsCopy = () => {
-    const copyId = `paper-${Date.now()}`;
-    const now = new Date().toISOString();
-    const copyState: PaperDocumentState = {
-      version: 1,
-      templateId,
-      paperSize,
-      citationStyle,
-      filenameMeta,
-      editorJson,
-      references,
-      lastSavedAt: now,
-    };
-    setHasActivePaper(true);
-    hasActivePaperRef.current = true;
-    try {
-      localStorage.removeItem(LIBRARY_CLEARED_KEY);
-    } catch {
-      // Ignore
-    }
-    setActivePaperId(copyId);
-    setLinkedFileHandle(null);
-    setLinkedDesktopPath(null);
-    setLinkedFileName(null);
-    const nextLibrary = upsertSavedPaper(copyId, copyState, analysis.wordCount);
-    setSavedPapers(nextLibrary);
-    void saveCrashRecoverySnapshot({
-      activePaperId: copyId,
-      activeDoc: copyState,
-      savedPapers: nextLibrary,
-      customTemplate: readCustomTemplateSafe(),
-      updatedAt: now,
-    });
-    triggerSaveFlash();
+    const name = formatAcademicFilename(filenameMeta) + ' - Copy';
+    loadParsedPaperState({ ...currentDocState, editorJson: editor?.getJSON() ?? editorJson,
+      filenameMeta: { ...filenameMeta, customTitle: name, useAutoConvention: false } });
   };
 
-  const handleSaveToComputer = useCallback(
-    async (forceDialog = false) => {
+  const handleSaveToComputer = useCallback(async (forceDialog = false) => {
+    const state = { ...currentDocState, editorJson: editor?.getJSON() ?? editorJson, lastSavedAt: new Date().toISOString() };
+    try {
+      const result = await savePaperToDisk(state, linkedFileHandle, linkedDesktopPath, forceDialog);
+      if (result.cancelled || activeIdRef.current !== activePaperId) return;
       setHasActivePaper(true);
       hasActivePaperRef.current = true;
-      const result = await savePaperToDisk(
-        currentDocState,
-        linkedFileHandle,
-        linkedDesktopPath,
-        forceDialog
-      );
-      if (!result.cancelled) {
-        if (result.handle) setLinkedFileHandle(result.handle);
-        if (result.desktopPath) setLinkedDesktopPath(result.desktopPath);
-        if (result.fileName) setLinkedFileName(result.fileName);
-        triggerSaveFlash();
-      }
-    },
-    [currentDocState, linkedDesktopPath, linkedFileHandle, triggerSaveFlash]
-  );
+      setLinkedFileHandle(result.handle);
+      setLinkedDesktopPath(result.desktopPath ?? null);
+      setLinkedFileName(result.fileName);
+      triggerSaveFlash();
+    } catch (error) {
+      window.alert('Save failed. ' + (error as Error).message);
+    }
+  }, [activePaperId, currentDocState, editor, editorJson, linkedDesktopPath, linkedFileHandle, triggerSaveFlash]);
 
   const handleSaveAsDocx = useCallback(async () => {
     setIsExportingDocx(true);
@@ -1231,15 +1229,18 @@ export default function App() {
     const desktop = getDesktopBridge();
     if (!desktop) return;
     const unsubs = [
+      ...(['new', 'recent'] as const).map(mode =>
+        desktop.onMenuCommand(mode === 'new' ? 'scholardraft:menu-new' : 'scholardraft:menu-recent', () => {
+          setIsExitedScreen(false);
+          setShowOverviewPage(false);
+          setIsViewMode(false);
+          setProjectDialog(mode);
+        })),
       desktop.onMenuCommand('scholardraft:menu-open', () => {
-        void handleOpenFromDesktopDialog();
+        void handleOpenFile();
       }),
       desktop.onMenuCommand('scholardraft:menu-save', () => {
-        if (linkedDesktopPath) {
-          void handleQuickSaveLocal();
-        } else {
-          void handleSaveToComputer(false);
-        }
+        void handleSaveToComputer(false);
       }),
       desktop.onMenuCommand('scholardraft:menu-save-as', () => {
         void handleSaveToComputer(true);
@@ -1302,8 +1303,7 @@ export default function App() {
   }, [
     clearAllSelections,
     handleExportPdf,
-    handleOpenFromDesktopDialog,
-    handleQuickSaveLocal,
+    handleOpenFile,
     handleSaveAsDocx,
     handleSaveToComputer,
     linkedDesktopPath,
@@ -1311,30 +1311,12 @@ export default function App() {
   ]);
 
   const handleOpenSavedPaper = (entry: SavedPaperEntry) => {
-    const p = entry.docState;
-    setHasActivePaper(true);
-    hasActivePaperRef.current = true;
-    try {
-      localStorage.removeItem(LIBRARY_CLEARED_KEY);
-    } catch {
-      // Ignore
-    }
-    setActivePaperId(entry.id);
-    setLinkedFileHandle(null);
-    setLinkedDesktopPath(null);
-    setLinkedFileName(null);
-    setTemplateId(p.templateId);
-    setPaperSize(p.paperSize);
-    setCitationStyle(p.citationStyle);
-    setFilenameMeta(p.filenameMeta);
-    setReferences(p.references);
-    setEditorJson(p.editorJson);
-    suppressNextUpdateRef.current = true;
-    editor?.commands.setContent(p.editorJson);
-    setIsExitedScreen(false);
+    loadParsedPaperState(entry.docState, null, null, entry.id);
   };
 
   const handleDeleteSavedPaper = (id: string) => {
+    bootId.current = null;
+    removedByProject.current.delete(id);
     const next = deleteSavedPaper(id);
     setSavedPapers(next);
 
@@ -1375,8 +1357,7 @@ export default function App() {
       setFilenameMeta(blankBundle.filenameMeta);
       setReferences(blankBundle.references);
       setEditorJson(blankBundle.editorJson);
-      suppressNextUpdateRef.current = true;
-      editor?.commands.setContent(blankBundle.editorJson);
+      suppressNextUpdateRef.current = false;
     } else {
       void saveCrashRecoverySnapshot({
         activePaperId,
@@ -1388,56 +1369,18 @@ export default function App() {
     }
   };
 
-  const handleStartNewPaper = (nextTemplateId: TemplateId) => {
+  const handleStartNewPaper = (nextTemplateId: TemplateId, name = '') => {
     const meta = TEMPLATE_METADATA[nextTemplateId];
     const bundle = buildTemplateBundle(nextTemplateId, 'blank');
-    const newId = `paper-${Date.now()}`;
-    const now = new Date().toISOString();
-    const freshState: PaperDocumentState = {
-      version: 1,
-      templateId: nextTemplateId,
-      paperSize: meta.defaultPaperSize,
-      citationStyle: meta.defaultCitationStyle,
-      filenameMeta: bundle.filenameMeta,
-      editorJson: bundle.editorJson,
-      references: bundle.references,
-      lastSavedAt: now,
-    };
-    setHasActivePaper(true);
-    hasActivePaperRef.current = true;
-    try {
-      localStorage.removeItem(LIBRARY_CLEARED_KEY);
-    } catch {
-      // Ignore
-    }
-    setActivePaperId(newId);
-    setLinkedFileHandle(null);
-    setLinkedDesktopPath(null);
-    setLinkedFileName(null);
-    setTemplateId(freshState.templateId);
-    setPaperSize(freshState.paperSize);
-    setCitationStyle(freshState.citationStyle);
-    setFilenameMeta(freshState.filenameMeta);
-    setReferences(freshState.references);
-    setEditorJson(freshState.editorJson);
-    suppressNextUpdateRef.current = true;
-    editor?.commands.setContent(freshState.editorJson);
-    const nextAnalysis = analyzeDocument(
-      freshState.editorJson,
-      freshState.references,
-      freshState.templateId
-    );
-    const nextLibrary = upsertSavedPaper(newId, freshState, nextAnalysis.wordCount);
-    setSavedPapers(nextLibrary);
-    void saveCrashRecoverySnapshot({
-      activePaperId: newId,
-      activeDoc: freshState,
-      savedPapers: nextLibrary,
-      customTemplate: readCustomTemplateSafe(),
-      updatedAt: now,
+    const taken = new Set(savedPapers.map(entry => entry.filename));
+    const base = name || 'Untitled project';
+    let title = base;
+    for (let i = 2; taken.has(title); i++) title = base + ' ' + i;
+    loadParsedPaperState({
+      ...bundle, version: 1, paperSize: meta.defaultPaperSize,
+      citationStyle: meta.defaultCitationStyle, lastSavedAt: new Date().toISOString(),
+      filenameMeta: { ...bundle.filenameMeta, useAutoConvention: false, customTitle: title },
     });
-    setIsViewMode(false);
-    setIsExitedScreen(false);
   };
 
   const handleEnterViewMode = useCallback(() => {
@@ -1448,11 +1391,17 @@ export default function App() {
 
   const handleSaveAndExit = useCallback(async () => {
     clearAllSelections();
-    await handleQuickSaveLocal();
+    try {
+      await handleQuickSaveLocal();
+    } catch (error) {
+      window.alert('Unable to save and exit. Use Save As to keep a copy. ' + (error as Error).message);
+      return;
+    }
+    if (activeIdRef.current !== activePaperId) return;
     setIsViewMode(false);
-    setLocalPapersOpen(false);
+    setProjectDialog(null);
     setIsExitedScreen(true);
-  }, [clearAllSelections, handleQuickSaveLocal]);
+  }, [activePaperId, clearAllSelections, handleQuickSaveLocal]);
 
   // Unified OS-aware keyboard shortcuts (Mac vs Windows/Linux)
   useEffect(() => {
@@ -1487,7 +1436,7 @@ export default function App() {
         }
         if (localPapersOpen) {
           e.preventDefault();
-          setLocalPapersOpen(false);
+          setProjectDialog(null);
           return;
         }
         if (isViewMode) {
@@ -1499,6 +1448,11 @@ export default function App() {
         return;
       }
 
+      if (!anyModalOpen && !showOverviewPage && matchesShortcut(e, 'openPapers')) {
+        e.preventDefault();
+        void handleOpenFile();
+        return;
+      }
       if (anyModalOpen || showOverviewPage || isExitedScreen) {
         return;
       }
@@ -1511,7 +1465,7 @@ export default function App() {
         }
         if (matchesShortcut(e, 'saveLocal')) {
           e.preventDefault();
-          void handleQuickSaveLocal();
+          void handleSaveToComputer(false);
           return;
         }
         if (matchesShortcut(e, 'exportPdf')) {
@@ -1545,14 +1499,10 @@ export default function App() {
       }
       if (matchesShortcut(e, 'saveLocal')) {
         e.preventDefault();
-        void handleQuickSaveLocal();
+        void handleSaveToComputer(false);
         return;
       }
-      if (matchesShortcut(e, 'openPapers')) {
-        e.preventDefault();
-        setLocalPapersOpen(true);
-        return;
-      }
+
       if (matchesShortcut(e, 'exportPdf')) {
         e.preventDefault();
         void handleExportPdf();
@@ -1756,7 +1706,7 @@ export default function App() {
     handleExportMarkdown,
     handleExportPdf,
     handleOpenReferences,
-    handleQuickSaveLocal,
+    handleOpenFile,
     handleSaveAndExit,
     handleSaveToComputer,
     isExitedScreen,
@@ -1770,7 +1720,6 @@ export default function App() {
   ]);
 
   const handleImportLatexBlankPaper = (parsed: ParsedLatexDocument) => {
-    const newId = `paper-${Date.now()}`;
     const now = new Date().toISOString();
     const nextJson = {
       type: 'doc',
@@ -1796,38 +1745,7 @@ export default function App() {
       lastSavedAt: now,
     };
 
-    setHasActivePaper(true);
-    hasActivePaperRef.current = true;
-    try {
-      localStorage.removeItem(LIBRARY_CLEARED_KEY);
-    } catch {
-      // Ignore
-    }
-    setActivePaperId(newId);
-    setLinkedFileHandle(null);
-    setLinkedDesktopPath(null);
-    setLinkedFileName(null);
-    setTemplateId('blank');
-    setPaperSize('a4');
-    setCitationStyle('ieee');
-    setFilenameMeta(nextFilenameMeta);
-    setReferences(parsed.references);
-    setEditorJson(nextJson);
-    suppressNextUpdateRef.current = true;
-    editor?.commands.setContent(nextJson);
-    const nextAnalysis = analyzeDocument(nextJson, parsed.references, 'blank');
-    const nextLibrary = upsertSavedPaper(newId, freshState, nextAnalysis.wordCount);
-    setSavedPapers(nextLibrary);
-    void saveCrashRecoverySnapshot({
-      activePaperId: newId,
-      activeDoc: freshState,
-      savedPapers: nextLibrary,
-      customTemplate: readCustomTemplateSafe(),
-      updatedAt: now,
-    });
-    setIsViewMode(false);
-    setIsExitedScreen(false);
-    setShowOverviewPage(false);
+    loadParsedPaperState(freshState);
   };
 
   const handleInsertLatexIntoCurrent = (parsed: ParsedLatexDocument) => {
@@ -1902,6 +1820,12 @@ export default function App() {
 
   return (
     <PaperEditorProvider value={paperContextValue}>
+      <input hidden type="file" accept=".json,application/json" ref={projectInput}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void handleImportJsonBackup(file);
+        }} />
       {showOverviewPage ? (
         <LandingPage
           onOpenEditor={(tpl) => {
@@ -1925,13 +1849,12 @@ export default function App() {
           onViewPaper={handleEnterViewMode}
           onDownloadCurrentDocx={() => void handleSaveAsDocx()}
           onDownloadCurrentFile={() => downloadPaperFile(currentDocState)}
-          onOpenFromComputer={handleImportJsonBackup}
-          onOpenFromDesktop={() => void handleOpenFromDesktopDialog()}
+          onOpenFile={() => void handleOpenFile()}
           onOpenSavedPaper={handleOpenSavedPaper}
           onDownloadSavedDocx={(entry) => void exportToDocx(entry.docState)}
           onDownloadSavedPaper={(entry) => downloadPaperFile(entry.docState)}
           onDeleteSavedPaper={handleDeleteSavedPaper}
-          onStartNewPaper={handleStartNewPaper}
+          onStartNewPaper={() => setProjectDialog('new')}
           onOpenLatexImport={() => setLatexModalOpen(true)}
         />
       ) : (
@@ -1990,8 +1913,8 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => void handleQuickSaveLocal()}
-                data-tooltip="Save Locally"
+                onClick={() => void handleSaveToComputer(false)}
+                data-tooltip="Save project file"
                 data-shortcut={getShortcutLabel('saveLocal')}
                 data-tooltip-pos="bottom"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
@@ -2131,9 +2054,12 @@ export default function App() {
                 onSaveCustomTemplate={handleSaveCustomTemplate}
                 onLoadCustomTemplate={handleLoadCustomTemplate}
                 onTogglePaperSize={setPaperSize}
-                onOpenLocalPapers={() => setLocalPapersOpen(true)}
-                onQuickSaveLocal={() => void handleQuickSaveLocal()}
-                onSaveAsDocx={() => void handleSaveAsDocx()}
+                onOpenLocalPapers={() => setProjectDialog('recent')}
+                onNewProject={() => setProjectDialog('new')}
+                onOpenFile={() => void handleOpenFile()}
+                onSaveAs={() => void handleSaveToComputer(true)}
+                onDuplicate={handleSaveAsCopy}
+                linkedFileName={linkedFileName}
                 onEnterViewMode={handleEnterViewMode}
                 onSaveAndExit={() => void handleSaveAndExit()}
                 onSaveToComputer={() => void handleSaveToComputer(false)}
@@ -2149,6 +2075,7 @@ export default function App() {
 
               {/* Zone 2: Formatting Ribbon Toolbar */}
               <RibbonToolbar
+                removedParts={removedParts}
                 editor={editor}
                 templateId={templateId}
                 onInsertFigure={() => setFigureModal({ open: true })}
@@ -2214,29 +2141,7 @@ export default function App() {
           )}
 
           {/* Modals */}
-          <LocalPapersModal
-            isOpen={localPapersOpen}
-            activePaperId={activePaperId}
-            hasActivePaper={hasActivePaper}
-            currentTitle={currentTitle}
-            currentFilename={currentFilename}
-            linkedFileName={linkedFileName}
-            savedPapers={savedPapers}
-            onClose={() => setLocalPapersOpen(false)}
-            onSaveCurrent={() => void handleQuickSaveLocal()}
-            onSaveAsCopy={handleSaveAsCopy}
-            onSaveAsDocx={() => void handleSaveAsDocx()}
-            onSaveToComputer={() => void handleSaveToComputer(false)}
-            onOpenFromComputer={handleImportJsonBackup}
-            onOpenFromDesktop={() => void handleOpenFromDesktopDialog()}
-            onOpenSavedPaper={handleOpenSavedPaper}
-            onDownloadSavedDocx={(entry) => void exportToDocx(entry.docState)}
-            onDownloadSavedPaper={(entry) => downloadPaperFile(entry.docState)}
-            onDeleteSavedPaper={handleDeleteSavedPaper}
-            onStartNewPaper={handleStartNewPaper}
-            onOpenLatexImport={() => setLatexModalOpen(true)}
-            onSaveAndExit={() => void handleSaveAndExit()}
-          />
+
 
           {figureModal.open && figureModal.chartMode && (
             <React.Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-white/75">Loading chart editor…</div>}>
@@ -2280,6 +2185,18 @@ export default function App() {
         </div>
       )}
 
+      {projectDialog && (
+        <LocalPapersModal
+          mode={projectDialog}
+          activePaperId={activePaperId}
+          savedPapers={savedPapers}
+          onClose={() => setProjectDialog(null)}
+          onOpenSavedPaper={handleOpenSavedPaper}
+          onDeleteSavedPaper={handleDeleteSavedPaper}
+          onStartNewPaper={handleStartNewPaper}
+          onOpenFile={() => void handleOpenFile()}
+        />
+      )}
       <LatexImportModal
         isOpen={latexModalOpen}
         onClose={() => setLatexModalOpen(false)}

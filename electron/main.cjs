@@ -344,10 +344,20 @@ function createApplicationMenu(win) {
       label: 'File',
       submenu: [
         {
-          label: 'Open Paper from Computer...',
+          label: 'New Project...',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => sendCmd('scholardraft:menu-new'),
+        },
+        {
+          label: 'Open File...',
           accelerator: 'CmdOrCtrl+O',
           click: () => sendCmd('scholardraft:menu-open'),
         },
+        {
+          label: 'Recent Projects',
+          click: () => sendCmd('scholardraft:menu-recent'),
+        },
+        { type: 'separator' },
         {
           label: 'Save',
           accelerator: 'CmdOrCtrl+S',

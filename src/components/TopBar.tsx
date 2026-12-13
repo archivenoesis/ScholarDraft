@@ -14,7 +14,7 @@ import {
   Save,
   FolderOpen,
   LogOut,
-  HardDrive,
+  FilePlus2, Files, CopyPlus, SaveAll,
   MonitorDown,
   RefreshCw,
 } from 'lucide-react';
@@ -43,8 +43,11 @@ interface TopBarProps {
   onLoadCustomTemplate: () => void;
   onTogglePaperSize: (size: PaperSize) => void;
   onOpenLocalPapers: () => void;
-  onQuickSaveLocal: () => void;
-  onSaveAsDocx: () => void;
+  onNewProject: () => void;
+  onOpenFile: () => void;
+  onSaveAs: () => void;
+  onDuplicate: () => void;
+  linkedFileName: string | null;
   onEnterViewMode: () => void;
   onSaveAndExit: () => void;
   onSaveToComputer: () => void;
@@ -72,8 +75,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onLoadCustomTemplate,
   onTogglePaperSize,
   onOpenLocalPapers,
-  onQuickSaveLocal,
-  onSaveAsDocx,
+  onNewProject,
+  onOpenFile,
+  onSaveAs,
+  onDuplicate,
+  linkedFileName,
   onEnterViewMode,
   onSaveAndExit,
   onSaveToComputer,
@@ -88,20 +94,20 @@ export const TopBar: React.FC<TopBarProps> = ({
 }) => {
   const [showFilenameMenu, setShowFilenameMenu] = useState(false);
   const [showTemplateMenu, setShowTemplateMenu] = useState(false);
-  const [showSaveMenu, setShowSaveMenu] = useState(false);
+  const [showFileMenu, setShowFileMenu] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [savedTemplateFlash, setSavedTemplateFlash] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
 
   const anyMenuOpen =
-    showFilenameMenu || showTemplateMenu || showSaveMenu || showExportMenu;
+    showFilenameMenu || showTemplateMenu || showFileMenu || showExportMenu;
 
   useEffect(() => {
     if (!anyMenuOpen) return;
     const closeAll = () => {
       setShowFilenameMenu(false);
       setShowTemplateMenu(false);
-      setShowSaveMenu(false);
+      setShowFileMenu(false);
       setShowExportMenu(false);
     };
     const onMouseDown = (e: MouseEvent) => {
@@ -124,6 +130,17 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   const displayFilename = formatAcademicFilename(filenameMeta);
   const activeMeta = TEMPLATE_METADATA[templateId];
+  const actions = [
+    { label: 'New Project', Icon: FilePlus2, run: onNewProject },
+    { label: 'Open File…', Icon: FolderOpen, run: onOpenFile, shortcut: getShortcutLabel('openPapers') },
+    { label: 'Recent Projects', Icon: Files, run: onOpenLocalPapers },
+    { label: 'Save', Icon: Save, run: onSaveToComputer, shortcut: getShortcutLabel('saveLocal'), divider: true },
+    { label: 'Save As…', Icon: SaveAll, run: onSaveAs, shortcut: getShortcutLabel('saveProjectFile') },
+    { label: 'Duplicate Project', Icon: CopyPlus, run: onDuplicate },
+    { label: 'Save & Exit', Icon: LogOut, run: onSaveAndExit, divider: true, shortcut: getShortcutLabel('saveAndExit') },
+    ...(isDesktopApp() && onCheckForUpdates ? [{ label: 'Check for Updates', Icon: RefreshCw, run: onCheckForUpdates, shortcut: desktopVersion || '' }] : []),
+    { label: 'Desktop App & Releases', Icon: MonitorDown, run: onOpenDownloadsOverview },
+  ];
 
   return (
     <header
@@ -143,6 +160,36 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         <span className="h-5 w-px bg-slate-200 shrink-0" />
 
+        <div className="relative shrink-0">
+          <button type="button" aria-expanded={showFileMenu}
+            onClick={() => {
+              setShowFileMenu(v => !v);
+              setShowFilenameMenu(false);
+              setShowTemplateMenu(false);
+              setShowExportMenu(false);
+            }}
+            className="flex items-center gap-1 px-2 py-1.5 rounded text-xs font-semibold hover:bg-slate-200 aria-expanded:bg-blue-100">
+            File <ChevronDown size={13} />
+          </button>
+          {showFileMenu && (
+            <div className="absolute top-full mt-2 left-0 w-60 bg-white border border-slate-200 shadow-xl rounded-xl p-1.5 z-50 text-xs">
+              {actions.map(({ label, Icon, run, shortcut, divider }) => (
+                <React.Fragment key={label}>
+                  {divider && <hr className="my-1 border-slate-200" />}
+                  <button type="button" aria-label={label} className="flex items-center w-full px-3 py-2 gap-2.5 text-slate-800 rounded-md hover:bg-blue-50 hover:text-blue-900"
+                    onClick={() => { setShowFileMenu(false); run(); }}>
+                    <Icon size={15} className="text-blue-900" />{label}
+                    {shortcut && <span className="ml-auto text-[10px] text-slate-500">{shortcut}</span>}
+                  </button>
+                </React.Fragment>
+              ))}
+              <div className="truncate px-3 pt-2 pb-1 mt-1 border-t border-slate-200 text-[11px] text-slate-500" title={linkedFileName || undefined}>
+                {linkedFileName || 'Drafts autosave in Recent Projects'}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Document Title / Academic Filename Popover */}
         <div className="relative min-w-0">
           <button
@@ -150,7 +197,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => {
               setShowFilenameMenu((v) => !v);
               setShowTemplateMenu(false);
-              setShowSaveMenu(false);
+              setShowFileMenu(false);
               setShowExportMenu(false);
             }}
             className="flex items-center gap-1.5 px-2 py-1 rounded bg-white border border-slate-200 hover:border-slate-300 text-xs font-medium text-slate-800 max-w-[165px] xl:max-w-[220px] transition-colors"
@@ -283,7 +330,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => {
               setShowTemplateMenu((v) => !v);
               setShowFilenameMenu(false);
-              setShowSaveMenu(false);
+              setShowFileMenu(false);
               setShowExportMenu(false);
             }}
             data-tooltip="Switch Academic Paper Template"
@@ -349,7 +396,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                             : 'bg-white text-slate-800 border-slate-300 hover:border-blue-900'
                         }`}
                       >
-                        {isActive ? 'Reset Blank Template' : 'Use Blank Template'}
+                        New Project
                       </button>
                       <button
                         type="button"
@@ -443,172 +490,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      {/* Right: Local Save/Open, View Paper, Export & Save/Exit Controls */}
       <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onOpenLocalPapers}
-          data-tooltip="Open Saved Papers & Files"
-          data-shortcut={getShortcutLabel('openPapers')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 whitespace-nowrap shrink-0"
-        >
-          <FolderOpen className="w-3.5 h-3.5 text-amber-700" />
-          <span className="hidden md:inline">Open</span>
+        <button type="button" onClick={onSaveToComputer} data-tooltip="Save project file" data-shortcut={getShortcutLabel('saveLocal')}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium text-white bg-blue-900 hover:bg-blue-800">
+          {saveFlash ? <Check size={14} /> : <Save size={14} />}
+          {saveFlash ? 'Saved' : 'Save'}
         </button>
-
-        {/* Split Save Button: Browser Save + Word/Google Docs (.docx) */}
-        <div className="relative inline-flex rounded border border-slate-200 bg-white">
-          <button
-            type="button"
-            onClick={onQuickSaveLocal}
-            data-tooltip="Save Paper Locally"
-            data-shortcut={getShortcutLabel('saveLocal')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-l text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              saveFlash
-                ? 'bg-emerald-50 text-emerald-800'
-                : 'text-slate-700 hover:bg-slate-100'
-            }`}
-          >
-            {saveFlash ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-emerald-700" />
-                <span>Saved</span>
-              </>
-            ) : (
-              <>
-                <Save className="w-3.5 h-3.5 text-blue-900" />
-                <span>Save</span>
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowSaveMenu((v) => !v);
-              setShowFilenameMenu(false);
-              setShowTemplateMenu(false);
-              setShowExportMenu(false);
-            }}
-            data-tooltip="More Save Options (.docx / Project File)"
-            aria-label="More Save Options"
-            className="px-1.5 py-1.5 rounded-r border-l border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-          >
-            <ChevronDown className="w-3 h-3" />
-          </button>
-
-          {showSaveMenu && (
-            <div className="absolute right-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-lg shadow-xl p-1.5 z-50 space-y-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSaveMenu(false);
-                  onQuickSaveLocal();
-                }}
-                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded text-left hover:bg-slate-100"
-              >
-                <Save className="w-3.5 h-3.5 text-blue-900 mt-0.5 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-900">
-                    <span>Save Locally</span>
-                    <kbd className="px-1 py-0.5 text-[10px] font-mono-tabular bg-slate-100 border border-slate-200 rounded text-slate-600">
-                      {getShortcutLabel('saveLocal')}
-                    </kbd>
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Instant auto-reopen on this device
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSaveMenu(false);
-                  onSaveAsDocx();
-                }}
-                disabled={isExportingDocx}
-                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded text-left hover:bg-blue-50/70 disabled:opacity-50"
-              >
-                <FileDown className="w-3.5 h-3.5 text-blue-900 mt-0.5 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-blue-950">
-                    <span>Save as Word (.docx)</span>
-                    <kbd className="px-1 py-0.5 text-[10px] font-mono-tabular bg-slate-100 border border-slate-200 rounded text-slate-600">
-                      {getShortcutLabel('exportDocx')}
-                    </kbd>
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Edit in Microsoft Word or Google Docs
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSaveMenu(false);
-                  onSaveToComputer();
-                }}
-                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded text-left hover:bg-slate-100"
-              >
-                <HardDrive className="w-3.5 h-3.5 text-emerald-700 mt-0.5 shrink-0" />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-900">
-                    <span>Save Project (.scholardraft.json)</span>
-                    <kbd className="px-1 py-0.5 text-[10px] font-mono-tabular bg-slate-100 border border-slate-200 rounded text-slate-600">
-                      {getShortcutLabel('saveProjectFile')}
-                    </kbd>
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Save directly to your device drive
-                  </div>
-                </div>
-              </button>
-
-              <div className="my-1 border-t border-slate-100" />
-
-              {isDesktopApp() && onCheckForUpdates && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowSaveMenu(false);
-                    onCheckForUpdates();
-                  }}
-                  className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded text-left hover:bg-slate-100"
-                >
-                  <RefreshCw className="w-3.5 h-3.5 text-blue-900 mt-0.5 shrink-0" />
-                  <div>
-                    <div className="text-xs font-medium text-slate-900">
-                      Check for Updates...
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {desktopVersion ? `Installed v${desktopVersion}` : 'Auto-update via GitHub Releases'}
-                    </div>
-                  </div>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSaveMenu(false);
-                  onOpenDownloadsOverview();
-                }}
-                className="w-full flex items-start gap-2.5 px-2.5 py-2 rounded text-left hover:bg-slate-100"
-              >
-                <MonitorDown className="w-3.5 h-3.5 text-slate-700 mt-0.5 shrink-0" />
-                <div>
-                  <div className="text-xs font-medium text-slate-900">
-                    Desktop App &amp; Release Info
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Windows, macOS &amp; Linux installers
-                  </div>
-                </div>
-              </button>
-            </div>
-          )}
-        </div>
 
         <button
           type="button"
@@ -631,7 +518,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               setShowExportMenu((v) => !v);
               setShowFilenameMenu(false);
               setShowTemplateMenu(false);
-              setShowSaveMenu(false);
+              setShowFileMenu(false);
             }}
             data-tooltip="Export Paper (PDF, Word, Markdown)"
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 whitespace-nowrap shrink-0"
@@ -692,48 +579,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                   {getShortcutLabel('exportMarkdown')}
                 </kbd>
               </button>
-              <div className="my-1 border-t border-slate-100" />
-              <button
-                type="button"
-                onClick={() => {
-                  setShowExportMenu(false);
-                  onSaveToComputer();
-                }}
-                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded text-xs text-slate-800 hover:bg-slate-100 text-left"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <HardDrive className="w-3.5 h-3.5 text-emerald-700" />
-                  <span>Save Project (.json)</span>
-                </span>
-                <kbd className="px-1 py-0.5 text-[10px] font-mono-tabular bg-slate-100 border border-slate-200 rounded text-slate-600">
-                  {getShortcutLabel('saveProjectFile')}
-                </kbd>
-              </button>
             </div>
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onExportPdf}
-          data-tooltip="Print / Export PDF"
-          data-shortcut={getShortcutLabel('exportPdf')}
-          className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium text-white bg-blue-900 hover:bg-blue-800 whitespace-nowrap shrink-0 shadow-2xs"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>PDF</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onSaveAndExit}
-          data-tooltip="Save & Exit Paper"
-          data-shortcut={getShortcutLabel('saveAndExit')}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium text-slate-700 bg-slate-200/70 hover:bg-slate-200 whitespace-nowrap shrink-0"
-        >
-          <LogOut className="w-3.5 h-3.5" />
-          <span className="hidden xl:inline">Save &amp; Exit</span>
-        </button>
 
         <button
           type="button"

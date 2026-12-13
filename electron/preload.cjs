@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('scholarDesktop', {
   installUpdate: () => ipcRenderer.invoke('scholardraft:install-update'),
   onMenuCommand: (channel, handler) => {
     const allowed = [
+      'scholardraft:menu-new',
+      'scholardraft:menu-recent',
       'scholardraft:menu-open',
       'scholardraft:menu-save',
       'scholardraft:menu-save-as',

@@ -99,7 +99,8 @@ export function mergeSavedPapers(
 export function upsertSavedPaper(
   paperId: string,
   docState: PaperDocumentState,
-  wordCount: number
+  wordCount: number,
+  requireWrite = false
 ): SavedPaperEntry[] {
   const existing = loadSavedPapers();
   const filename = formatAcademicFilename(docState.filenameMeta);
@@ -120,7 +121,8 @@ export function upsertSavedPaper(
 
   const withoutCurrent = existing.filter((e) => e.id !== paperId);
   const next = [entry, ...withoutCurrent];
-  persistSavedPapers(next);
+  if (requireWrite) localStorage.setItem(LOCAL_LIBRARY_KEY, JSON.stringify(next));
+  else persistSavedPapers(next);
   return next;
 }
 
@@ -185,6 +187,7 @@ export async function savePaperToDisk(
         fileName: res.fileName || suggestedName,
       };
     }
+    throw new Error(res.error || 'The project file could not be saved.');
   }
 
   // 2. Native File System Access API in top-level browser contexts
@@ -216,7 +219,7 @@ export async function savePaperToDisk(
         types: [
           {
             description: 'ScholarDraft Paper File',
-            accept: { 'application/json': ['.scholardraft.json', '.json'] },
+            accept: { 'application/json': ['.json'] },
           },
         ],
       });
@@ -228,7 +231,7 @@ export async function savePaperToDisk(
       if ((err as Error)?.name === 'AbortError') {
         return { handle: null, fileName: '', cancelled: true };
       }
-      // Fall back to standard download on SecurityError or unsupported environments
+      if ((err as Error)?.name !== 'SecurityError') throw err;
     }
   }
 
@@ -268,7 +271,8 @@ export function validatePaperDocumentState(
 ): PaperDocumentState | null {
   if (!raw || typeof raw !== 'object') return null;
   const candidate = raw as Partial<PaperDocumentState>;
-  if (!candidate.editorJson || !candidate.templateId) return null;
+  if (candidate.editorJson?.type !== 'doc' || !Array.isArray(candidate.editorJson.content) ||
+      !candidate.templateId || !['ieee', 'apa', 'imrad', 'slr', 'blank'].includes(candidate.templateId)) return null;
   return {
     version: candidate.version || 1,
     templateId: candidate.templateId,

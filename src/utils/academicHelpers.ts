@@ -124,6 +124,28 @@ export function sanitizeFilenameForDownload(name: string): string {
   return name.replace(/[<>:"/\\|?*]+/g, '_').trim() || 'Academic_Paper';
 }
 
+export function newReferenceId(): string {
+  // Also works when Live Server is accessed over a non-secure LAN address.
+  return 'ref-' + crypto.getRandomValues(new Uint32Array(4)).join('-');
+}
+
+// Both the bibliography and sidebar key rows by ID. Existing citations resolve
+// to the first match, so preserve that ID and repair only the ambiguous rows.
+export function normalizeReferenceIds(refs: ReferenceItem[]): ReferenceItem[] {
+  const reserved = new Set(refs.map(ref => ref.id));
+  const seen = new Set<string>();
+  let serial = 0;
+  return refs.map(ref => {
+    if (typeof ref.id === 'string' && ref.id.trim() && !seen.has(ref.id)) {
+      seen.add(ref.id);
+      return ref;
+    }
+    let id: string;
+    do { id = `ref-recovered-${++serial}`; } while (reserved.has(id));
+    return { ...ref, id };
+  });
+}
+
 export function formatInlineCitation(
   refIds: string[],
   references: ReferenceItem[],

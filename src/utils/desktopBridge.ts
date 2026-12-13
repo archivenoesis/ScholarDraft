@@ -71,6 +71,8 @@ export interface ScholarDesktopAPI {
   installUpdate: () => Promise<boolean>;
   onMenuCommand: (
     channel:
+      | 'scholardraft:menu-new'
+      | 'scholardraft:menu-recent'
       | 'scholardraft:menu-open'
       | 'scholardraft:menu-save'
       | 'scholardraft:menu-save-as'

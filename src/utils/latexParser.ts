@@ -4,7 +4,7 @@ import {
   PaperHeaderData,
   ReferenceItem,
 } from '../types/paper';
-import { parseBibtexEntries } from './academicHelpers';
+import { newReferenceId, parseBibtexEntries } from './academicHelpers';
 
 export interface LatexParseStats {
   sections: number;
@@ -1573,7 +1573,7 @@ function parseBibliography(rawBib: string): {
     const rawBody = (parts[i + 1] || '').trim();
     if (!key) continue;
     const clean = cleanPlainLatexText(rawBody);
-    const id = `ref-latex-${Date.now()}-${references.length + 1}`;
+    const id = newReferenceId();
     refKeyMap.set(key, id);
 
     const yearMatch = clean.match(/\b(19\d{2}|20\d{2})\b/);
@@ -1648,7 +1648,7 @@ function parseEmbeddedBibtex(rawBibtex: string): {
     const key = headerMatch[2].trim();
     const parsed = parseBibtexEntries(`@${entry}`);
     if (parsed.length > 0) {
-      const id = `ref-bib-${Date.now()}-${references.length + 1}`;
+      const id = newReferenceId();
       refKeyMap.set(key, id);
       references.push({
         ...parsed[0],

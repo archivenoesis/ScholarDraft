@@ -190,3 +190,61 @@ test('charts, table styles and text formatting survive editing and export', asyn
   assert.match(await input.inputValue(), /24\.1 ± 1\.8/);
   assert.deepEqual(errors, []);
 });
+
+test('each trash click removes exactly one reference even when saved IDs collide', async t => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('https://**/*', route => route.abort());
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => { if (/same key/i.test(m.text())) errors.push(m.text()); });
+  const url = server.resolvedUrls.local[0];
+  await page.addInitScript(() => {
+    const key = 'scholardraft_active_doc_v4';
+    if (localStorage.getItem(key)) return;
+    const references = ['a', 'b', 'c', 'a', 'b', '', '', 'ref-recovered-1'].map((id, index) => ({
+      id, authors: 'Smith', title: 'Study ' + index, year: '2025', type: 'journal', venue: '', details: '',
+    }));
+    localStorage.setItem(key, JSON.stringify({
+      version: 1, lastSavedAt: new Date().toISOString(), references, citationStyle: 'ieee',
+      templateId: 'ieee', paperSize: 'a4', filenameMeta: { customTitle: 'Test', useAutoConvention: false },
+      editorJson: { type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'citationNode', attrs: { refIds: ['a', 'c'] } }] },
+        { type: 'referencesBlock' },
+      ] },
+    }));
+  });
+  const cards = page.locator('[id^="ref-card-"]');
+  const entries = page.locator('[data-ref-item-idx]');
+  const titles = Array.from({ length: 8 }, (_, i) => 'Study ' + i);
+  async function checkRows() {
+    assert.equal(await cards.count(), titles.length);
+    assert.equal(await entries.count(), titles.length);
+    const ids = await cards.evaluateAll(nodes => nodes.map(n => n.id));
+    assert.equal(new Set(ids).size, titles.length);
+    for (const list of [cards, entries]) {
+      assert.deepEqual((await list.allTextContents()).map(s => s.match(/Study \d+/)?.[0]), titles);
+    }
+    return ids;
+  }
+  await page.goto(url);
+  await page.getByText('References (8)', { exact: true }).click();
+  let ids = await checkRows();
+  assert.equal(ids[0], 'ref-card-a');
+  assert.equal(ids[7], 'ref-card-ref-recovered-1');
+  for (const index of [1, 2, 3, 3]) {
+    await cards.nth(index).getByRole('button', { name: 'Delete Reference' }).click();
+    titles.splice(index, 1);
+    ids.splice(index, 1);
+    assert.deepEqual(await checkRows(), ids);
+  }
+  assert.equal(await page.locator('.node-citationNode').innerText(), '[1, 2]');
+  await page.reload();
+  await page.getByText('References (4)', { exact: true }).click();
+  assert.deepEqual(await checkRows(), ids);
+  assert.deepEqual(errors, []);
+});
