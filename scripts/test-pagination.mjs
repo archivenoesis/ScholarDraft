@@ -85,10 +85,80 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   }
 
   await page.locator('[data-page-card]').nth(1).waitFor();
+  async function checkPaperEdges() {
+    const sheet = page.locator('.paper-sheet');
+    const state = () => sheet.evaluate(el => {
+      const { selection } = el.querySelector('.paper-prose').editor.state;
+      return [el.closest('main').scrollTop, selection.from, selection.to];
+    });
+    const first = page.locator('[data-page-card]').first();
+    const second = page.locator('[data-page-card]').nth(1);
+    await sheet.locator('.paper-prose > p').first().click({ position: { x: 24, y: 6 } });
+    await sheet.evaluate(el => { el.closest('main').scrollTop = 0; });
+    const { x, y, width } = await first.boundingBox();
+    const checkClick = async (label, left, top) => {
+      const before = await state();
+      await page.mouse.click(left, top);
+      // TipTap schedules focus and scrolling on the next animation frame.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const after = await state();
+      assert.equal(after[0], before[0], label + ' should not scroll');
+      if (label === 'Between pages') assert.deepEqual(after, before, label);
+    };
+    await checkClick('Left margin', x + 5, y + 250);
+    await checkClick('Right margin', x + width - 5, y + 250);
+    await checkClick('Top edge', x + width / 2, y + 5);
+    await second.evaluate(el => {
+      const main = el.closest('main');
+      main.scrollTop += el.getBoundingClientRect().top - main.getBoundingClientRect().top - 230;
+    });
+    const box = await first.boundingBox();
+    const bottom = box.y + box.height;
+    const next = (await second.boundingBox()).y;
+    await checkClick('Bottom margin', x + width / 3, bottom - 10);
+    await checkClick('Between pages', x + width / 3, (bottom + next) / 2);
+    await checkClick('Next page top margin', x + width / 3, next + 10);
+    await checkClick('Next page side', x + 6, next + 150);
+    // Aim at a wrapped line in each column and check the actual browser caret.
+    await sheet.evaluate(el => { el.closest('main').scrollTop = 0; });
+    for (const right of [false, true]) {
+      const line = await sheet.evaluate((el, right) => {
+        const paper = el.getBoundingClientRect();
+        const frame = el.closest('main').getBoundingClientRect();
+        const range = document.createRange();
+        for (const p of el.querySelectorAll('.paper-prose > p')) {
+          range.selectNodeContents(p);
+          const lines = [...range.getClientRects()].filter(r =>
+            r.top > frame.top && r.bottom < frame.bottom && r.width > paper.width * 0.34 &&
+            (r.left > paper.left + paper.width / 2) === right);
+          if (lines.length > 1) {
+            const rect = lines[1];
+            return { y: (rect.top + rect.bottom) / 2, x: right ? rect.right : rect.left };
+          }
+        }
+      }, right);
+      assert.ok(line, 'Found a visible line in the target column');
+      await checkClick('Line edge', right ? x + width - 5 : x + 5, line.y);
+      const caret = await sheet.evaluate((el, right) => {
+        const sel = window.getSelection();
+        // A collapsed range at a soft wrap can report the previous line's
+        // end. Measure the character immediately inside the clicked line.
+        const range = sel.getRangeAt(0).cloneRange();
+        if (right) range.setStart(sel.focusNode, sel.focusOffset - 1);
+        else range.setEnd(sel.focusNode, sel.focusOffset + 1);
+        const r = range.getBoundingClientRect();
+        return { x: right ? r.right : r.left, y: (r.top + r.bottom) / 2, focused: document.activeElement === el.querySelector('.paper-prose') };
+      }, right);
+      assert.ok(caret.focused && Math.abs(line.y - caret.y) < 4 && Math.abs(line.x - caret.x) < 6,
+        JSON.stringify({ right, line, caret }));
+    }
+  }
   await checkLayout('A4');
+  await checkPaperEdges();
   await page.getByRole('button', { name: 'Letter', exact: true }).click();
   await page.getByLabel('Paper Zoom Percentage').fill('75');
   const letterPages = await checkLayout('Letter at 75%');
+  await checkPaperEdges();
   assert.equal(await page.locator('[data-ref-item-idx]').count(), 15);
   await page.getByText('View Paper', { exact: true }).click();
   await checkLayout('Preview');
@@ -134,5 +204,21 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   }
   await chart.evaluate(image => image.decode());
   await checkLayout('After full-width image load');
+
+  await page.goto(server.resolvedUrls.local[0] + '?template=blank');
+  const paper = page.locator('[data-page-card]').first();
+  const paragraph = prose.locator(':scope > p').first();
+  await paragraph.waitFor();
+  const edges = await paper.boundingBox();
+  const row = await paragraph.boundingBox();
+  const y = row.y + row.height / 2;
+  await page.mouse.click(edges.x + 5, y);
+  await page.keyboard.type('middle');
+  assert.equal(await paragraph.textContent(), 'middle');
+  await page.mouse.click(edges.x + 5, y);
+  await page.keyboard.type('left ');
+  await page.mouse.click(edges.x + edges.width - 5, y);
+  await page.keyboard.type(' right');
+  assert.equal(await paragraph.textContent(), 'left middle right');
   assert.deepEqual(exceptions, []);
 });

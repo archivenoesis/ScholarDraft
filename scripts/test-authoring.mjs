@@ -24,11 +24,32 @@ test('charts, table styles and text formatting survive editing and export', asyn
 
   await button('Insert Chart').click();
   const input = dialog.getByLabel('Chart data');
-  const canvas = dialog.locator('canvas');
+  const canvas = dialog.getByRole('img', { name: 'Chart preview' });
+  const selected = async name => assert.equal(await button(name, dialog).getAttribute('aria-pressed'), 'true', name);
+  await selected('Minimal');
+  const originalData = await input.inputValue();
   for (const name of ['Column', 'Bar', 'Stacked', 'Line', 'Area', 'Scatter', 'Pie', 'Doughnut']) {
     await button(name, dialog).click();
+    const renders = new Set();
+    for (const style of ['Minimal', 'Classic', 'Outline', 'Gradient', 'Hatched', 'Midnight']) {
+      await button(style, dialog).click();
+      const fingerprint = await canvas.evaluate(c => {
+        // Compare downscaled pixels without transferring full PNGs from Chrome.
+        const sample = document.createElement('canvas');
+        sample.width = 64;
+        sample.height = 38;
+        sample.getContext('2d').drawImage(c, 0, 0, 64, 38);
+        return sample.toDataURL();
+      });
+      renders.add(fingerprint);
+    }
+    assert.equal(renders.size, 6, name + ' renders six distinct designs');
+    await selected(name);
+    assert.equal(await input.inputValue(), originalData);
     assert.ok(await canvas.evaluate(c => c.width === 2040 && c.toDataURL().length > 20000), name);
   }
+  await selected('Midnight');
+  await dialog.getByRole('button', { name: /^orchid$/i }).click();
   await input.fill('Group,Score\nA,-1\nB,2');
   assert.match(await dialog.getByRole('alert').textContent(), /nonnegative/);
   await button('Line', dialog).click();
@@ -43,6 +64,13 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await button('Insert Chart', dialog).click();
   const figure = editor.locator('figure[data-chart-type]');
   await figure.waitFor();
+  const corner = await figure.locator('img').evaluate(async img => {
+    await img.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+  });
+  assert.deepEqual(corner, [16, 28, 51, 255], 'Midnight background is in the figure image');
   assert.deepEqual(await types(), [...original.slice(0, 2), 'academicFigure', ...original.slice(2)]);
 
   // Reopen from local storage without the new-template query string.
@@ -50,9 +78,24 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await page.goto(server.resolvedUrls.local[0]);
   await figure.dblclick();
   assert.equal(await input.inputValue(), data);
+  await selected('Midnight');
+  await selected('Line');
+  assert.equal(await dialog.getByRole('button', { name: /^orchid$/i }).getAttribute('aria-pressed'), 'true');
+  await button('Gradient', dialog).click();
+  await selected('Line');
   await button('Scatter', dialog).click();
+  await selected('Gradient');
   await button('Update Chart', dialog).click();
   assert.equal(await figure.getAttribute('data-chart-type'), 'scatter');
+  // Legacy charts omitted style. Keep their original design on first edit.
+  await editor.evaluate(el => {
+    const doc = el.editor.getJSON();
+    delete doc.content[2].attrs.chart.style;
+    el.editor.commands.setContent(doc);
+  });
+  await figure.dblclick();
+  await selected('Classic');
+  await button('Update Chart', dialog).click();
   await button('Insert Table').click();
   await page.getByRole('button', { name: /Column Heatmap/ }).click();
   await button('Insert Table', page.locator('form')).click();
@@ -130,6 +173,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await button('Stacked', dialog).click();
   assert.match(await dialog.getByRole('alert').textContent(), /error bars/);
   await button('Bar', dialog).click();
+  await button('Hatched', dialog).click();
   await button('Insert Chart', dialog).click();
   await figure.locator('img').evaluate(img => img.decode());
   await page.waitForFunction(() => {
@@ -141,6 +185,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   const editBox = await button('Edit Chart').boundingBox();
   assert.ok(Math.abs(chartBox.y - editBox.y) < 50, 'Chart controls stay with the figure');
   await button('Edit Chart').click();
+  await selected('Hatched');
   assert.equal(await dialog.getByLabel('Value series').inputValue(), '0');
   assert.match(await input.inputValue(), /24\.1 ± 1\.8/);
   assert.deepEqual(errors, []);

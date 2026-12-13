@@ -2,12 +2,7 @@ import Papa from 'papaparse';
 import type { ChartConfiguration, Plugin } from 'chart.js';
 import type { AcademicTableData, ChartSpec } from '../types/paper';
 import { buildHeaderGrid, getHeaderColCount, parseMeasurement } from './tableHelpers';
-
-export const palettes = {
-  journal: ['#214b86', '#148478', '#ca601f', '#824886', '#8a7320', '#9f334a'],
-  contrast: ['#004488', '#bb5566', '#dda329', '#28785b', '#70378e', '#2786a0'],
-  mono: ['#171e29', '#6a7280', '#adb3bc', '#414954', '#8c939b', '#cbd0d5'],
-};
+import { chartAppearance } from './chartStyles';
 
 export function initialChart(table?: AcademicTableData): ChartSpec {
   let data = 'Week,Control,Treatment\n1,22,24\n2,28,35\n3,32,43\n4,39,55\n5,43,62';
@@ -20,7 +15,7 @@ export function initialChart(table?: AcademicTableData): ChartSpec {
     });
     data = Papa.unparse([header, ...table.rows], { newline: '\n' });
   }
-  return { kind: 'bar', data, palette: 'journal', xLabel: '', yLabel: '', series: -1 };
+  return { kind: 'bar', style: 'minimal', data, palette: 'journal', xLabel: '', yLabel: '', series: -1 };
 }
 
 export function readChartData(data: string) {
@@ -105,16 +100,14 @@ function errorBars(series: ReturnType<typeof measurements>[], horizontal: boolea
   };
 }
 
-export function chartConfig(spec: ChartSpec, data: Data): ChartConfiguration {
+export function chartConfig(spec: ChartSpec, data: Data, mini = false): ChartConfiguration {
   const { labels, category } = data;
   const { kind } = spec;
   const horizontal = kind === 'horizontal';
   const stacked = kind === 'stacked';
   const scatter = kind === 'scatter';
   const circular = kind === 'pie' || kind === 'doughnut';
-  const line = kind === 'line' || kind === 'area';
-  const colors = palettes[spec.palette] ?? palettes.journal;
-  const color = (i: number) => colors[i % colors.length];
+  const look = chartAppearance(spec, mini);
   const selected = data.series[spec.series] ?? (circular ? data.series[0] : null);
   const series = (selected ? [selected] : data.series).map(measurements);
   const chosen = series[0];
@@ -136,51 +129,51 @@ export function chartConfig(spec: ChartSpec, data: Data): ChartConfiguration {
       });
     }
   }
-  const font = { family: 'Arial, sans-serif', size: 19 };
+  const { font, ink } = look;
   const axis = (title: string, categorical: boolean) => ({
-    title: { text: title, display: Boolean(title), color: '#142336', font: { ...font, size: 21 } },
+    display: !mini,
+    title: { text: title, display: Boolean(title), color: ink, font: { ...font, size: 21 } },
     stacked,
     beginAtZero: !scatter && !categorical,
-    grid: { display: !categorical, color: '#dbe1e9' },
-    ticks: { font, color: '#27384c', maxTicksLimit: 10, maxRotation: 40 },
+    border: look.axisBorder,
+    grid: { display: !categorical && spec.style !== 'outline', color: look.gridColor },
+    ticks: { font, color: look.axisColor, maxTicksLimit: 10, maxRotation: 40 },
+    ...(scatter ? { grace: mini ? '15%' : '6%' } : {}),
   });
   const groupLabel = spec.xLabel.trim() || x?.name || category;
   const valueLabel = spec.yLabel.trim() || (series.length === 1 ? series[0].name : '');
 
   return {
-    type: circular ? kind : scatter ? 'scatter' : line ? 'line' : 'bar',
-    plugins: hasErrors ? [errorBars(series, horizontal)] : [],
+    type: circular || scatter ? kind : kind === 'line' || kind === 'area' ? 'line' : 'bar',
+    plugins: hasErrors ? [look.paint, errorBars(series, horizontal)] : [look.paint],
     data: {
       labels: scatter ? undefined : labels,
       datasets: circular ? [{
         label: chosen.name, data: chosen.values,
-        backgroundColor: labels.map((_, i) => color(i)), borderColor: '#ffffff', borderWidth: 2,
+        ...look.sliceStyle(labels),
       }] : series.map(({ name, values }, i) => ({
         label: name,
         data: x ? values.map((y, r) => ({ x: x.values[r], y })) : values,
-        borderColor: color(i),
-        backgroundColor: kind === 'area' ? color(i) + '30' : color(i),
-        borderWidth: line ? 3 : 1,
-        borderDash: line && i % 2 ? [9, 5] : [],
-        fill: kind === 'area',
-        pointStyle: ['circle', 'rectRot', 'triangle', 'rect'][i % 4] as 'circle' | 'rectRot' | 'triangle' | 'rect',
-        pointRadius: values.length > 70 ? (scatter ? 3 : 0) : 5,
-        pointBackgroundColor: color(i),
+        ...look.seriesStyle(i, values.length),
       })),
     },
     options: {
       animation: false,
       responsive: false,
-      devicePixelRatio: 3,
+      devicePixelRatio: mini ? 2 : 3,
       events: [],
-      layout: { padding: 12 },
+      layout: { padding: mini ? 4 : 12 },
       indexAxis: horizontal ? 'y' : 'x',
       plugins: {
-        title: { display: circular, text: chosen.name, font, color: '#17263a' },
+        title: { display: !mini && circular, text: chosen.name, font, color: ink },
         legend: {
-          display: circular || series.length > 1,
-          position: circular ? 'right' : 'bottom',
-          labels: { color: '#17263a', font, padding: 16, usePointStyle: true, boxHeight: 14, pointStyleWidth: 14 },
+          display: !mini && (circular || series.length > 1),
+          position: circular ? 'right' : look.legendAbove ? 'top' : 'bottom',
+          align: look.legendAbove && !circular ? 'end' : 'center',
+          labels: {
+            color: ink, font, padding: 16, usePointStyle: true, boxHeight: 14, pointStyleWidth: 14,
+            pointStyle: !scatter && look.legendAbove ? 'rectRounded' : undefined,
+          },
         },
         tooltip: { enabled: false },
       },

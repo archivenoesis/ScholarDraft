@@ -37,13 +37,15 @@ export interface TableMergeRegion {
 export type FigureWidthMode = '50%' | '100%' | 'full';
 
 export type ChartKind = 'bar' | 'horizontal' | 'stacked' | 'line' | 'area' | 'scatter' | 'pie' | 'doughnut';
+export type ChartStyle = 'classic' | 'minimal' | 'outline' | 'gradient' | 'hatched' | 'midnight';
 
 export interface ChartSpec {
   kind: ChartKind;
+  style?: ChartStyle;
   data: string;
   xLabel: string;
   yLabel: string;
-  palette: 'journal' | 'contrast' | 'mono';
+  palette: 'journal' | 'contrast' | 'mono' | 'lagoon' | 'orchid' | 'clay';
   series: number; // Zero-based value column, or -1 for all series.
 }
 

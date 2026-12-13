@@ -16,6 +16,7 @@ GitHub Pages and the desktop app use their own build commands. The generated pre
 ## Charts, tables and fonts
 
 - Choose **Insert Chart** to paste spreadsheet cells or import CSV or TSV. Put headings in the first row, labels in the first column and measurements in the other columns. Scatter plots need numeric X values. Choose a single series when columns use different units.
+- Pick a **Chart style** to change the appearance while keeping the chart type and data. Try **Hatched** with the **Mono** palette for print or **Midnight** for a dark slide. The thumbnails follow the selected type and palette. New charts start with **Minimal** and earlier charts open in **Classic**.
 - Use values such as `24.1 ± 1.8` to draw symmetric error bars on column, bar, line, area or scatter charts. Describe what the uncertainty represents in the figure caption.
 - Select a table and choose **Chart** to copy its current data into a new figure. Later table edits leave the figure unchanged. Double-click a chart to edit its data or design. ScholarDraft retains the data in the saved paper. PDF and Word exports include the rendered image.
 - **Insert Table** shows ten designs. **Column Heatmap** compares numeric values within each column, skipping the row labels in the first column. Higher values get darker fills. The table toolbar lets you switch designs after insertion.

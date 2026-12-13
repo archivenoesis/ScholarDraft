@@ -4,8 +4,9 @@ import {
   ChartArea, ChartBar, ChartColumn, ChartColumnStacked, ChartLine, ChartNoAxesCombined,
   ChartPie, ChartScatter, Donut, Download, Upload, X,
 } from 'lucide-react';
-import type { AcademicFigureData, AcademicTableData, ChartSpec, FigureWidthMode } from '../../types/paper';
-import { chartConfig, initialChart, palettes, readChartData } from '../../utils/chartHelpers';
+import type { AcademicFigureData, AcademicTableData, ChartSpec, ChartStyle, FigureWidthMode } from '../../types/paper';
+import { chartConfig, initialChart, readChartData } from '../../utils/chartHelpers';
+import { chartStyles, palettes } from '../../utils/chartStyles';
 
 const types = [
   ['bar', 'Column', ChartColumn], ['horizontal', 'Bar', ChartBar],
@@ -16,6 +17,21 @@ const types = [
 const field = 'mt-1 block w-full rounded-md border border-slate-300 px-2.5 py-2 text-xs font-normal bg-white outline-none focus:border-blue-800 focus:ring-2 focus:ring-blue-100';
 type Figure = Omit<AcademicFigureData, 'id'>;
 
+// Keep samples comparable and inexpensive even when editing a large spreadsheet.
+const sample = { ...initialChart(), data: 'X,A,B\n1,5,2\n2,8,4\n3,6,3\n4,10,7' };
+const sampleData = readChartData(sample.data);
+
+function StyleSample({ kind, palette, style }: Required<Pick<ChartSpec, 'kind' | 'palette' | 'style'>>) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const config = chartConfig({ ...sample, kind, palette, style }, sampleData, true);
+    const chart = new Chart(ref.current!, config);
+    return () => chart.destroy();
+  }, [kind, palette, style]);
+
+  return <canvas ref={ref} width="84" height="44" aria-hidden="true" className="!w-full !h-auto max-w-[90px] rounded" />;
+}
+
 interface Props {
   initial?: Figure;
   table?: AcademicTableData;
@@ -24,7 +40,9 @@ interface Props {
 }
 
 export default function ChartModal({ initial, table, onConfirm, onClose }: Props) {
-  const [spec, setSpec] = useState<ChartSpec>(() => initial?.chart ?? initialChart(table));
+  const [spec, setSpec] = useState<ChartSpec>(() => initial?.chart
+    ? { style: 'classic', ...initial.chart }
+    : initialChart(table));
   const [width, setWidth] = useState<FigureWidthMode>(initial?.widthMode ?? (table?.span === 'full' ? 'full' : '100%'));
   const [caption, setCaption] = useState(initial?.caption ?? table?.title ?? '');
   const [alt, setAlt] = useState(initial?.alt ?? '');
@@ -61,17 +79,7 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
     return () => chart.destroy();
   }, [preview]);
 
-  const image = () => {
-    const source = canvas.current!;
-    const output = document.createElement('canvas');
-    output.width = source.width;
-    output.height = source.height;
-    const ctx = output.getContext('2d')!;
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, output.width, output.height);
-    ctx.drawImage(source, 0, 0);
-    return output.toDataURL('image/png');
-  };
+  const image = () => canvas.current!.toDataURL('image/png');
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!preview.config || fileError) return;
@@ -93,7 +101,7 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
           <button type="button" aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-slate-100"><X size={17} /></button>
         </header>
         <div className="min-h-0 overflow-y-auto">
-          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 px-5 py-3 border-b border-slate-200">
+          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 px-5 py-2 border-b border-slate-200">
             {types.map(([kind, label, Icon]) => (
               <button type="button" key={kind} aria-pressed={kind === spec.kind}
                 onClick={() => update({ kind })}
@@ -104,7 +112,7 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
             ))}
           </div>
           <div className="grid md:grid-cols-[40%_60%] text-xs font-medium">
-            <section className="space-y-4 p-5 border-r border-slate-200">
+            <section className="space-y-4 px-5 py-4 border-r border-slate-200">
               <div>
                 <div className="flex justify-between items-center mb-2">
                   <label htmlFor="chart-data" className="font-semibold">Chart data</label>
@@ -119,7 +127,7 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
                     <Upload size={13} /> Import CSV / TSV
                   </button>
                 </div>
-                <textarea id="chart-data" rows={5} wrap="off" spellCheck={false}
+                <textarea id="chart-data" rows={6} wrap="off" spellCheck={false}
                   className="block w-full resize-y border border-slate-300 rounded-md bg-slate-50 p-3 font-mono text-[13px] leading-6 font-normal outline-none focus:border-blue-800 focus:ring-2 focus:ring-blue-100"
                   value={spec.data} onChange={event => changeData(event.target.value)} />
                 <p className="mt-2 text-[11px] font-normal leading-relaxed text-slate-600">
@@ -144,20 +152,21 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
                   </label>
                   <label>{spec.kind === 'horizontal' ? 'X axis' : 'Y axis'}
                     <input className={field} value={spec.yLabel}
-                      placeholder={parsed.data?.series.length === 1 ? parsed.data.series[0].name : 'Measure (unit)'}
+                      placeholder={parsed.data?.series[selectedSeries]?.name ??
+                        (parsed.data?.series.length === 1 ? parsed.data.series[0].name : 'Measure (unit)')}
                       onChange={e => update({ yLabel: e.target.value })} />
                   </label>
                 </div>
               )}
               <fieldset>
-                <legend className="mb-1.5">Color palette</legend>
+                <legend className="mb-2 font-semibold">Color palette</legend>
                 <div className="grid grid-cols-3 gap-2">
                   {(Object.keys(palettes) as ChartSpec['palette'][]).map(key => (
                     <button type="button" key={key} aria-pressed={key === spec.palette}
                       onClick={() => update({ palette: key })}
-                      className={`rounded-md border p-2 capitalize text-[11px] ${key === spec.palette ? 'border-blue-800 bg-blue-50' : 'border-slate-200 hover:bg-slate-50'}`}>
-                      <span className="flex mb-1.5 overflow-hidden rounded-sm">
-                        {palettes[key].slice(0, 4).map(color => <span key={color} className="h-2 flex-1" style={{ backgroundColor: color }} />)}
+                      className={`rounded-md border p-2 capitalize text-[11px] ${key === spec.palette ? 'border-blue-800 bg-blue-50 text-blue-900' : 'border-slate-200 hover:bg-slate-50'}`}>
+                      <span className="flex mb-1.5 gap-0.5 overflow-hidden rounded-sm">
+                        {palettes[key].map(color => <span key={color} className="h-2.5 flex-1" style={{ backgroundColor: color }} />)}
                       </span>
                       {key}
                     </button>
@@ -165,12 +174,26 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
                 </div>
               </fieldset>
             </section>
-            <section className="bg-slate-50 p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold">Figure preview</span>
-                {parsed.data && <span className="text-[11px] text-slate-500">{parsed.data.labels.length} rows · {parsed.data.series.length} series</span>}
-              </div>
-              <div className="relative flex items-center justify-center aspect-[680/404] bg-white rounded-md border border-slate-200 shadow-sm">
+            <section className="min-w-0 bg-slate-50 px-5 py-4 space-y-3">
+              <fieldset>
+                <legend className="mb-2 flex items-center justify-between w-full font-semibold">
+                  Chart style
+                  {parsed.data && <span className="text-[11px] font-normal text-slate-500">{parsed.data.labels.length} rows · {selectedSeries < 0 ? parsed.data.series.length : 1} series</span>}
+                </legend>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  {(Object.keys(chartStyles) as ChartStyle[]).map(style => (
+                    <button key={style} type="button" aria-pressed={spec.style === style}
+                      onClick={() => update({ style })}
+                      className={`flex flex-col items-center gap-1 px-1 py-1.5 rounded-lg border text-[11px] transition-colors ${spec.style === style
+                        ? 'bg-blue-50 border-blue-800 ring-1 ring-blue-800 text-blue-900 font-semibold'
+                        : 'bg-white border-slate-200 text-slate-600 hover:text-blue-900 hover:border-blue-400'}`}>
+                      <StyleSample kind={spec.kind} palette={spec.palette} style={style} />
+                      {chartStyles[style]}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <div className="relative flex items-center justify-center aspect-[680/404] overflow-hidden bg-white rounded-md border border-slate-200 shadow-sm">
                 <canvas ref={canvas} width="680" height="404" aria-label="Chart preview" role="img"
                   className={`!w-full !h-auto ${preview.error || fileError ? 'invisible' : ''}`} />
                 {(preview.error || fileError) && <p role="alert" className="absolute px-8 text-center text-amber-800 leading-5">{fileError || preview.error}</p>}

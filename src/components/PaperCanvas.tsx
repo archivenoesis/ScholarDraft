@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Editor, EditorContent } from '@tiptap/react';
+import { TextSelection } from '@tiptap/pm/state';
 import { Upload } from 'lucide-react';
 import { RefPaginationPlan } from '../context/PaperContext';
 import {
@@ -32,6 +33,56 @@ function clampZoom(value: number): number {
 
 // 1mm = 3.7795275591px at 96dpi
 const MM_TO_PX = 3.7795275591;
+
+// A paragraph can wrap across columns or pages. Use the individual painted
+// lines, since a block's bounding box can cover both columns and the page gap.
+function placeMarginCaret(editor: Editor, x: number, y: number, page: DOMRect, viewport: DOMRect) {
+  const { view } = editor;
+  const root = view.dom;
+  const doc = root.ownerDocument;
+  const middle = page.left + page.width / 2;
+  const columns = getComputedStyle(root).columnCount === '2';
+  const range = doc.createRange();
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  let best: { rect: DOMRect; field: HTMLElement | null; dy: number; dx: number } | undefined;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    // An empty paragraph (including a new blank paper) has only a trailing BR.
+    const blank = node.nodeName === 'BR' && node.parentElement?.childNodes.length === 1;
+    if (!blank && (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim())) continue;
+    const parent = node.parentElement;
+    if (!parent?.isContentEditable) continue;
+    const host = parent.closest<HTMLElement>('[contenteditable="true"]');
+    const field = host === root ? null : host;
+    range.selectNodeContents(node);
+    for (const rect of blank ? parent.getClientRects() : range.getClientRects()) {
+      const cy = (rect.top + rect.bottom) / 2;
+      if (!rect.width || cy < page.top || cy > page.bottom || cy < viewport.top || cy > viewport.bottom) continue;
+      if (columns && !parent.closest('.span-all') &&
+          (x < middle ? rect.left >= middle : rect.right <= middle)) continue;
+      const dy = Math.abs(cy - y);
+      const dx = Math.max(rect.left - x, x - rect.right, 0);
+      if (!best || dy < best.dy - 1 || (Math.abs(dy - best.dy) <= 1 && dx < best.dx)) {
+        best = { rect, field, dy, dx };
+      }
+    }
+  }
+  if (!best) return;
+  const { rect, field } = best;
+  const left = Math.max(rect.left + 0.25, Math.min(x, rect.right - 0.25));
+  const top = (rect.top + rect.bottom) / 2;
+  if (field) {
+    // Title and abstract have independent contenteditable selections.
+    const caret = doc.caretPositionFromPoint?.(left, top);
+    if (!caret || !field.contains(caret.offsetNode)) return;
+    field.focus({ preventScroll: true });
+    doc.getSelection()?.collapse(caret.offsetNode, caret.offset);
+    return;
+  }
+  const hit = view.posAtCoords({ left, top });
+  if (!hit || !view.state.doc.resolve(hit.pos).parent.inlineContent) return;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, hit.pos)));
+  view.focus();
+}
 
 export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   editor,
@@ -450,6 +501,24 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     }
   };
 
+  const handlePaperMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isViewMode || e.button !== 0 || !editor || editor.isDestroyed) return;
+    const target = e.target as HTMLElement;
+    const background = target === e.currentTarget || target.closest('[data-page-card]');
+    if (!background && !target.matches('.paper-prose, [data-pagination-spacer]')) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = rect.width / pageWidthPx;
+    const localY = (e.clientY - rect.top) / ratio;
+    const pageY = localY % pageStridePx;
+    if (!background && pageY >= marginTopPx && pageY < pageHeightPx - marginBottomPx) return;
+    e.preventDefault();
+    e.stopPropagation();
+    onClearBlockSelection?.();
+    if (pageY >= pageHeightPx || !mainRef.current) return;
+    const page = new DOMRect(rect.left, rect.top + (localY - pageY) * ratio, rect.width, pageHeightPx * ratio);
+    placeMarginCaret(editor, e.clientX, e.clientY, page, mainRef.current.getBoundingClientRect());
+  };
+
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLElement>) => {
     if (isViewMode) return;
     const target = e.target as HTMLElement | null;
@@ -498,18 +567,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       >
         <div
           ref={sheetRef}
-          onClick={(e) => {
-            if (isViewMode || !editor || editor.isDestroyed) return;
-            const sel = window.getSelection();
-            const target = e.target as HTMLElement | null;
-            if (
-              target &&
-              target.closest('[data-page-card="true"]') &&
-              (!sel || sel.isCollapsed)
-            ) {
-              editor.commands.focus('end');
-            }
-          }}
+          onMouseDownCapture={handlePaperMouseDown}
           className={`paper-sheet paper-template-${templateId} ${
             isViewMode ? 'paper-view-mode' : ''
           } origin-top-left`}
