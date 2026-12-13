@@ -8,11 +8,19 @@ interface PaperCanvasProps {
   templateId: TemplateId;
   paperSize: PaperSize;
   zoom: number;
+  onChangeZoom?: (nextZoom: number) => void;
   isViewMode?: boolean;
   onPageCountChange: (pages: number) => void;
   onDropImageFile: (file: File) => void;
   onClearSelection: () => void;
   onClearBlockSelection?: () => void;
+}
+
+const MIN_ZOOM = 50;
+const MAX_ZOOM = 200;
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
 }
 
 // 1mm = 3.7795275591px at 96dpi
@@ -23,14 +31,27 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   templateId,
   paperSize,
   zoom,
+  onChangeZoom,
   isViewMode = false,
   onPageCountChange,
   onDropImageFile,
   onClearSelection,
   onClearBlockSelection,
 }) => {
+  const mainRef = useRef<HTMLElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+
+  const zoomRef = useRef(zoom);
+  const visualZoomRef = useRef(zoom);
+  const targetZoomRef = useRef(zoom);
+  const anchorPointRef = useRef<{ x: number; y: number } | null>(null);
+  const isGestureAnimatingRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+  const commitTimerRef = useRef<number | null>(null);
+  const onChangeZoomRef = useRef(onChangeZoom);
+
   const [sheetHeightPx, setSheetHeightPx] = useState(1123);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -48,6 +69,21 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const marginH = `${marginHMm}mm`;
 
   const pageCount = Math.max(1, Math.ceil((sheetHeightPx - 12) / pageHeightPx));
+  const baseWidthPx = pageWidthPx;
+  const baseHeightPx = Math.max(pageCount * pageHeightPx, sheetHeightPx);
+  const baseDimsRef = useRef({ width: baseWidthPx, height: baseHeightPx });
+  baseDimsRef.current = { width: baseWidthPx, height: baseHeightPx };
+
+  zoomRef.current = zoom;
+  onChangeZoomRef.current = onChangeZoom;
+
+  useEffect(() => {
+    // Sync external zoom changes (buttons, slider, keyboard shortcuts) when not mid-gesture
+    if (!isGestureAnimatingRef.current) {
+      visualZoomRef.current = zoom;
+      targetZoomRef.current = zoom;
+    }
+  }, [zoom]);
 
   useEffect(() => {
     onPageCountChange(pageCount);
@@ -72,6 +108,212 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     ro.observe(sheetEl);
     return () => ro.disconnect();
   }, [pageHeightPx, marginTopMm, marginBottomMm, templateId, paperSize]);
+
+  useEffect(() => {
+    const container = mainRef.current;
+    if (!container) return;
+
+    const applyDomZoom = (nextZoom: number, prevZoom: number) => {
+      const wrapperEl = wrapperRef.current;
+      const sheetEl = sheetRef.current;
+      if (!wrapperEl || !sheetEl) return;
+
+      const { width: bw, height: bh } = baseDimsRef.current;
+      const prevScale = prevZoom / 100;
+      const nextScale = nextZoom / 100;
+
+      wrapperEl.style.width = `${(bw * nextScale).toFixed(2)}px`;
+      wrapperEl.style.height = `${(bh * nextScale).toFixed(2)}px`;
+      sheetEl.style.transform = nextScale === 1 ? 'none' : `scale(${nextScale})`;
+
+      const anchor = anchorPointRef.current;
+      if (anchor && prevScale > 0 && nextScale !== prevScale) {
+        const ratio = nextScale / prevScale;
+        const rect = container.getBoundingClientRect();
+        const offsetY = anchor.y - rect.top;
+        const contentY = container.scrollTop + offsetY;
+        container.scrollTop = Math.max(0, contentY * ratio - offsetY);
+
+        if (container.scrollWidth > container.clientWidth) {
+          const offsetX = anchor.x - rect.left;
+          const contentX = container.scrollLeft + offsetX;
+          container.scrollLeft = Math.max(0, contentX * ratio - offsetX);
+        }
+      }
+    };
+
+    const commitFinalZoom = () => {
+      const finalZoom = clampZoom(Math.round(targetZoomRef.current));
+      const prev = visualZoomRef.current;
+      visualZoomRef.current = finalZoom;
+      targetZoomRef.current = finalZoom;
+      applyDomZoom(finalZoom, prev);
+      if (sheetRef.current) {
+        sheetRef.current.style.willChange = 'auto';
+      }
+      isGestureAnimatingRef.current = false;
+      if (finalZoom !== zoomRef.current) {
+        zoomRef.current = finalZoom;
+        onChangeZoomRef.current?.(finalZoom);
+      }
+    };
+
+    const scheduleCommitZoom = (delayMs: number) => {
+      if (commitTimerRef.current !== null) {
+        window.clearTimeout(commitTimerRef.current);
+      }
+      commitTimerRef.current = window.setTimeout(() => {
+        commitTimerRef.current = null;
+        if (rafIdRef.current === null) {
+          commitFinalZoom();
+        } else {
+          scheduleCommitZoom(60);
+        }
+      }, delayMs);
+    };
+
+    let lastTime = 0;
+    let activeSmoothing = 0.75;
+    const stepAnimation = (now: number) => {
+      const dt = lastTime ? Math.min(32, now - lastTime) : 16.67;
+      lastTime = now;
+
+      const current = visualZoomRef.current;
+      const target = targetZoomRef.current;
+      const diff = target - current;
+
+      if (Math.abs(diff) < 0.08) {
+        if (current !== target) {
+          visualZoomRef.current = target;
+          applyDomZoom(target, current);
+        }
+        rafIdRef.current = null;
+        lastTime = 0;
+        return;
+      }
+
+      // Frame-rate independent exponential smoothing
+      const factor = 1 - Math.pow(activeSmoothing, dt / 16.67);
+      const next = current + diff * factor;
+      visualZoomRef.current = next;
+      applyDomZoom(next, current);
+      rafIdRef.current = requestAnimationFrame(stepAnimation);
+    };
+
+    const driveZoomTo = (
+      nextTarget: number,
+      anchor: { x: number; y: number } | null,
+      isContinuousPinch = false
+    ) => {
+      const clamped = clampZoom(nextTarget);
+      targetZoomRef.current = clamped;
+      anchorPointRef.current = anchor;
+      isGestureAnimatingRef.current = true;
+      activeSmoothing = isContinuousPinch ? 0.35 : 0.75;
+      if (sheetRef.current) {
+        sheetRef.current.style.willChange = 'transform';
+      }
+
+      if (rafIdRef.current === null) {
+        lastTime = 0;
+        rafIdRef.current = requestAnimationFrame(stepAnimation);
+      }
+
+      scheduleCommitZoom(isContinuousPinch ? 110 : 140);
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 32;
+      else if (e.deltaMode === 2) dy *= 400;
+      if (dy === 0) return;
+
+      const anchor = { x: e.clientX, y: e.clientY };
+      const isTrackpadPinch = e.deltaMode === 0 && Math.abs(dy) < 50;
+
+      if (isTrackpadPinch) {
+        const next = targetZoomRef.current * Math.exp(-dy * 0.01);
+        driveZoomTo(next, anchor, true);
+      } else {
+        // Mouse wheel (Ctrl/Cmd + Wheel): smooth eased step per notch
+        const notches = Math.max(-2.5, Math.min(2.5, -dy / 100));
+        const next = targetZoomRef.current + notches * 12;
+        driveZoomTo(next, anchor, false);
+      }
+    };
+
+    // macOS Safari trackpad pinch gestures
+    let gestureStartZoom = zoomRef.current;
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault();
+      gestureStartZoom = visualZoomRef.current;
+    };
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault();
+      const ge = e as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (typeof ge.scale === 'number') {
+        const anchor =
+          typeof ge.clientX === 'number' && typeof ge.clientY === 'number'
+            ? { x: ge.clientX, y: ge.clientY }
+            : null;
+        driveZoomTo(gestureStartZoom * ge.scale, anchor, true);
+      }
+    };
+    const handleGestureEnd = (e: Event) => {
+      e.preventDefault();
+    };
+
+    // 2-finger touchscreen pinch gestures
+    let touchStartDist = 0;
+    let touchStartZoom = zoomRef.current;
+    const getTouchDist = (t1: Touch, t2: Touch) =>
+      Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        touchStartDist = getTouchDist(e.touches[0], e.touches[1]);
+        touchStartZoom = visualZoomRef.current;
+      }
+    };
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && touchStartDist > 0) {
+        e.preventDefault();
+        const dist = getTouchDist(e.touches[0], e.touches[1]);
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        driveZoomTo(touchStartZoom * (dist / touchStartDist), { x: midX, y: midY }, true);
+      }
+    };
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        touchStartDist = 0;
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    container.addEventListener('gesturestart', handleGestureStart, { passive: false });
+    container.addEventListener('gesturechange', handleGestureChange, { passive: false });
+    container.addEventListener('gestureend', handleGestureEnd, { passive: false });
+    container.addEventListener('touchstart', handleTouchStart, { passive: true });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd, { passive: true });
+
+    return () => {
+      if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
+      if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current);
+      container.removeEventListener('wheel', handleWheel);
+      container.removeEventListener('gesturestart', handleGestureStart);
+      container.removeEventListener('gesturechange', handleGestureChange);
+      container.removeEventListener('gestureend', handleGestureEnd);
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+    };
+  }, []);
 
   const scale = zoom / 100;
 
@@ -107,6 +349,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
 
   return (
     <main
+      ref={mainRef}
       onMouseDown={handleCanvasMouseDown}
       onDragOver={isViewMode ? undefined : handleDragOver}
       onDragLeave={isViewMode ? undefined : () => setIsDraggingFile(false)}
@@ -129,10 +372,11 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
 
       {/* Zoom outer sizing box */}
       <div
-        className="paper-zoom-wrapper relative shrink-0 transition-transform duration-100 ease-out"
+        ref={wrapperRef}
+        className="paper-zoom-wrapper relative shrink-0"
         style={{
-          width: `${Math.round(pageWidthPx * scale)}px`,
-          height: `${Math.round(Math.max(pageCount * pageHeightPx, sheetHeightPx) * scale)}px`,
+          width: `${Math.round(baseWidthPx * scale)}px`,
+          height: `${Math.round(baseHeightPx * scale)}px`,
         }}
       >
         <div
@@ -151,7 +395,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
             width: `${pageWidthMm}mm`,
             minHeight: `${pageCount * pageHeightMm}mm`,
             padding: `${marginTop} ${marginH} ${marginBottom} ${marginH}`,
-            transform: `scale(${scale})`,
+            transform: scale === 1 ? undefined : `scale(${scale})`,
           }}
         >
           {/* Subtle Page Margin Corner Guides */}

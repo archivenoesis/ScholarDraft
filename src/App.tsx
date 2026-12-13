@@ -1217,10 +1217,10 @@ export default function App() {
         void handleExportPdf();
       }),
       desktop.onMenuCommand('scholardraft:menu-zoom-in', () => {
-        setZoom((z) => Math.min(150, z + 10));
+        setZoom((z) => Math.min(200, z + 10));
       }),
       desktop.onMenuCommand('scholardraft:menu-zoom-out', () => {
-        setZoom((z) => Math.max(75, z - 10));
+        setZoom((z) => Math.max(50, z - 10));
       }),
       desktop.onMenuCommand('scholardraft:menu-zoom-reset', () => {
         setZoom(100);
@@ -1487,12 +1487,12 @@ export default function App() {
         }
         if (matchesShortcut(e, 'zoomIn')) {
           e.preventDefault();
-          setZoom((z) => Math.min(150, z + 10));
+          setZoom((z) => Math.min(200, z + 10));
           return;
         }
         if (matchesShortcut(e, 'zoomOut')) {
           e.preventDefault();
-          setZoom((z) => Math.max(75, z - 10));
+          setZoom((z) => Math.max(50, z - 10));
           return;
         }
         if (matchesShortcut(e, 'zoomReset')) {
@@ -1562,12 +1562,12 @@ export default function App() {
       }
       if (matchesShortcut(e, 'zoomIn')) {
         e.preventDefault();
-        setZoom((z) => Math.min(150, z + 10));
+        setZoom((z) => Math.min(200, z + 10));
         return;
       }
       if (matchesShortcut(e, 'zoomOut')) {
         e.preventDefault();
-        setZoom((z) => Math.max(75, z - 10));
+        setZoom((z) => Math.max(50, z - 10));
         return;
       }
       if (matchesShortcut(e, 'zoomReset')) {
@@ -1835,21 +1835,35 @@ export default function App() {
   const currentFilename = formatAcademicFilename(filenameMeta);
   const currentTitle = extractPaperTitle(editorJson, currentFilename);
 
+  const paperContextValue = useMemo(
+    () => ({
+      templateId,
+      citationStyle,
+      references,
+      selectedBlockId,
+      isViewMode,
+      setSelectedBlockId: handleSelectBlock,
+      onEditFigure: handleEditFigureFromNode,
+      onEditTable: handleEditTableFromNode,
+      onEditEquation: handleEditEquationFromNode,
+      onOpenReferences: handleOpenReferences,
+    }),
+    [
+      templateId,
+      citationStyle,
+      references,
+      selectedBlockId,
+      isViewMode,
+      handleSelectBlock,
+      handleEditFigureFromNode,
+      handleEditTableFromNode,
+      handleEditEquationFromNode,
+      handleOpenReferences,
+    ]
+  );
+
   return (
-    <PaperEditorProvider
-      value={{
-        templateId,
-        citationStyle,
-        references,
-        selectedBlockId,
-        isViewMode,
-        setSelectedBlockId: handleSelectBlock,
-        onEditFigure: handleEditFigureFromNode,
-        onEditTable: handleEditTableFromNode,
-        onEditEquation: handleEditEquationFromNode,
-        onOpenReferences: handleOpenReferences,
-      }}
-    >
+    <PaperEditorProvider value={paperContextValue}>
       {showOverviewPage ? (
         <LandingPage
           onOpenEditor={(tpl) => {
@@ -1901,7 +1915,7 @@ export default function App() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.max(75, z - 10))}
+                  onClick={() => setZoom((z) => Math.max(50, z - 10))}
                   className="p-1 rounded-full text-slate-600 hover:bg-slate-100"
                   data-tooltip="Zoom Out"
                   data-shortcut={getShortcutLabel('zoomOut')}
@@ -1923,7 +1937,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.min(150, z + 10))}
+                  onClick={() => setZoom((z) => Math.min(200, z + 10))}
                   className="p-1 rounded-full text-slate-600 hover:bg-slate-100"
                   data-tooltip="Zoom In"
                   data-shortcut={getShortcutLabel('zoomIn')}
@@ -2113,6 +2127,7 @@ export default function App() {
               templateId={templateId}
               paperSize={paperSize}
               zoom={zoom}
+              onChangeZoom={setZoom}
               isViewMode={isViewMode}
               onPageCountChange={setPageCount}
               onDropImageFile={handleDropImageFile}

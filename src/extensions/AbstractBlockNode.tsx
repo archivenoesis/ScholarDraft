@@ -1,6 +1,6 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useEffect, useLayoutEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { StructuredAbstract } from '../types/paper';
 
@@ -32,29 +32,66 @@ const AutoResizeAbstractTextarea: React.FC<AutoResizeTextareaProps> = ({
   placeholder,
   onChange,
 }) => {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const [localVal, setLocalVal] = useState(value);
+  const focusedRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
+  useEffect(() => {
+    if (!focusedRef.current && localVal !== value) {
+      setLocalVal(value);
+    }
+  }, [value, localVal]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const flush = (val: string) => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    onChangeRef.current(val);
+  };
 
   return (
-    <textarea
-      ref={ref}
-      rows={1}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      onInput={(e) => {
-        const el = e.currentTarget;
-        el.style.height = 'auto';
-        el.style.height = `${el.scrollHeight}px`;
-      }}
-      className="no-print select-text w-full resize-none bg-transparent outline-none focus:bg-blue-50/50 rounded px-1.5 py-0.5 text-slate-900 caret-blue-700 overflow-hidden"
-      placeholder={placeholder}
-    />
+    <div className="no-print grid w-full">
+      <div
+        aria-hidden="true"
+        className="col-start-1 row-start-1 invisible whitespace-pre-wrap break-words pointer-events-none px-1.5 py-0.5"
+      >
+        {localVal ? `${localVal}\u200b` : ' '}
+      </div>
+      <textarea
+        rows={1}
+        value={localVal}
+        onFocus={() => {
+          focusedRef.current = true;
+        }}
+        onBlur={(e) => {
+          focusedRef.current = false;
+          flush(e.target.value);
+        }}
+        onChange={(e) => {
+          const val = e.target.value;
+          setLocalVal(val);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            onChangeRef.current(val);
+          }, 150);
+        }}
+        onKeyDown={(e) => {
+          if (e.ctrlKey || e.metaKey) flush(e.currentTarget.value);
+        }}
+        className="col-start-1 row-start-1 select-text w-full h-full resize-none bg-transparent outline-none focus:bg-blue-50/50 rounded px-1.5 py-0.5 text-slate-900 caret-blue-700 overflow-hidden"
+        placeholder={placeholder}
+      />
+    </div>
   );
 };
 
@@ -146,7 +183,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
           : isAPA
             ? 'mb-4 text-[12pt] leading-[2.0] text-left'
             : 'mb-4 border-t border-b border-slate-300 py-2.5 text-[10pt] leading-[1.45] text-justify'
-      } select-none`}
+      } `}
       contentEditable={false}
     >
       <div
@@ -299,6 +336,7 @@ export const AbstractBlockNode = Node.create({
   addNodeView() {
     return ReactNodeViewRenderer(AbstractBlockComponent, {
       stopEvent: () => true,
+      ignoreMutation: () => true,
     });
   },
 });

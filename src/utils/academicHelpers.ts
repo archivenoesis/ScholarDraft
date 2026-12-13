@@ -193,6 +193,17 @@ export function formatReferenceEntry(
   index: number,
   style: CitationStyle
 ): string {
+  if (ref.rawText && ref.rawText.trim()) {
+    const stripped = ref.rawText
+      .trim()
+      .replace(/^\[\d+\]\s*/, '')
+      .replace(/^\d+\.\s+(?=[A-Z\u00C0-\u024F"“])/, '');
+    if (style === 'ieee') {
+      return `[${index + 1}] ${stripped}`;
+    }
+    return stripped;
+  }
+
   if (style === 'ieee') {
     const cleanAuthors = ref.authors.trim();
     const authorsWithComma = cleanAuthors
@@ -699,4 +710,175 @@ export function parseBibtexEntries(bibtex: string): Omit<ReferenceItem, 'id'>[] 
     }
   }
   return results;
+}
+
+function inferReferenceType(text: string): ReferenceItem['type'] {
+  const lower = text.toLowerCase();
+  if (
+    /\b(proc\.|proceedings|conference|symposium|workshop|neurips|icml|iclr|cvpr|iccv|eccv|aaai|acl|emnlp|sigir|chi)\b/.test(
+      lower
+    )
+  ) {
+    return 'conference';
+  }
+  if (/\b(arxiv|preprint|http:\/\/|https:\/\/|website|retrieved from)\b/.test(lower)) {
+    return 'web';
+  }
+  if (/\b(press|publisher|edition|ed\.|isbn|chapter|springer|wiley|mit press|cambridge|oxford)\b/.test(lower) && !/\bvol\.|journal|trans\./.test(lower)) {
+    return 'book';
+  }
+  return 'journal';
+}
+
+/**
+ * Parses a single pasted plain-text citation (IEEE, APA, MLA, Chicago, or generic)
+ * into structured ReferenceItem fields while optionally preserving rawText.
+ */
+export function parseSingleCitationText(
+  raw: string,
+  keepRawText = true
+): Omit<ReferenceItem, 'id'> | null {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+
+  // Strip optional leading numbering like "[1] " or "1. "
+  const body = cleaned
+    .replace(/^\[\d+\]\s*/, '')
+    .replace(/^\d+\.\s+(?=[A-Z\u00C0-\u024F"“])/, '')
+    .trim();
+
+  if (!body) return null;
+
+  const yearMatch = body.match(/\b((?:19|20)\d{2})[a-z]?\b/);
+  const extractedYear = yearMatch ? yearMatch[1] : 'n.d.';
+  const type = inferReferenceType(body);
+
+  let authors = '';
+  let year = extractedYear;
+  let title = '';
+  let venue = '';
+  let details = '';
+
+  // Pattern 1: IEEE / Quoted title: Authors, "Title," Venue, details, Year.
+  const quotedTitleMatch = body.match(/^(.*?)[,.]?\s*[“"]([^"”]+)[”"]\s*(.*)$/);
+  // Pattern 2: APA / Author-Year: Authors (2024). Title. Venue, details.
+  const apaMatch = body.match(/^(.*?)\s*\(((?:19|20)\d{2}[a-z]?|n\.d\.)\)\.?\s*(.*)$/i);
+
+  if (quotedTitleMatch && quotedTitleMatch[2].trim().length >= 3) {
+    authors = quotedTitleMatch[1].replace(/[,\s]+$/, '').trim();
+    title = quotedTitleMatch[2].replace(/[,\s.]+$/, '').trim();
+    let rest = quotedTitleMatch[3].replace(/^[,\s.]+/, '').trim();
+    // Remove trailing year/period from rest for venue/details extraction
+    rest = rest
+      .replace(new RegExp(`[,\\s.]*\\b${year}\\b\\.?\\s*$`), '')
+      .replace(/\.$/, '')
+      .trim();
+
+    if (rest) {
+      const splitIdx = rest.search(/,\s*(?:vol\.|no\.|pp\.|p\.|doi:|https?:\/\/|\d+\s*\()/i);
+      if (splitIdx > 0) {
+        venue = rest.slice(0, splitIdx).replace(/^in\s+/i, '').trim();
+        details = rest.slice(splitIdx + 1).trim();
+      } else {
+        venue = rest.replace(/^in\s+/i, '').trim();
+      }
+    }
+  } else if (apaMatch) {
+    authors = apaMatch[1].replace(/[,\s.]+$/, '').trim();
+    year = apaMatch[2].replace(/[a-z]$/i, '');
+    const rest = apaMatch[3].trim();
+    const sentences = rest.split(/(?<=[.?!])\s+/);
+    title = (sentences[0] || '').replace(/[.]+$/, '').trim();
+    const afterTitle = sentences.slice(1).join(' ').trim();
+    if (afterTitle) {
+      const doiOrUrlMatch = afterTitle.match(/(https?:\/\/\S+|doi:\s*\S+)/i);
+      const withoutLink = doiOrUrlMatch
+        ? afterTitle.replace(doiOrUrlMatch[0], '').replace(/[.\s]+$/, '').trim()
+        : afterTitle.replace(/[.\s]+$/, '').trim();
+      const firstComma = withoutLink.indexOf(',');
+      if (firstComma > 0) {
+        venue = withoutLink.slice(0, firstComma).trim();
+        const midDetails = withoutLink.slice(firstComma + 1).trim();
+        details = [midDetails, doiOrUrlMatch?.[0] || ''].filter(Boolean).join(', ');
+      } else {
+        venue = withoutLink;
+        details = doiOrUrlMatch?.[0] || '';
+      }
+    }
+  } else {
+    // Fallback: sentence/dot-based split
+    const sentences = body.split(/\.\s+/).map((s) => s.trim()).filter(Boolean);
+    if (sentences.length >= 2) {
+      authors = sentences[0];
+      title = sentences[1].replace(/\.$/, '');
+      const rest = sentences.slice(2).join('. ');
+      venue = rest.replace(new RegExp(`\\b${year}\\b`, 'g'), '').replace(/^[.,\s]+|[.,\s]+$/g, '');
+    } else {
+      authors = body.slice(0, Math.min(48, body.length));
+      title = body;
+    }
+  }
+
+  return {
+    authors: authors || 'Unknown Author',
+    year: year || 'n.d.',
+    title: title || body,
+    venue: venue || '',
+    details: details || '',
+    type,
+    ...(keepRawText ? { rawText: body } : {}),
+  };
+}
+
+/**
+ * Splits pasted bibliography text (one or multiple citations, or BibTeX)
+ * into ReferenceItem drafts.
+ */
+export function parsePastedCitations(
+  input: string,
+  keepRawText = true
+): Omit<ReferenceItem, 'id'>[] {
+  const trimmed = input.trim();
+  if (!trimmed) return [];
+
+  // Auto-detect BibTeX if pasted into the quick-paste box
+  if (/@\w+\s*\{/.test(trimmed)) {
+    const bib = parseBibtexEntries(trimmed);
+    if (bib.length > 0) return bib;
+  }
+
+  const normalized = trimmed.replace(/\r\n/g, '\n');
+  const hasBlankLines = /\n\s*\n/.test(normalized);
+
+  let blocks: string[] = [];
+  if (hasBlankLines) {
+    const rawBlocks = normalized.split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+    for (const block of rawBlocks) {
+      const subLines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+      const looksLikeList =
+        subLines.length > 1 &&
+        subLines.every((l) => /^\[\d+\]|\d+[.)]\s/.test(l));
+      if (looksLikeList) {
+        blocks.push(...subLines);
+      } else {
+        blocks.push(subLines.join(' '));
+      }
+    }
+  } else {
+    const lines = normalized.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const isContinuation =
+        blocks.length > 0 &&
+        /^(https?:\/\/|doi:|pp\.|vol\.|retrieved\s+from)/i.test(line);
+      if (isContinuation) {
+        blocks[blocks.length - 1] = `${blocks[blocks.length - 1]} ${line}`;
+      } else {
+        blocks.push(line);
+      }
+    }
+  }
+
+  return blocks
+    .map((b) => parseSingleCitationText(b, keepRawText))
+    .filter((item): item is Omit<ReferenceItem, 'id'> => item !== null);
 }

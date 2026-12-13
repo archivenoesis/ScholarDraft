@@ -12,6 +12,9 @@ import {
   Search,
   FileInput,
   X,
+  ClipboardPaste,
+  Pencil,
+  Check,
 } from 'lucide-react';
 import {
   CitationStyle,
@@ -22,6 +25,8 @@ import {
 import {
   formatReferenceEntry,
   parseBibtexEntries,
+  parsePastedCitations,
+  parseSingleCitationText,
 } from '../utils/academicHelpers';
 import { getShortcutLabel } from '../utils/shortcuts';
 
@@ -57,13 +62,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   onChangeCitationStyle,
   onAddReference,
   onAddReferencesBatch,
+  onUpdateReference,
   onDeleteReference,
   onMoveReference,
   onCiteReference,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
+  const [showPasteDrawer, setShowPasteDrawer] = useState(false);
   const [showBibtex, setShowBibtex] = useState(false);
+  const [pasteInput, setPasteInput] = useState('');
+  const [keepExactPasted, setKeepExactPasted] = useState(true);
   const [bibtexInput, setBibtexInput] = useState('');
 
   // New reference form state
@@ -73,6 +82,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const [venue, setVenue] = useState('');
   const [details, setDetails] = useState('');
   const [refType, setRefType] = useState<ReferenceItem['type']>('journal');
+
+  // Inline edit state
+  const [editingRefId, setEditingRefId] = useState<string | null>(null);
+  const [editMode, setEditMode] = useState<'text' | 'fields'>('text');
+  const [editRawText, setEditRawText] = useState('');
+  const [editAuthors, setEditAuthors] = useState('');
+  const [editYear, setEditYear] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editVenue, setEditVenue] = useState('');
+  const [editDetails, setEditDetails] = useState('');
+  const [editType, setEditType] = useState<ReferenceItem['type']>('journal');
 
   useEffect(() => {
     if (highlightedRefId) {
@@ -103,6 +123,15 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     setShowAddForm(false);
   };
 
+  const handlePasteImport = () => {
+    const parsed = parsePastedCitations(pasteInput, keepExactPasted);
+    if (parsed.length > 0) {
+      onAddReferencesBatch(parsed);
+      setPasteInput('');
+      setShowPasteDrawer(false);
+    }
+  };
+
   const handleBibtexImport = () => {
     const parsed = parseBibtexEntries(bibtexInput);
     if (parsed.length > 0) {
@@ -111,6 +140,84 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
       setShowBibtex(false);
     }
   };
+
+  const startEditingRef = (ref: ReferenceItem, actualIdx: number) => {
+    setEditingRefId(ref.id);
+    setEditMode(ref.rawText ? 'text' : 'fields');
+    const formattedWithoutIndex = formatReferenceEntry(
+      { ...ref, rawText: undefined },
+      actualIdx,
+      citationStyle
+    ).replace(/^\[\d+\]\s*/, '');
+    setEditRawText(ref.rawText?.trim() || formattedWithoutIndex);
+    setEditAuthors(ref.authors);
+    setEditYear(ref.year);
+    setEditTitle(ref.title);
+    setEditVenue(ref.venue);
+    setEditDetails(ref.details);
+    setEditType(ref.type);
+  };
+
+  const handleSwitchEditMode = (nextMode: 'text' | 'fields', actualIdx: number) => {
+    if (nextMode === editMode) return;
+    if (nextMode === 'fields') {
+      const parsed = parseSingleCitationText(editRawText, false);
+      if (parsed) {
+        setEditAuthors(parsed.authors);
+        setEditYear(parsed.year);
+        setEditTitle(parsed.title);
+        setEditVenue(parsed.venue);
+        setEditDetails(parsed.details);
+        setEditType(parsed.type);
+      }
+    } else {
+      const preview = formatReferenceEntry(
+        {
+          id: editingRefId || 'preview',
+          authors: editAuthors.trim() || 'Unknown Author',
+          year: editYear.trim() || 'n.d.',
+          title: editTitle.trim() || 'Untitled',
+          venue: editVenue.trim(),
+          details: editDetails.trim(),
+          type: editType,
+        },
+        actualIdx,
+        citationStyle
+      ).replace(/^\[\d+\]\s*/, '');
+      setEditRawText(preview);
+    }
+    setEditMode(nextMode);
+  };
+
+  const handleSaveEdit = (e: React.FormEvent, refId: string) => {
+    e.preventDefault();
+    if (editMode === 'text') {
+      const trimmed = editRawText.trim();
+      if (!trimmed) return;
+      const parsed = parseSingleCitationText(trimmed, true);
+      if (parsed) {
+        onUpdateReference(refId, parsed);
+      } else {
+        onUpdateReference(refId, { rawText: trimmed });
+      }
+    } else {
+      if (!editAuthors.trim() || !editTitle.trim()) return;
+      onUpdateReference(refId, {
+        authors: editAuthors.trim(),
+        year: editYear.trim() || 'n.d.',
+        title: editTitle.trim(),
+        venue: editVenue.trim(),
+        details: editDetails.trim(),
+        type: editType,
+        rawText: undefined,
+      });
+    }
+    setEditingRefId(null);
+  };
+
+  const parsedPastePreviewCount = pasteInput.trim()
+    ? parsePastedCitations(pasteInput, keepExactPasted).length
+    : 0;
 
   const filteredRefs = references.filter((r) => {
     if (!searchQuery.trim()) return true;
@@ -277,20 +384,42 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 type="button"
                 onClick={() => {
                   setShowAddForm((v) => !v);
+                  setShowPasteDrawer(false);
                   setShowBibtex(false);
                 }}
-                data-tooltip="Add Reference Entry"
-                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded text-xs font-medium"
+                data-tooltip="Add Reference Using Structured Fields"
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 bg-blue-900 hover:bg-blue-800 text-white rounded text-xs font-medium"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Reference
+                <Plus className="w-3.5 h-3.5" /> Add
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPasteDrawer((v) => !v);
+                  setShowAddForm(false);
+                  setShowBibtex(false);
+                }}
+                data-tooltip="Paste Formatted Citation Directly"
+                className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded text-xs font-medium border transition-colors ${
+                  showPasteDrawer
+                    ? 'bg-blue-50 border-blue-900 text-blue-950'
+                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+                }`}
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" /> Paste
               </button>
               <button
                 type="button"
                 onClick={() => {
                   setShowBibtex((v) => !v);
                   setShowAddForm(false);
+                  setShowPasteDrawer(false);
                 }}
-                className="inline-flex items-center gap-1 py-1.5 px-2.5 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded text-xs font-medium"
+                className={`inline-flex items-center gap-1 py-1.5 px-2 rounded text-xs font-medium border transition-colors ${
+                  showBibtex
+                    ? 'bg-blue-50 border-blue-900 text-blue-950'
+                    : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+                }`}
                 data-tooltip="Import BibTeX Entries"
               >
                 <FileInput className="w-3.5 h-3.5" /> BibTeX
@@ -388,6 +517,53 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </form>
           )}
 
+          {/* Paste Citation Drawer */}
+          {showPasteDrawer && (
+            <div className="p-3 bg-blue-50/50 border-b border-slate-200 space-y-2 shrink-0">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-900">
+                  Paste Citation(s)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowPasteDrawer(false)}
+                  className="text-slate-400 hover:text-slate-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-600 leading-snug">
+                Paste any formatted citation (APA, IEEE, MLA, Google Scholar, or one per line) instead of filling individual fields.
+              </p>
+              <textarea
+                rows={4}
+                value={pasteInput}
+                onChange={(e) => setPasteInput(e.target.value)}
+                placeholder={'Smith, J., & Doe, A. (2025). Neural Edge Scheduling. IEEE Access, 13, 112–125.'}
+                className="w-full p-2 text-[11px] bg-white border border-slate-200 rounded resize-y focus:border-blue-900 outline-none"
+              />
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={keepExactPasted}
+                  onChange={(e) => setKeepExactPasted(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-900 focus:ring-blue-900"
+                />
+                <span>Keep exact pasted wording</span>
+              </label>
+              <button
+                type="button"
+                onClick={handlePasteImport}
+                disabled={parsedPastePreviewCount === 0}
+                className="w-full py-1.5 bg-blue-900 hover:bg-blue-800 disabled:opacity-40 text-white rounded text-xs font-medium"
+              >
+                {parsedPastePreviewCount > 1
+                  ? `Add ${parsedPastePreviewCount} Pasted Citations`
+                  : 'Add Pasted Citation'}
+              </button>
+            </div>
+          )}
+
           {/* BibTeX Import Drawer */}
           {showBibtex && (
             <div className="p-3 bg-slate-50 border-b border-slate-200 space-y-2 shrink-0">
@@ -430,60 +606,197 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               filteredRefs.map((ref) => {
                 const actualIdx = references.findIndex((r) => r.id === ref.id);
                 const isHighlighted = highlightedRefId === ref.id;
+                const isEditing = editingRefId === ref.id;
                 return (
                   <div
                     key={ref.id}
                     id={`ref-card-${ref.id}`}
                     className={`p-2.5 rounded-md border transition-colors ${
-                      isHighlighted
-                        ? 'border-blue-900 bg-blue-50/70'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                      isEditing
+                        ? 'border-blue-900 bg-blue-50/40'
+                        : isHighlighted
+                          ? 'border-blue-900 bg-blue-50/70'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >
-                    <div className="text-[11px] text-slate-800 leading-relaxed">
-                      {formatReferenceEntry(ref, actualIdx, citationStyle)}
-                    </div>
-                    <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onCiteReference(ref.id)}
-                        data-tooltip="Insert Citation at Editor Cursor"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-900/10 hover:bg-blue-900 text-blue-950 hover:text-white text-[11px] font-medium transition-colors"
+                    {isEditing ? (
+                      <form
+                        onSubmit={(e) => handleSaveEdit(e, ref.id)}
+                        className="space-y-2"
                       >
-                        <Quote className="w-3 h-3" /> Cite at Cursor
-                      </button>
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => onMoveReference(ref.id, 'up')}
-                          disabled={actualIdx === 0}
-                          className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
-                          data-tooltip="Move Reference Up"
-                          aria-label="Move Up"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onMoveReference(ref.id, 'down')}
-                          disabled={actualIdx === references.length - 1}
-                          className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
-                          data-tooltip="Move Reference Down"
-                          aria-label="Move Down"
-                        >
-                          <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteReference(ref.id)}
-                          className="p-1 text-slate-400 hover:text-red-600"
-                          data-tooltip="Delete Reference"
-                          aria-label="Delete Reference"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex bg-slate-200/70 p-0.5 rounded border border-slate-200 text-[10px] font-medium">
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchEditMode('text', actualIdx)}
+                              className={`px-2 py-0.5 rounded ${
+                                editMode === 'text'
+                                  ? 'bg-white text-blue-950 shadow-2xs'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              Quick Text
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchEditMode('fields', actualIdx)}
+                              className={`px-2 py-0.5 rounded ${
+                                editMode === 'fields'
+                                  ? 'bg-white text-blue-950 shadow-2xs'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              Fields
+                            </button>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setEditingRefId(null)}
+                            className="text-slate-400 hover:text-slate-700"
+                            aria-label="Cancel Edit"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {editMode === 'text' ? (
+                          <textarea
+                            rows={4}
+                            required
+                            value={editRawText}
+                            onChange={(e) => setEditRawText(e.target.value)}
+                            placeholder="Edit or paste full citation..."
+                            className="w-full p-2 text-[11px] bg-white border border-slate-200 rounded resize-y focus:border-blue-900 outline-none"
+                          />
+                        ) : (
+                          <div className="space-y-1.5">
+                            <input
+                              type="text"
+                              required
+                              value={editAuthors}
+                              onChange={(e) => setEditAuthors(e.target.value)}
+                              placeholder="Authors"
+                              className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded"
+                            />
+                            <div className="grid grid-cols-3 gap-1.5">
+                              <input
+                                type="text"
+                                value={editYear}
+                                onChange={(e) => setEditYear(e.target.value)}
+                                placeholder="Year"
+                                className="px-2 py-1 text-[11px] bg-white border border-slate-200 rounded tabular-nums"
+                              />
+                              <select
+                                value={editType}
+                                onChange={(e) =>
+                                  setEditType(e.target.value as ReferenceItem['type'])
+                                }
+                                className="col-span-2 px-1.5 py-1 text-[11px] bg-white border border-slate-200 rounded"
+                              >
+                                <option value="journal">Journal Article</option>
+                                <option value="conference">Conference Paper</option>
+                                <option value="book">Book / Chapter</option>
+                                <option value="web">Preprint / Web</option>
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              required
+                              value={editTitle}
+                              onChange={(e) => setEditTitle(e.target.value)}
+                              placeholder="Title"
+                              className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded"
+                            />
+                            <input
+                              type="text"
+                              value={editVenue}
+                              onChange={(e) => setEditVenue(e.target.value)}
+                              placeholder="Venue"
+                              className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded"
+                            />
+                            <input
+                              type="text"
+                              value={editDetails}
+                              onChange={(e) => setEditDetails(e.target.value)}
+                              placeholder="Vol., No., Pages, DOI"
+                              className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded"
+                            />
+                          </div>
+                        )}
+
+                        <div className="flex items-center gap-1.5 pt-0.5">
+                          <button
+                            type="submit"
+                            className="flex-1 inline-flex items-center justify-center gap-1 py-1 bg-blue-900 hover:bg-blue-800 text-white rounded text-[11px] font-medium"
+                          >
+                            <Check className="w-3 h-3" /> Save
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingRefId(null)}
+                            className="px-2.5 py-1 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded text-[11px] font-medium"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="text-[11px] text-slate-800 leading-relaxed">
+                          {formatReferenceEntry(ref, actualIdx, citationStyle)}
+                        </div>
+                        <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            onClick={() => onCiteReference(ref.id)}
+                            data-tooltip="Insert Citation at Editor Cursor"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-900/10 hover:bg-blue-900 text-blue-950 hover:text-white text-[11px] font-medium transition-colors"
+                          >
+                            <Quote className="w-3 h-3" /> Cite at Cursor
+                          </button>
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              onClick={() => startEditingRef(ref, actualIdx)}
+                              className="p-1 text-slate-400 hover:text-blue-900"
+                              data-tooltip="Edit Citation"
+                              aria-label="Edit Citation"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onMoveReference(ref.id, 'up')}
+                              disabled={actualIdx === 0}
+                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                              data-tooltip="Move Reference Up"
+                              aria-label="Move Up"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onMoveReference(ref.id, 'down')}
+                              disabled={actualIdx === references.length - 1}
+                              className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-30"
+                              data-tooltip="Move Reference Down"
+                              aria-label="Move Down"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteReference(ref.id)}
+                              className="p-1 text-slate-400 hover:text-red-600"
+                              data-tooltip="Delete Reference"
+                              aria-label="Delete Reference"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
                 );
               })

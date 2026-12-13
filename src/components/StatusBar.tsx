@@ -93,7 +93,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <div className="flex items-center gap-1.5 border-l border-slate-200 pl-3">
           <button
             type="button"
-            onClick={() => onChangeZoom(Math.max(75, zoom - 10))}
+            onClick={() => onChangeZoom(Math.max(50, zoom - 10))}
             className="p-0.5 text-slate-500 hover:text-slate-900"
             data-tooltip="Zoom Out"
             data-shortcut={getShortcutLabel('zoomOut')}
@@ -104,8 +104,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           </button>
           <input
             type="range"
-            min={75}
-            max={150}
+            min={50}
+            max={200}
             step={5}
             value={zoom}
             onChange={(e) => onChangeZoom(Number(e.target.value))}
@@ -114,7 +114,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           />
           <button
             type="button"
-            onClick={() => onChangeZoom(Math.min(150, zoom + 10))}
+            onClick={() => onChangeZoom(Math.min(200, zoom + 10))}
             className="p-0.5 text-slate-500 hover:text-slate-900"
             data-tooltip="Zoom In"
             data-shortcut={getShortcutLabel('zoomIn')}

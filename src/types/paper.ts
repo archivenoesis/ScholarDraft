@@ -68,6 +68,7 @@ export interface ReferenceItem {
   venue: string;
   details: string; // volume, issue, pages, DOI
   type: 'journal' | 'conference' | 'book' | 'web';
+  rawText?: string;
 }
 
 export interface TableHeaderCell {

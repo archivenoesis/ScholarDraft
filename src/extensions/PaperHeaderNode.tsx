@@ -1,6 +1,6 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, UserCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { AuthorEntry, PaperHeaderData } from '../types/paper';
@@ -29,6 +29,18 @@ const DEFAULT_HEADER: PaperHeaderData = {
   keywords: '',
 };
 
+type FocusTarget = {
+  authorId?: string;
+  field: 'name' | 'affiliation' | 'email' | 'corresponding';
+};
+
+function readEditablePlainText(el: HTMLElement): string {
+  const raw = (el.innerText ?? el.textContent ?? '').replace(/\r\n/g, '\n');
+  // Browsers sometimes leave a single trailing \n inside empty/edited contentEditable blocks
+  if (raw === '\n') return '';
+  return raw.endsWith('\n') ? raw.slice(0, -1) : raw;
+}
+
 const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
   const { templateId, selectedBlockId, isViewMode, setSelectedBlockId } =
     usePaperEditorContext();
@@ -37,24 +49,160 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
     ...(node.attrs.data as Partial<PaperHeaderData>),
   };
   const [editingAuthors, setEditingAuthors] = useState(false);
-  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const [localTitle, setLocalTitle] = useState(data.title);
+  const [localRunningHead, setLocalRunningHead] = useState(data.runningHead);
+  const titleEditableRef = useRef<HTMLDivElement>(null);
+  const authorInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const correspondingInputRef = useRef<HTMLInputElement>(null);
+  const pendingFocusRef = useRef<FocusTarget | null>(null);
+
+  const isEditingTitleRef = useRef(false);
+  const isEditingRunningHeadRef = useRef(false);
+  const titleFlushTimerRef = useRef<number | null>(null);
+  const runningHeadFlushTimerRef = useRef<number | null>(null);
+  const latestDataRef = useRef(data);
+  latestDataRef.current = data;
+
   const showAuthorEditor =
     !isViewMode && editingAuthors && selectedBlockId === 'paper-header';
 
-  useLayoutEffect(() => {
-    const el = titleRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${el.scrollHeight}px`;
-  }, [data.title, templateId, isViewMode]);
+  // Collapse author editor flag whenever focus/selection moves away from paper-header
+  useEffect(() => {
+    if (selectedBlockId !== 'paper-header' && editingAuthors) {
+      setEditingAuthors(false);
+    }
+  }, [selectedBlockId, editingAuthors]);
+
+  // Sync external title changes into state & contentEditable DOM when not actively typing
+  useEffect(() => {
+    if (!isEditingTitleRef.current) {
+      if (localTitle !== data.title) {
+        setLocalTitle(data.title);
+      }
+      const el = titleEditableRef.current;
+      if (el && document.activeElement !== el) {
+        const current = readEditablePlainText(el);
+        if (current !== data.title) {
+          el.textContent = data.title;
+        }
+      }
+    }
+  }, [data.title, localTitle, isViewMode]);
+
+  // Ensure initial mount populates title DOM even if data.title matches initial localTitle
+  useEffect(() => {
+    const el = titleEditableRef.current;
+    if (el && !isEditingTitleRef.current && readEditablePlainText(el) !== data.title) {
+      el.textContent = data.title;
+    }
+  }, [isViewMode, data.title]);
+
+  useEffect(() => {
+    if (!isEditingRunningHeadRef.current && localRunningHead !== data.runningHead) {
+      setLocalRunningHead(data.runningHead);
+    }
+  }, [data.runningHead, localRunningHead]);
+
+  useEffect(() => {
+    if (!showAuthorEditor || !pendingFocusRef.current) return;
+    const target = pendingFocusRef.current;
+    pendingFocusRef.current = null;
+    requestAnimationFrame(() => {
+      if (target.field === 'corresponding') {
+        correspondingInputRef.current?.focus();
+        return;
+      }
+      const key = `${target.authorId || latestDataRef.current.authors[0]?.id}:${target.field}`;
+      const input = authorInputRefs.current[key];
+      if (input) {
+        input.focus();
+      }
+    });
+  }, [showAuthorEditor]);
+
+  useEffect(() => {
+    return () => {
+      if (titleFlushTimerRef.current !== null) {
+        window.clearTimeout(titleFlushTimerRef.current);
+      }
+      if (runningHeadFlushTimerRef.current !== null) {
+        window.clearTimeout(runningHeadFlushTimerRef.current);
+      }
+    };
+  }, []);
 
   const patchData = (patch: Partial<PaperHeaderData>) => {
     updateAttributes({
       data: {
-        ...data,
+        ...latestDataRef.current,
         ...patch,
       },
     });
+  };
+
+  const commitTitleNow = (value: string) => {
+    if (titleFlushTimerRef.current !== null) {
+      window.clearTimeout(titleFlushTimerRef.current);
+      titleFlushTimerRef.current = null;
+    }
+    if (value !== latestDataRef.current.title) {
+      patchData({ title: value });
+    }
+  };
+
+  const scheduleTitleCommit = (value: string) => {
+    if (titleFlushTimerRef.current !== null) {
+      window.clearTimeout(titleFlushTimerRef.current);
+    }
+    titleFlushTimerRef.current = window.setTimeout(() => {
+      titleFlushTimerRef.current = null;
+      if (value !== latestDataRef.current.title) {
+        patchData({ title: value });
+      }
+    }, 150);
+  };
+
+  const commitRunningHeadNow = (value: string) => {
+    if (runningHeadFlushTimerRef.current !== null) {
+      window.clearTimeout(runningHeadFlushTimerRef.current);
+      runningHeadFlushTimerRef.current = null;
+    }
+    if (value !== latestDataRef.current.runningHead) {
+      patchData({ runningHead: value });
+    }
+  };
+
+  const scheduleRunningHeadCommit = (value: string) => {
+    if (runningHeadFlushTimerRef.current !== null) {
+      window.clearTimeout(runningHeadFlushTimerRef.current);
+    }
+    runningHeadFlushTimerRef.current = window.setTimeout(() => {
+      runningHeadFlushTimerRef.current = null;
+      if (value !== latestDataRef.current.runningHead) {
+        patchData({ runningHead: value });
+      }
+    }, 150);
+  };
+
+  const openAuthorEditor = (focusTarget?: FocusTarget) => {
+    if (isViewMode) return;
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+    if (focusTarget) {
+      pendingFocusRef.current = focusTarget;
+    }
+    setSelectedBlockId('paper-header');
+    setEditingAuthors(true);
+    if (showAuthorEditor && focusTarget) {
+      requestAnimationFrame(() => {
+        if (focusTarget.field === 'corresponding') {
+          correspondingInputRef.current?.focus();
+          return;
+        }
+        const key = `${focusTarget.authorId || data.authors[0]?.id}:${focusTarget.field}`;
+        authorInputRefs.current[key]?.focus();
+      });
+    }
   };
 
   const updateAuthor = (id: string, patch: Partial<AuthorEntry>) => {
@@ -64,10 +212,11 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
 
   const addAuthor = () => {
     const idx = data.authors.length + 1;
+    const newId = `a-${Date.now()}`;
     const next: AuthorEntry[] = [
       ...data.authors,
       {
-        id: `a-${Date.now()}`,
+        id: newId,
         name: `Co-Author ${idx}`,
         superscript: `${idx}`,
         affiliation: `${idx} Department, University`,
@@ -76,6 +225,9 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
       },
     ];
     patchData({ authors: next });
+    requestAnimationFrame(() => {
+      authorInputRefs.current[`${newId}:name`]?.focus();
+    });
   };
 
   const removeAuthor = (id: string) => {
@@ -85,9 +237,14 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
 
   const isIEEE = templateId === 'ieee';
   const isAPA = templateId === 'apa';
+  const titleTypographyClasses = isIEEE
+    ? 'text-center text-[24pt] font-normal leading-[1.15] text-slate-950'
+    : isAPA
+      ? 'text-center text-[12pt] font-bold leading-[2.0] text-slate-950'
+      : 'text-left text-[16pt] font-bold leading-[1.25] text-slate-950';
 
   return (
-    <NodeViewWrapper className="span-all mb-4 select-none" contentEditable={false}>
+    <NodeViewWrapper className="span-all mb-4" contentEditable={false}>
       <div
         className={`group relative rounded border border-transparent ${
           isViewMode ? '' : 'hover:border-slate-200/80'
@@ -108,17 +265,35 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                 fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
               }}
             >
-              {data.runningHead}
+              {localRunningHead}
             </span>
             {!isViewMode && (
               <input
                 type="text"
-                value={data.runningHead}
-                onChange={(e) => patchData({ runningHead: e.target.value })}
+                value={localRunningHead}
+                onMouseDown={(e) => e.stopPropagation()}
+                onFocus={() => {
+                  isEditingRunningHeadRef.current = true;
+                }}
+                onBlur={(e) => {
+                  isEditingRunningHeadRef.current = false;
+                  commitRunningHeadNow(e.target.value);
+                }}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLocalRunningHead(val);
+                  scheduleRunningHeadCommit(val);
+                }}
+                onKeyDown={(e) => {
+                  if (e.ctrlKey || e.metaKey) {
+                    commitRunningHeadNow(e.currentTarget.value);
+                  }
+                }}
                 className="no-print w-full bg-transparent uppercase tracking-normal outline-none focus:bg-blue-50/50 rounded px-1 caret-blue-700"
                 placeholder="SHORTENED PAPER TITLE (MAX 50 CHARS)"
                 style={{
                   fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
+                  caretColor: '#1d4ed8',
                 }}
               />
             )}
@@ -134,41 +309,96 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
         )}
 
         {/* Paper Title */}
-        <div
-          className={`${isViewMode ? 'select-text' : 'print-only'} w-full whitespace-pre-wrap px-1 ${
-            isIEEE
-              ? 'text-center text-[24pt] font-normal leading-[1.15] text-slate-950 mb-3'
-              : isAPA
-                ? 'text-center text-[12pt] font-bold leading-[2.0] text-slate-950 mb-4'
-                : 'text-left text-[16pt] font-bold leading-[1.25] text-slate-950 mb-2'
-          }`}
-          style={{
-            fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
-          }}
-        >
-          {data.title}
-        </div>
-        {!isViewMode && (
-          <textarea
-            ref={titleRef}
-            rows={1}
-            value={data.title}
-            onChange={(e) => patchData({ title: e.target.value })}
-            onInput={(e) => {
-              const el = e.currentTarget;
-              el.style.height = 'auto';
-              el.style.height = `${el.scrollHeight}px`;
-            }}
-            placeholder="Enter full academic paper title..."
-            className={`no-print select-text w-full resize-none bg-transparent border-0 outline-none focus:outline-none focus:ring-0 focus:bg-blue-50/40 rounded px-1.5 py-0.5 caret-blue-700 overflow-hidden ${
-              isIEEE
-                ? 'text-center text-[24pt] font-normal leading-[1.15] text-slate-950 mb-3'
-                : isAPA
-                  ? 'text-center text-[12pt] font-bold leading-[2.0] text-slate-950 mb-4'
-                  : 'text-left text-[16pt] font-bold leading-[1.25] text-slate-950 mb-2'
+        {isViewMode ? (
+          <div
+            className={`select-text w-full whitespace-pre-wrap break-words px-1.5 py-0.5 ${titleTypographyClasses} ${
+              isIEEE ? 'mb-3' : isAPA ? 'mb-4' : 'mb-2'
             }`}
             style={{
               fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
+            }}
+          >
+            {localTitle}
+          </div>
+        ) : (
+          <div
+            ref={titleEditableRef}
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-label="Paper Title"
+            aria-multiline="true"
+            data-placeholder="Enter full academic paper title..."
+            onMouseDown={(e) => {
+              e.stopPropagation();
+            }}
+            onFocus={() => {
+              isEditingTitleRef.current = true;
+              setSelectedBlockId('paper-header');
+            }}
+            onBlur={(e) => {
+              isEditingTitleRef.current = false;
+              const txt = readEditablePlainText(e.currentTarget);
+              if (!txt && e.currentTarget.innerHTML !== '') {
+                e.currentTarget.innerHTML = '';
+              }
+              setLocalTitle(txt);
+              commitTitleNow(txt);
+            }}
+            onInput={(e) => {
+              const txt = readEditablePlainText(e.currentTarget);
+              if (!txt && e.currentTarget.innerHTML !== '') {
+                e.currentTarget.innerHTML = '';
+              }
+              setLocalTitle(txt);
+              scheduleTitleCommit(txt);
+            }}
+            onPaste={(e) => {
+              e.preventDefault();
+              const plain = e.clipboardData.getData('text/plain');
+              if (!plain) return;
+              if (typeof document.execCommand === 'function') {
+                document.execCommand('insertText', false, plain);
+              } else {
+                const sel = window.getSelection();
+                if (sel && sel.rangeCount > 0) {
+                  const range = sel.getRangeAt(0);
+                  range.deleteContents();
+                  const textNode = document.createTextNode(plain);
+                  range.insertNode(textNode);
+                  range.setStartAfter(textNode);
+                  range.collapse(true);
+                  sel.removeAllRanges();
+                  sel.addRange(range);
+                }
+              }
+              const txt = readEditablePlainText(e.currentTarget);
+              setLocalTitle(txt);
+              scheduleTitleCommit(txt);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                if (typeof document.execCommand === 'function') {
+                  document.execCommand('insertText', false, '\n');
+                }
+                const txt = readEditablePlainText(e.currentTarget);
+                setLocalTitle(txt);
+                scheduleTitleCommit(txt);
+                return;
+              }
+              if (e.ctrlKey || e.metaKey) {
+                commitTitleNow(readEditablePlainText(e.currentTarget));
+              }
+            }}
+            className={`select-text w-full min-h-[1.2em] whitespace-pre-wrap break-words outline-none focus:outline-none focus:bg-blue-50/40 rounded px-1.5 py-0.5 cursor-text caret-blue-700 empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 empty:before:pointer-events-none ${titleTypographyClasses} ${
+              isIEEE ? 'mb-3' : isAPA ? 'mb-4' : 'mb-2'
+            }`}
+            style={{
+              fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
+              caretColor: '#1d4ed8',
+              userSelect: 'text',
+              WebkitUserSelect: 'text',
             }}
           />
         )}
@@ -183,76 +413,115 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
           }}
         >
           <div
-            className={`inline-flex flex-wrap items-baseline ${
-              isIEEE || isAPA ? 'justify-center' : 'justify-start'
-            } gap-x-3 gap-y-0.5 ${
-              isIEEE ? 'text-[11pt]' : isAPA ? 'text-[12pt]' : 'text-[10.5pt]'
-            } text-slate-950`}
+            onClick={() => openAuthorEditor({ authorId: data.authors[0]?.id, field: 'name' })}
+            data-tooltip={isViewMode ? undefined : 'Click to Edit Authors & Affiliations'}
+            className={
+              isViewMode
+                ? ''
+                : 'cursor-pointer rounded px-1 -mx-1 py-0.5 hover:bg-blue-50/40 transition-colors'
+            }
           >
-            {data.authors.map((author, idx) => (
-              <span key={author.id} className="inline-flex items-baseline">
-                <span>{author.name}</span>
-                {author.superscript && !isAPA && (
-                  <sup className="text-[7.5pt] ml-0.5 text-slate-800">
-                    {author.superscript}
-                  </sup>
-                )}
-                {idx < data.authors.length - 1 && <span>,</span>}
-              </span>
-            ))}
-          </div>
+            <div
+              className={`inline-flex flex-wrap items-baseline ${
+                isIEEE || isAPA ? 'justify-center' : 'justify-start'
+              } gap-x-3 gap-y-0.5 ${
+                isIEEE ? 'text-[11pt]' : isAPA ? 'text-[12pt]' : 'text-[10.5pt]'
+              } text-slate-950`}
+            >
+              {data.authors.map((author, idx) => (
+                <span
+                  key={author.id}
+                  onClick={(e) => {
+                    if (isViewMode) return;
+                    e.stopPropagation();
+                    openAuthorEditor({ authorId: author.id, field: 'name' });
+                  }}
+                  className="inline-flex items-baseline hover:underline decoration-blue-400/70 underline-offset-2"
+                >
+                  <span>{author.name}</span>
+                  {author.superscript && !isAPA && (
+                    <sup className="text-[7.5pt] ml-0.5 text-slate-800">
+                      {author.superscript}
+                    </sup>
+                  )}
+                  {idx < data.authors.length - 1 && <span>,</span>}
+                </span>
+              ))}
+            </div>
 
-          {/* Affiliations & Email lines */}
-          <div
-            className={`${
-              isAPA
-                ? 'text-[12pt] leading-[2.0] text-slate-900'
-                : isIEEE
-                  ? 'mt-1 space-y-0.5 text-[10pt] italic text-slate-800 leading-snug'
-                  : 'mt-1 space-y-0.5 text-[9.5pt] italic text-slate-700 leading-snug'
-            }`}
-          >
-            {Array.from(
-              new Map(data.authors.map((a) => [a.affiliation, a])).values()
-            ).map((author) => (
-              <div key={author.id}>{author.affiliation}</div>
-            ))}
-            {!isAPA && (
-              <div
-                className="not-italic text-[9pt] text-slate-800 mt-0.5"
-                style={{ fontFamily: '"Courier New", "JetBrains Mono", monospace' }}
-              >
-                {data.authors
-                  .filter((a) => a.email)
-                  .map((a, i) => (
-                    <span key={a.id}>
-                      {i > 0 && ', '}
-                      <span>{a.email}</span>
-                    </span>
-                  ))}
-              </div>
-            )}
-          </div>
-
-          {/* Corresponding Author / Author Note */}
-          {data.correspondingNote && (
+            {/* Affiliations & Email lines */}
             <div
               className={`${
                 isAPA
-                  ? 'mt-4 text-[12pt] leading-[2.0] text-slate-900 text-left'
-                  : 'mt-1.5 text-[8pt] text-slate-700 border-t border-slate-300/80 pt-1 inline-block px-2'
+                  ? 'text-[12pt] leading-[2.0] text-slate-900'
+                  : isIEEE
+                    ? 'mt-1 space-y-0.5 text-[10pt] italic text-slate-800 leading-snug'
+                    : 'mt-1 space-y-0.5 text-[9.5pt] italic text-slate-700 leading-snug'
               }`}
             >
-              {isAPA ? (
-                <>
-                  <div className="text-center font-bold">Author Note</div>
-                  <p className="indent-[0.5in]">{data.correspondingNote}</p>
-                </>
-              ) : (
-                data.correspondingNote
+              {Array.from(
+                new Map(data.authors.map((a) => [a.affiliation, a])).values()
+              ).map((author) => (
+                <div
+                  key={author.id}
+                  onClick={(e) => {
+                    if (isViewMode) return;
+                    e.stopPropagation();
+                    openAuthorEditor({ authorId: author.id, field: 'affiliation' });
+                  }}
+                >
+                  {author.affiliation}
+                </div>
+              ))}
+              {!isAPA && (
+                <div
+                  className="not-italic text-[9pt] text-slate-800 mt-0.5"
+                  style={{ fontFamily: '"Courier New", "JetBrains Mono", monospace' }}
+                >
+                  {data.authors
+                    .filter((a) => a.email)
+                    .map((a, i) => (
+                      <span
+                        key={a.id}
+                        onClick={(e) => {
+                          if (isViewMode) return;
+                          e.stopPropagation();
+                          openAuthorEditor({ authorId: a.id, field: 'email' });
+                        }}
+                      >
+                        {i > 0 && ', '}
+                        <span>{a.email}</span>
+                      </span>
+                    ))}
+                </div>
               )}
             </div>
-          )}
+
+            {/* Corresponding Author / Author Note */}
+            {data.correspondingNote && (
+              <div
+                onClick={(e) => {
+                  if (isViewMode) return;
+                  e.stopPropagation();
+                  openAuthorEditor({ field: 'corresponding' });
+                }}
+                className={`${
+                  isAPA
+                    ? 'mt-4 text-[12pt] leading-[2.0] text-slate-900 text-left'
+                    : 'mt-1.5 text-[8pt] text-slate-700 border-t border-slate-300/80 pt-1 inline-block px-2'
+                }`}
+              >
+                {isAPA ? (
+                  <>
+                    <div className="text-center font-bold">Author Note</div>
+                    <p className="indent-[0.5in]">{data.correspondingNote}</p>
+                  </>
+                ) : (
+                  data.correspondingNote
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Toggle Author Editor Button */}
           {!isViewMode && (
@@ -288,7 +557,10 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
 
           {/* Inline Author Editor Panel */}
           {showAuthorEditor && (
-            <div className="no-print mt-2 p-3 bg-slate-50 border border-slate-200 rounded-md text-left font-sans text-xs space-y-2.5 shadow-sm">
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              className="no-print mt-2 p-3 bg-slate-50 border border-slate-200 rounded-md text-left font-sans text-xs space-y-2.5 shadow-sm"
+            >
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-slate-800">
                   Authors & Superscript Affiliations
@@ -308,11 +580,14 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                   className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-slate-200"
                 >
                   <input
+                    ref={(el) => {
+                      authorInputRefs.current[`${author.id}:name`] = el;
+                    }}
                     type="text"
                     value={author.name}
                     onChange={(e) => updateAuthor(author.id, { name: e.target.value })}
                     placeholder="Full Name"
-                    className="col-span-3 px-2 py-1 border border-slate-200 rounded text-xs"
+                    className="col-span-3 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
                   <input
                     type="text"
@@ -321,23 +596,29 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                       updateAuthor(author.id, { superscript: e.target.value })
                     }
                     placeholder="Sup (e.g. 1, a*)"
-                    className="col-span-2 px-2 py-1 border border-slate-200 rounded text-xs"
+                    className="col-span-2 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
                   <input
+                    ref={(el) => {
+                      authorInputRefs.current[`${author.id}:affiliation`] = el;
+                    }}
                     type="text"
                     value={author.affiliation}
                     onChange={(e) =>
                       updateAuthor(author.id, { affiliation: e.target.value })
                     }
                     placeholder="Affiliation"
-                    className="col-span-4 px-2 py-1 border border-slate-200 rounded text-xs"
+                    className="col-span-4 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
                   <input
+                    ref={(el) => {
+                      authorInputRefs.current[`${author.id}:email`] = el;
+                    }}
                     type="email"
                     value={author.email}
                     onChange={(e) => updateAuthor(author.id, { email: e.target.value })}
                     placeholder="Email"
-                    className="col-span-2 px-2 py-1 border border-slate-200 rounded text-xs"
+                    className="col-span-2 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
                   <div className="col-span-1 flex items-center justify-end gap-1">
                     <button
@@ -375,12 +656,13 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                   Corresponding Author Footnote / Author Note
                 </label>
                 <input
+                  ref={correspondingInputRef}
                   type="text"
                   value={data.correspondingNote}
                   onChange={(e) =>
                     patchData({ correspondingNote: e.target.value })
                   }
-                  className="w-full px-2 py-1 border border-slate-200 rounded text-xs bg-white"
+                  className="w-full px-2 py-1 border border-slate-200 rounded text-xs bg-white caret-blue-700"
                   placeholder="*Corresponding author: Name (email)"
                 />
               </div>
@@ -418,6 +700,7 @@ export const PaperHeaderNode = Node.create({
   addNodeView() {
     return ReactNodeViewRenderer(PaperHeaderComponent, {
       stopEvent: () => true,
+      ignoreMutation: () => true,
     });
   },
 });
