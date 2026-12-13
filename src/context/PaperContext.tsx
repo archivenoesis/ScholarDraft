@@ -3,7 +3,6 @@ import { CitationStyle, ReferenceItem, TemplateId } from '../types/paper';
 
 export interface RefItemPageBreak {
   beforeIdx: number;
-  col2PadPx: number;
   spacerHeightPx: number;
 }
 

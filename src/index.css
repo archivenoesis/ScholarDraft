@@ -129,11 +129,12 @@
 
 /* --- 1. IEEE Conference Two-Column (A4: 19mm top, 14.3mm sides, 4.5mm gutter) --- */
 .paper-template-ieee .paper-prose {
+  --column-gap: 4.5mm;
   font-size: 10pt;
   line-height: 1.2;
   text-align: justify;
   column-count: 2;
-  column-gap: 4.5mm;
+  column-gap: var(--column-gap);
   column-fill: auto;
 }
 
@@ -402,9 +403,38 @@
 }
 
 @media screen {
+  /* Measure the real content at its final width, without fragmenting it at
+     the previous layout's breaks. Restored before the next paint. */
+  .paper-prose[data-measuring] {
+    column-count: 1;
+  }
+  .paper-prose[data-measuring] .pagination-col-break {
+    break-before: auto;
+  }
+  .paper-template-ieee .paper-prose[data-measuring] > :not(.span-all, :has(> .span-all)) {
+    margin-right: calc((100% + var(--column-gap)) / 2);
+  }
+  .paper-prose[data-measuring] [data-pagination-spacer] {
+    display: none;
+  }
+  [data-pagination-spacer] {
+    display: block;
+    pointer-events: none;
+    user-select: none;
+  }
+  .pagination-page-break {
+    column-span: all;
+  }
   .pagination-col-break {
     break-before: column;
     -webkit-column-break-before: always;
+  }
+  .paper-prose:not([data-measuring]) > :is(.pagination-col-break, .pagination-page-break + *),
+  .paper-prose:not([data-measuring]) > :is(.pagination-col-break, .pagination-page-break + *) > [data-node-view-wrapper] {
+    margin-top: 0;
+  }
+  .paper-prose [data-ref-item-idx] {
+    break-inside: avoid;
   }
 }
 

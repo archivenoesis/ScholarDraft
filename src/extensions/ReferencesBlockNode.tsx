@@ -99,34 +99,12 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = ({ getPos }) => {
               return (
                 <React.Fragment key={ref.id}>
                   {pageBreak && (
-                    <>
-                      {pageBreak.col2PadPx > 0 && (
-                        <div
-                          data-pagination-spacer="true"
-                          aria-hidden="true"
-                          className="no-print pointer-events-none"
-                          style={{
-                            height: `${pageBreak.col2PadPx}px`,
-                            margin: 0,
-                            padding: 0,
-                            display: 'flow-root',
-                          }}
-                        />
-                      )}
-                      <div
-                        data-pagination-spacer="true"
-                        aria-hidden="true"
-                        className="no-print pointer-events-none"
-                        style={{
-                          columnSpan: 'all',
-                          WebkitColumnSpan: 'all',
-                          height: `${pageBreak.spacerHeightPx}px`,
-                          margin: 0,
-                          padding: 0,
-                          display: 'flow-root',
-                        }}
-                      />
-                    </>
+                    <div
+                      data-pagination-spacer="true"
+                      aria-hidden="true"
+                      className="pagination-page-break"
+                      style={{ height: `${pageBreak.spacerHeightPx}px` }}
+                    />
                   )}
                   <div
                     data-ref-item-idx={idx}

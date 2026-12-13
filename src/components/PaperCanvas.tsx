@@ -76,7 +76,6 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const marginHMm = templateId === 'ieee' ? 14.3 : templateId === 'slr' ? 22 : 25.4;
   const marginTopPx = marginTopMm * MM_TO_PX;
   const marginBottomPx = marginBottomMm * MM_TO_PX;
-  const marginHPx = marginHMm * MM_TO_PX;
   const marginTop = `${marginTopMm}mm`;
   const marginBottom = `${marginBottomMm}mm`;
   const marginH = `${marginHMm}mm`;
@@ -114,25 +113,6 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     onPageCountChangeRef.current(pageCount);
   }, [pageCount]);
 
-  // Synchronize explicit container height on .ProseMirror in IEEE two-column mode so
-  // column-fill: auto fills Left column top-to-bottom before Right column even on partial pages.
-  useEffect(() => {
-    const contentEl = contentRef.current;
-    if (!contentEl) return;
-    const proseEl = contentEl.querySelector('.ProseMirror') as HTMLElement | null;
-    if (!proseEl) return;
-
-    if (templateId === 'ieee') {
-      const targetH = Math.max(
-        180,
-        Math.round(totalCanvasHeightPx - marginTopPx - marginBottomPx)
-      );
-      proseEl.style.height = `${targetH}px`;
-    } else {
-      proseEl.style.height = '';
-    }
-  }, [templateId, totalCanvasHeightPx, marginTopPx, marginBottomPx, editor]);
-
   // Drive live block & reference pagination whenever editor content, template, or geometry changes
   useEffect(() => {
     const contentEl = contentRef.current;
@@ -140,12 +120,10 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
 
     const metrics: PaginationMetrics = {
       templateId,
-      paperSize,
       pageWidthPx,
       pageHeightPx,
       marginTopPx,
       marginBottomPx,
-      marginHPx,
       pageGapPx: PAGE_GAP_PX,
       onPageCountChange: handlePaginationPages,
       onRefPaginationChange: handleRefPagination,
@@ -240,7 +218,6 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     pageHeightPx,
     marginTopPx,
     marginBottomPx,
-    marginHPx,
     isViewMode,
     handlePaginationPages,
     handleRefPagination,
