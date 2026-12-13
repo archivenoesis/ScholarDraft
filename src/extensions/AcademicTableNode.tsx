@@ -631,7 +631,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   const cellBorderClass =
     visual.borders === 'all' ? 'border border-slate-300' : '';
 
-  const cellPadClass = visual.compact ? 'px-1 py-0.5' : 'px-1.5 py-1';
+  const cellPadClass = visual.compact ? 'px-1 py-0.5' : 'px-1 py-1';
 
   const headerShadeClass =
     visual.headerShade === 'accent'
@@ -974,12 +974,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                             ) : (
                               <input
                                 type="text"
+                                size={1}
                                 value={p.cell.text}
                                 onChange={(e) =>
                                   updateHeaderCell(p.rIdx, p.cIdx, e.target.value)
                                 }
                                 placeholder="Header"
-                                className={`w-full select-text bg-transparent outline-none rounded px-1 font-bold ${
+                                className={`w-full min-w-0 select-text bg-transparent outline-none rounded px-0.5 font-bold ${
                                   visual.headerShade === 'accent' && !isSelectedCell
                                     ? 'text-white caret-white placeholder:text-blue-200/60 focus:bg-blue-900'
                                     : 'text-slate-950 caret-blue-700 placeholder:text-slate-400 focus:bg-blue-50/70'
@@ -1106,12 +1107,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           ) : (
                             <input
                               type="text"
+                              size={1}
                               value={val}
                               onChange={(e) =>
                                 updateBodyCell(rIdx, cIdx, e.target.value)
                               }
                               placeholder="—"
-                              className={`w-full min-h-[18px] bg-transparent outline-none focus:bg-blue-50/70 rounded px-1 caret-blue-700 placeholder:text-slate-300 ${
+                              className={`w-full min-w-0 min-h-[18px] bg-transparent outline-none focus:bg-blue-50/70 rounded px-0.5 caret-blue-700 placeholder:text-slate-300 ${
                                 isHighlightedProposed ? 'font-bold' : ''
                               } ${alignClass}`}
                             />

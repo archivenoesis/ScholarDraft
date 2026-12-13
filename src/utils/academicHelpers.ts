@@ -188,6 +188,86 @@ export function extractFirstSurname(authors: string): string {
   return tokens[0] || 'Author';
 }
 
+export function resolveNumericCitationToken(
+  insideBrackets: string,
+  references: ReferenceItem[]
+): string[] | null {
+  if (!references || references.length === 0) return null;
+  const cleaned = insideBrackets.trim();
+  if (!cleaned) return null;
+
+  const segments = cleaned.split(',').map((s) => s.trim()).filter(Boolean);
+  if (segments.length === 0) return null;
+
+  const ids: string[] = [];
+  const seen = new Set<string>();
+
+  for (const seg of segments) {
+    const rangeMatch = seg.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+    if (rangeMatch) {
+      const start = Number(rangeMatch[1]);
+      const end = Number(rangeMatch[2]);
+      if (
+        !Number.isInteger(start) ||
+        !Number.isInteger(end) ||
+        start < 1 ||
+        end < start ||
+        end > references.length ||
+        end - start > 30
+      ) {
+        return null;
+      }
+      for (let idx = start; idx <= end; idx++) {
+        const refId = references[idx - 1]?.id;
+        if (refId && !seen.has(refId)) {
+          seen.add(refId);
+          ids.push(refId);
+        }
+      }
+    } else if (/^\d+$/.test(seg)) {
+      const num = Number(seg);
+      if (!Number.isInteger(num) || num < 1 || num > references.length) {
+        return null;
+      }
+      const refId = references[num - 1]?.id;
+      if (refId && !seen.has(refId)) {
+        seen.add(refId);
+        ids.push(refId);
+      }
+    } else {
+      return null;
+    }
+  }
+
+  return ids.length > 0 ? ids : null;
+}
+
+export function resolveApaCitationToken(
+  authorPart: string,
+  yearPart: string,
+  references: ReferenceItem[]
+): string[] | null {
+  if (!references || references.length === 0) return null;
+  const targetYear = yearPart.trim().replace(/[a-z]$/i, '');
+  const primaryName = authorPart
+    .replace(/\s+et\s+al\.?/i, '')
+    .split(/\s*&\s*/)[0]
+    .trim()
+    .toLowerCase();
+  if (!primaryName || !targetYear) return null;
+
+  const escaped = primaryName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const wordRe = new RegExp(`\\b${escaped}\\b`, 'i');
+
+  const match = references.find((ref) => {
+    const refYear = (ref.year || '').trim().replace(/[a-z]$/i, '');
+    if (refYear !== targetYear) return false;
+    return wordRe.test(ref.authors);
+  });
+
+  return match ? [match.id] : null;
+}
+
 export function formatReferenceEntry(
   ref: ReferenceItem,
   index: number,

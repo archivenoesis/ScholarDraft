@@ -6,15 +6,19 @@ import { usePaperEditorContext } from '../context/PaperContext';
 import { formatReferenceEntry } from '../utils/academicHelpers';
 import { getShortcutLabel } from '../utils/shortcuts';
 
-const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
+const ReferencesBlockComponent: React.FC<NodeViewProps> = ({ getPos }) => {
   const {
     references,
     citationStyle,
     templateId,
     isViewMode,
+    refPaginationBreaks,
     setSelectedBlockId,
     onOpenReferences,
   } = usePaperEditorContext();
+
+  const pos = typeof getPos === 'function' ? getPos() : -1;
+  const refPlan = typeof pos === 'number' && pos >= 0 ? refPaginationBreaks[pos] : undefined;
 
   const isIEEE = templateId === 'ieee';
   const isAPA = templateId === 'apa';
@@ -25,7 +29,11 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
       : references;
 
   return (
-    <NodeViewWrapper className="mt-4 pt-1 select-none" contentEditable={false}>
+    <NodeViewWrapper
+      data-references-block="true"
+      className="mt-4 pt-1 select-none"
+      contentEditable={false}
+    >
       <div
         className="group relative"
         onMouseDownCapture={() => {
@@ -35,7 +43,10 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
           if (e.key !== 'Escape') e.stopPropagation();
         }}
       >
-        <div className="flex items-center justify-between mb-1.5">
+        <div
+          data-ref-header="true"
+          className="flex items-center justify-between mb-1.5"
+        >
           <h2
             className={`w-full ${
               isIEEE
@@ -67,7 +78,8 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
           </div>
         ) : (
           <div
-            className={`select-text space-y-1.5 ${
+            data-ref-list="true"
+            className={`select-text ${
               isIEEE
                 ? 'text-[8pt] leading-[1.28] text-justify'
                 : isAPA
@@ -78,25 +90,67 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
           >
             {displayedRefs.map((ref, idx) => {
               const formatted = formatReferenceEntry(ref, idx, citationStyle);
+              const pageBreak = refPlan?.pageBreaks.find((b) => b.beforeIdx === idx);
+              const hasColBreakBefore = Boolean(
+                refPlan?.colBreakBeforeIndices.includes(idx)
+              );
+              const isLast = idx === displayedRefs.length - 1;
+
               return (
-                <div
-                  key={ref.id}
-                  onClick={() => {
-                    if (isViewMode) return;
-                    const sel = window.getSelection();
-                    if (sel && !sel.isCollapsed) return;
-                    onOpenReferences(ref.id);
-                  }}
-                  className={`rounded px-1 -mx-1 transition-colors ${
-                    isViewMode ? '' : 'cursor-pointer hover:bg-blue-50/50'
-                  } ${
-                    citationStyle === 'apa'
-                      ? 'pl-[0.5in] -indent-[0.5in]'
-                      : 'pl-5 -indent-5'
-                  }`}
-                >
-                  {formatted}
-                </div>
+                <React.Fragment key={ref.id}>
+                  {pageBreak && (
+                    <>
+                      {pageBreak.col2PadPx > 0 && (
+                        <div
+                          data-pagination-spacer="true"
+                          aria-hidden="true"
+                          className="no-print pointer-events-none"
+                          style={{
+                            height: `${pageBreak.col2PadPx}px`,
+                            margin: 0,
+                            padding: 0,
+                            display: 'flow-root',
+                          }}
+                        />
+                      )}
+                      <div
+                        data-pagination-spacer="true"
+                        aria-hidden="true"
+                        className="no-print pointer-events-none"
+                        style={{
+                          columnSpan: 'all',
+                          WebkitColumnSpan: 'all',
+                          height: `${pageBreak.spacerHeightPx}px`,
+                          margin: 0,
+                          padding: 0,
+                          display: 'flow-root',
+                        }}
+                      />
+                    </>
+                  )}
+                  <div
+                    data-ref-item-idx={idx}
+                    onClick={() => {
+                      if (isViewMode) return;
+                      const sel = window.getSelection();
+                      if (sel && !sel.isCollapsed) return;
+                      onOpenReferences(ref.id);
+                    }}
+                    className={`rounded px-1 -mx-1 transition-colors ${
+                      hasColBreakBefore && !pageBreak ? 'pagination-col-break' : ''
+                    } ${
+                      isLast ? '' : 'mb-1.5'
+                    } ${
+                      isViewMode ? '' : 'cursor-pointer hover:bg-blue-50/50'
+                    } ${
+                      citationStyle === 'apa'
+                        ? 'pl-[0.5in] -indent-[0.5in]'
+                        : 'pl-5 -indent-5'
+                    }`}
+                  >
+                    {formatted}
+                  </div>
+                </React.Fragment>
               );
             })}
           </div>

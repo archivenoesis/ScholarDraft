@@ -38,14 +38,22 @@
    ========================================================= */
 
 .paper-sheet {
-  background: #ffffff;
+  background: transparent;
   color: #111827;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.paper-page-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: #ffffff;
   box-shadow:
     0 1px 3px rgba(15, 23, 42, 0.08),
     0 12px 32px -8px rgba(15, 23, 42, 0.14),
     0 0 0 1px rgba(15, 23, 42, 0.06);
-  position: relative;
-  box-sizing: border-box;
+  z-index: 0;
 }
 
 .paper-prose {
@@ -126,7 +134,7 @@
   text-align: justify;
   column-count: 2;
   column-gap: 4.5mm;
-  column-fill: balance;
+  column-fill: auto;
 }
 
 .paper-template-ieee .paper-prose h1,
@@ -157,6 +165,8 @@
   margin-top: 0;
   margin-bottom: 4pt;
   text-indent: 1em;
+  orphans: 2;
+  widows: 2;
 }
 
 .paper-template-ieee .paper-prose h2 + p,
@@ -391,6 +401,13 @@
   page-break-inside: avoid;
 }
 
+@media screen {
+  .pagination-col-break {
+    break-before: column;
+    -webkit-column-break-before: always;
+  }
+}
+
 /* TipTap Node Selection highlight (custom node views handle their own rings) */
 .ProseMirror-selectednode {
   outline: none;
@@ -479,12 +496,18 @@
   }
 
   .paper-sheet {
+    background: #ffffff !important;
     box-shadow: none !important;
     border: none !important;
     width: 100% !important;
+    height: auto !important;
     min-height: 0 !important;
     padding: 0 !important;
     margin: 0 !important;
+  }
+
+  .paper-sheet .ProseMirror {
+    height: auto !important;
   }
 
   .paper-sheet *:focus,
@@ -512,14 +535,21 @@
     color: inherit !important;
   }
 
+  .paper-page-card,
   .paper-page-guide,
-  .paper-margin-guide {
+  .paper-margin-guide,
+  [data-pagination-spacer] {
     display: none !important;
+  }
+
+  .pagination-col-break {
+    break-before: auto !important;
+    -webkit-column-break-before: auto !important;
   }
 
   .paper-template-ieee .paper-prose {
     column-count: 2 !important;
     column-gap: 4.5mm !important;
-    column-fill: balance !important;
+    column-fill: auto !important;
   }
 }

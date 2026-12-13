@@ -1,6 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Editor, EditorContent } from '@tiptap/react';
 import { Upload } from 'lucide-react';
+import { RefPaginationPlan } from '../context/PaperContext';
+import {
+  PAGE_GAP_PX,
+  PaginationMetrics,
+  schedulePaginationPass,
+} from '../extensions/PaginationExtension';
 import { PaperSize, TemplateId } from '../types/paper';
 
 interface PaperCanvasProps {
@@ -11,6 +17,7 @@ interface PaperCanvasProps {
   onChangeZoom?: (nextZoom: number) => void;
   isViewMode?: boolean;
   onPageCountChange: (pages: number) => void;
+  onRefPaginationChange?: (plan: Record<number, RefPaginationPlan>) => void;
   onDropImageFile: (file: File) => void;
   onClearSelection: () => void;
   onClearBlockSelection?: () => void;
@@ -34,6 +41,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   onChangeZoom,
   isViewMode = false,
   onPageCountChange,
+  onRefPaginationChange,
   onDropImageFile,
   onClearSelection,
   onClearBlockSelection,
@@ -51,8 +59,10 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const rafIdRef = useRef<number | null>(null);
   const commitTimerRef = useRef<number | null>(null);
   const onChangeZoomRef = useRef(onChangeZoom);
+  const onPageCountChangeRef = useRef(onPageCountChange);
+  const onRefPaginationChangeRef = useRef(onRefPaginationChange);
 
-  const [sheetHeightPx, setSheetHeightPx] = useState(1123);
+  const [pageCount, setPageCount] = useState(1);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
   const pageWidthMm = paperSize === 'a4' ? 210 : 215.9;
@@ -64,18 +74,33 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const marginTopMm = templateId === 'ieee' ? 19 : templateId === 'slr' ? 22 : 25.4;
   const marginBottomMm = templateId === 'ieee' ? 25 : templateId === 'slr' ? 22 : 25.4;
   const marginHMm = templateId === 'ieee' ? 14.3 : templateId === 'slr' ? 22 : 25.4;
+  const marginTopPx = marginTopMm * MM_TO_PX;
+  const marginBottomPx = marginBottomMm * MM_TO_PX;
+  const marginHPx = marginHMm * MM_TO_PX;
   const marginTop = `${marginTopMm}mm`;
   const marginBottom = `${marginBottomMm}mm`;
   const marginH = `${marginHMm}mm`;
 
-  const pageCount = Math.max(1, Math.ceil((sheetHeightPx - 12) / pageHeightPx));
+  const pageStridePx = pageHeightPx + PAGE_GAP_PX;
+  const totalCanvasHeightPx = pageCount * pageHeightPx + (pageCount - 1) * PAGE_GAP_PX;
   const baseWidthPx = pageWidthPx;
-  const baseHeightPx = Math.max(pageCount * pageHeightPx, sheetHeightPx);
+  const baseHeightPx = totalCanvasHeightPx;
   const baseDimsRef = useRef({ width: baseWidthPx, height: baseHeightPx });
   baseDimsRef.current = { width: baseWidthPx, height: baseHeightPx };
 
   zoomRef.current = zoom;
   onChangeZoomRef.current = onChangeZoom;
+  onPageCountChangeRef.current = onPageCountChange;
+  onRefPaginationChangeRef.current = onRefPaginationChange;
+
+  const handlePaginationPages = useCallback((pages: number) => {
+    setPageCount(pages);
+    onPageCountChangeRef.current(pages);
+  }, []);
+
+  const handleRefPagination = useCallback((plan: Record<number, RefPaginationPlan>) => {
+    onRefPaginationChangeRef.current?.(plan);
+  }, []);
 
   useEffect(() => {
     // Sync external zoom changes (buttons, slider, keyboard shortcuts) when not mid-gesture
@@ -86,28 +111,140 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   }, [zoom]);
 
   useEffect(() => {
-    onPageCountChange(pageCount);
-  }, [pageCount, onPageCountChange]);
+    onPageCountChangeRef.current(pageCount);
+  }, [pageCount]);
 
+  // Synchronize explicit container height on .ProseMirror in IEEE two-column mode so
+  // column-fill: auto fills Left column top-to-bottom before Right column even on partial pages.
   useEffect(() => {
     const contentEl = contentRef.current;
-    const sheetEl = sheetRef.current;
-    if (!contentEl || !sheetEl) return;
+    if (!contentEl) return;
+    const proseEl = contentEl.querySelector('.ProseMirror') as HTMLElement | null;
+    if (!proseEl) return;
 
-    const verticalPadPx = (marginTopMm + marginBottomMm) * MM_TO_PX;
+    if (templateId === 'ieee') {
+      const targetH = Math.max(
+        180,
+        Math.round(totalCanvasHeightPx - marginTopPx - marginBottomPx)
+      );
+      proseEl.style.height = `${targetH}px`;
+    } else {
+      proseEl.style.height = '';
+    }
+  }, [templateId, totalCanvasHeightPx, marginTopPx, marginBottomPx, editor]);
 
-    const updateHeight = () => {
-      if (!contentRef.current) return;
-      const contentHeight = contentRef.current.scrollHeight;
-      setSheetHeightPx(Math.max(pageHeightPx, Math.ceil(contentHeight + verticalPadPx)));
+  // Drive live block & reference pagination whenever editor content, template, or geometry changes
+  useEffect(() => {
+    const contentEl = contentRef.current;
+    if (!contentEl || !editor || editor.isDestroyed) return;
+
+    const metrics: PaginationMetrics = {
+      templateId,
+      paperSize,
+      pageWidthPx,
+      pageHeightPx,
+      marginTopPx,
+      marginBottomPx,
+      marginHPx,
+      pageGapPx: PAGE_GAP_PX,
+      onPageCountChange: handlePaginationPages,
+      onRefPaginationChange: handleRefPagination,
     };
 
-    updateHeight();
-    const ro = new ResizeObserver(updateHeight);
-    ro.observe(contentEl);
-    ro.observe(sheetEl);
-    return () => ro.disconnect();
-  }, [pageHeightPx, marginTopMm, marginBottomMm, templateId, paperSize]);
+    schedulePaginationPass(editor, metrics, 0);
+
+    const observedSet = new Set<Element>();
+    const ro = new ResizeObserver(() => {
+      schedulePaginationPass(editor, metrics, 16);
+    });
+
+    const syncObservedNodes = () => {
+      if (!observedSet.has(contentEl)) {
+        ro.observe(contentEl);
+        observedSet.add(contentEl);
+      }
+      const nodeViews = contentEl.querySelectorAll('[data-node-view-wrapper]');
+      nodeViews.forEach((el) => {
+        if (!observedSet.has(el)) {
+          ro.observe(el);
+          observedSet.add(el);
+        }
+      });
+    };
+    syncObservedNodes();
+
+    const handleMediaLoad = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'IMG' || target.tagName === 'SVG')) {
+        schedulePaginationPass(editor, metrics, 16);
+      }
+    };
+    contentEl.addEventListener('load', handleMediaLoad, true);
+    contentEl.addEventListener('error', handleMediaLoad, true);
+
+    const mo = new MutationObserver((mutations) => {
+      const hasRealMutation = mutations.some((m) => {
+        const t = m.target as HTMLElement | null;
+        if (t?.getAttribute?.('data-pagination-spacer') === 'true') return false;
+        const added = Array.from(m.addedNodes);
+        const removed = Array.from(m.removedNodes);
+        const allSpacers =
+          added.every(
+            (n) =>
+              n instanceof HTMLElement &&
+              n.getAttribute('data-pagination-spacer') === 'true'
+          ) &&
+          removed.every(
+            (n) =>
+              n instanceof HTMLElement &&
+              n.getAttribute('data-pagination-spacer') === 'true'
+          );
+        return !allSpacers;
+      });
+      if (hasRealMutation) {
+        syncObservedNodes();
+        schedulePaginationPass(editor, metrics, 24);
+      }
+    });
+    mo.observe(contentEl, { childList: true, subtree: true });
+
+    let cancelled = false;
+    if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+      void document.fonts.ready.then(() => {
+        if (!cancelled) {
+          schedulePaginationPass(editor, metrics, 16);
+        }
+      });
+    }
+
+    const postMountTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        syncObservedNodes();
+        schedulePaginationPass(editor, metrics, 0);
+      }
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(postMountTimer);
+      contentEl.removeEventListener('load', handleMediaLoad, true);
+      contentEl.removeEventListener('error', handleMediaLoad, true);
+      mo.disconnect();
+      ro.disconnect();
+    };
+  }, [
+    editor,
+    templateId,
+    paperSize,
+    pageWidthPx,
+    pageHeightPx,
+    marginTopPx,
+    marginBottomPx,
+    marginHPx,
+    isViewMode,
+    handlePaginationPages,
+    handleRefPagination,
+  ]);
 
   useEffect(() => {
     const container = mainRef.current;
@@ -384,7 +521,12 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
           onClick={(e) => {
             if (isViewMode || !editor || editor.isDestroyed) return;
             const sel = window.getSelection();
-            if (e.target === sheetRef.current && (!sel || sel.isCollapsed)) {
+            const target = e.target as HTMLElement | null;
+            if (
+              target &&
+              target.closest('[data-page-card="true"]') &&
+              (!sel || sel.isCollapsed)
+            ) {
               editor.commands.focus('end');
             }
           }}
@@ -392,67 +534,74 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
             isViewMode ? 'paper-view-mode' : ''
           } origin-top-left`}
           style={{
-            width: `${pageWidthMm}mm`,
-            minHeight: `${pageCount * pageHeightMm}mm`,
+            width: `${pageWidthPx}px`,
+            minHeight: `${totalCanvasHeightPx}px`,
             padding: `${marginTop} ${marginH} ${marginBottom} ${marginH}`,
             transform: scale === 1 ? undefined : `scale(${scale})`,
           }}
         >
-          {/* Subtle Page Margin Corner Guides */}
-          {!isViewMode && (
-            <div
-              aria-hidden="true"
-              className="paper-margin-guide pointer-events-none absolute inset-0"
-            >
-              <div
-                className="absolute border-r border-b border-slate-300/75 w-3 h-3"
-                style={{
-                  top: marginTop,
-                  left: marginH,
-                  transform: 'translate(-100%, -100%)',
-                }}
-              />
-              <div
-                className="absolute border-l border-b border-slate-300/75 w-3 h-3"
-                style={{
-                  top: marginTop,
-                  right: marginH,
-                  transform: 'translate(100%, -100%)',
-                }}
-              />
-            </div>
-          )}
-
-          {/* Page Break Visual Dividers */}
-          {Array.from({ length: pageCount - 1 }, (_, i) => {
-            const topMm = (i + 1) * pageHeightMm;
+          {/* Distinct Separated Page Cards */}
+          {Array.from({ length: pageCount }, (_, i) => {
+            const topPx = i * pageStridePx;
             return (
               <div
                 key={i}
+                data-page-card="true"
                 aria-hidden="true"
-                className="paper-page-guide pointer-events-none absolute left-0 right-0 z-10 flex items-center"
-                style={{ top: `${topMm}mm`, transform: 'translateY(-50%)' }}
+                className="paper-page-card"
+                style={{
+                  top: `${topPx}px`,
+                  height: `${pageHeightPx}px`,
+                }}
               >
-                <div className="w-full border-t border-dashed border-slate-300" />
-                <span className="absolute right-3 bg-slate-100 border border-slate-200 text-[10px] font-mono-tabular text-slate-500 px-2 py-0.5 rounded">
-                  Page {i + 2}
-                </span>
+                {!isViewMode && (
+                  <div className="paper-margin-guide pointer-events-none absolute inset-0">
+                    <div
+                      className="absolute border-r border-b border-slate-300/75 w-3 h-3"
+                      style={{
+                        top: marginTop,
+                        left: marginH,
+                        transform: 'translate(-100%, -100%)',
+                      }}
+                    />
+                    <div
+                      className="absolute border-l border-b border-slate-300/75 w-3 h-3"
+                      style={{
+                        top: marginTop,
+                        right: marginH,
+                        transform: 'translate(100%, -100%)',
+                      }}
+                    />
+                    <div
+                      className="absolute border-r border-t border-slate-300/75 w-3 h-3"
+                      style={{
+                        bottom: marginBottom,
+                        left: marginH,
+                        transform: 'translate(-100%, 100%)',
+                      }}
+                    />
+                    <div
+                      className="absolute border-l border-t border-slate-300/75 w-3 h-3"
+                      style={{
+                        bottom: marginBottom,
+                        right: marginH,
+                        transform: 'translate(100%, 100%)',
+                      }}
+                    />
+                  </div>
+                )}
+
+                {!isViewMode && templateId !== 'apa' && (
+                  <div className="paper-page-guide pointer-events-none absolute top-2.5 right-4 text-[10px] font-mono-tabular text-slate-400">
+                    {paperSize.toUpperCase()} · Page {i + 1}
+                  </div>
+                )}
               </div>
             );
           })}
 
-          {/* Non-APA Subtle Page 1 Badge */}
-          {!isViewMode && templateId !== 'apa' && (
-            <div
-              aria-hidden="true"
-              className="paper-page-guide pointer-events-none absolute top-2 right-4 text-[10px] font-mono-tabular text-slate-400"
-            >
-              {paperSize.toUpperCase()} · Page 1
-            </div>
-          )}
-
           {/* TipTap WYSIWYG Document Content */}
-          <div ref={contentRef}>
+          <div ref={contentRef} className="relative z-10">
             <EditorContent editor={editor} />
           </div>
         </div>

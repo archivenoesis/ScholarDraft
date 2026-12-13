@@ -39,6 +39,7 @@ interface RightSidebarProps {
   references: ReferenceItem[];
   citationStyle: CitationStyle;
   highlightedRefId?: string | null;
+  highlightTick?: number;
   onJumpToHeading: (headingText: string) => void;
   onChangeCitationStyle: (style: CitationStyle) => void;
   onAddReference: (ref: Omit<ReferenceItem, 'id'>) => void;
@@ -58,6 +59,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   references,
   citationStyle,
   highlightedRefId,
+  highlightTick,
   onJumpToHeading,
   onChangeCitationStyle,
   onAddReference,
@@ -95,11 +97,28 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   const [editType, setEditType] = useState<ReferenceItem['type']>('journal');
 
   useEffect(() => {
-    if (highlightedRefId) {
+    if (!highlightedRefId || !isOpen || activeTab !== 'references') return;
+    if (searchQuery.trim()) {
+      const visible = references.some((r) => {
+        if (r.id !== highlightedRefId) return false;
+        const q = searchQuery.toLowerCase();
+        return (
+          r.authors.toLowerCase().includes(q) ||
+          r.title.toLowerCase().includes(q) ||
+          r.venue.toLowerCase().includes(q) ||
+          r.year.includes(q)
+        );
+      });
+      if (!visible) {
+        setSearchQuery('');
+      }
+    }
+    const frameId = requestAnimationFrame(() => {
       const el = document.getElementById(`ref-card-${highlightedRefId}`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [highlightedRefId]);
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [highlightedRefId, highlightTick, activeTab, isOpen, searchQuery, references]);
 
   if (!isOpen) return null;
 
@@ -611,11 +630,11 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   <div
                     key={ref.id}
                     id={`ref-card-${ref.id}`}
-                    className={`p-2.5 rounded-md border transition-colors ${
+                    className={`p-2.5 rounded-md border transition-all ${
                       isEditing
                         ? 'border-blue-900 bg-blue-50/40'
                         : isHighlighted
-                          ? 'border-blue-900 bg-blue-50/70'
+                          ? 'border-blue-900 bg-blue-50/80 ring-2 ring-blue-900/25 shadow-xs'
                           : 'border-slate-200 bg-white hover:border-slate-300'
                     }`}
                   >

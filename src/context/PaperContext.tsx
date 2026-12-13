@@ -1,12 +1,24 @@
 import React, { createContext, useContext } from 'react';
 import { CitationStyle, ReferenceItem, TemplateId } from '../types/paper';
 
+export interface RefItemPageBreak {
+  beforeIdx: number;
+  col2PadPx: number;
+  spacerHeightPx: number;
+}
+
+export interface RefPaginationPlan {
+  colBreakBeforeIndices: number[];
+  pageBreaks: RefItemPageBreak[];
+}
+
 export interface PaperEditorContextValue {
   templateId: TemplateId;
   citationStyle: CitationStyle;
   references: ReferenceItem[];
   selectedBlockId: string | null;
   isViewMode: boolean;
+  refPaginationBreaks: Record<number, RefPaginationPlan>;
   setSelectedBlockId: (id: string | null) => void;
   onEditFigure: (pos: number, attrs: Record<string, unknown>) => void;
   onEditTable: (pos: number, attrs: Record<string, unknown>) => void;
@@ -36,6 +48,7 @@ export function usePaperEditorContext(): PaperEditorContextValue {
       references: [],
       selectedBlockId: null,
       isViewMode: false,
+      refPaginationBreaks: {},
       setSelectedBlockId: () => {},
       onEditFigure: () => {},
       onEditTable: () => {},

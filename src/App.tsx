@@ -10,7 +10,7 @@ import { TextStyle } from '@tiptap/extension-text-style';
 import FontFamily from '@tiptap/extension-font-family';
 import Placeholder from '@tiptap/extension-placeholder';
 
-import { PaperEditorProvider } from './context/PaperContext';
+import { PaperEditorProvider, RefPaginationPlan } from './context/PaperContext';
 import { FontSize } from './extensions/FontSize';
 import { PaperHeaderNode } from './extensions/PaperHeaderNode';
 import { AbstractBlockNode } from './extensions/AbstractBlockNode';
@@ -22,6 +22,7 @@ import {
 } from './extensions/AcademicEquationNode';
 import { CitationNode } from './extensions/CitationNode';
 import { ReferencesBlockNode } from './extensions/ReferencesBlockNode';
+import { PaginationExtension } from './extensions/PaginationExtension';
 
 import { TopBar } from './components/TopBar';
 import { RibbonToolbar } from './components/RibbonToolbar';
@@ -250,7 +251,12 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
   const [sidebarTab, setSidebarTab] = useState<'outline' | 'references'>('outline');
   const [highlightedRefId, setHighlightedRefId] = useState<string | null>(null);
+  const [highlightTick, setHighlightTick] = useState<number>(0);
+  const highlightTimerRef = useRef<number | null>(null);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
+  const [refPaginationBreaks, setRefPaginationBreaks] = useState<
+    Record<number, RefPaginationPlan>
+  >({});
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
   const [hasCustomTemplate, setHasCustomTemplate] = useState<boolean>(() => {
     return Boolean(localStorage.getItem(CUSTOM_TEMPLATE_KEY));
@@ -308,6 +314,7 @@ export default function App() {
       InlineEquationNode,
       CitationNode,
       ReferencesBlockNode,
+      PaginationExtension,
     ],
     content: initialState.editorJson,
     editorProps: {
@@ -401,6 +408,25 @@ export default function App() {
       }
     }
   }, [editor, isViewMode, clearAllSelections]);
+
+  useEffect(() => {
+    if (editor && !editor.isDestroyed) {
+      const citationStorage = (
+        editor.storage as unknown as Record<string, { references?: ReferenceItem[] } | undefined>
+      ).citationNode;
+      if (citationStorage) {
+        citationStorage.references = references;
+      }
+    }
+  }, [editor, references]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!hasActivePaper) return;
@@ -702,9 +728,17 @@ export default function App() {
   const handleOpenReferences = useCallback((highlightId?: string) => {
     setSidebarOpen(true);
     setSidebarTab('references');
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
     if (highlightId) {
       setHighlightedRefId(highlightId);
-      setTimeout(() => setHighlightedRefId(null), 2600);
+      setHighlightTick((t) => t + 1);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedRefId(null);
+      }, 3000);
     }
   }, []);
 
@@ -1842,6 +1876,7 @@ export default function App() {
       references,
       selectedBlockId,
       isViewMode,
+      refPaginationBreaks,
       setSelectedBlockId: handleSelectBlock,
       onEditFigure: handleEditFigureFromNode,
       onEditTable: handleEditTableFromNode,
@@ -1854,6 +1889,7 @@ export default function App() {
       references,
       selectedBlockId,
       isViewMode,
+      refPaginationBreaks,
       handleSelectBlock,
       handleEditFigureFromNode,
       handleEditTableFromNode,
@@ -2130,6 +2166,7 @@ export default function App() {
               onChangeZoom={setZoom}
               isViewMode={isViewMode}
               onPageCountChange={setPageCount}
+              onRefPaginationChange={setRefPaginationBreaks}
               onDropImageFile={handleDropImageFile}
               onClearSelection={clearAllSelections}
               onClearBlockSelection={() => setSelectedBlockId(null)}
@@ -2145,6 +2182,7 @@ export default function App() {
                 references={references}
                 citationStyle={citationStyle}
                 highlightedRefId={highlightedRefId}
+                highlightTick={highlightTick}
                 onJumpToHeading={handleJumpToHeading}
                 onChangeCitationStyle={setCitationStyle}
                 onAddReference={handleAddReference}
