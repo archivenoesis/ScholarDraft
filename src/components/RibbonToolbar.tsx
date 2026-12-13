@@ -19,9 +19,13 @@ import {
   Table2,
   Sigma,
   Quote,
+  FileCode2,
 } from 'lucide-react';
 import { TemplateId } from '../types/paper';
-import { toRoman } from '../utils/academicHelpers';
+import {
+  getShortcutLabel,
+  insertAutoNumberedSectionHeading,
+} from '../utils/shortcuts';
 
 interface RibbonToolbarProps {
   editor: Editor | null;
@@ -29,6 +33,7 @@ interface RibbonToolbarProps {
   onInsertFigure: () => void;
   onInsertTable: () => void;
   onInsertEquation: () => void;
+  onOpenLatexImport: () => void;
   onInsertCitation: () => void;
 }
 
@@ -46,6 +51,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   onInsertFigure,
   onInsertTable,
   onInsertEquation,
+  onOpenLatexImport,
   onInsertCitation,
 }) => {
   if (!editor) return null;
@@ -58,48 +64,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
     (templateId === 'ieee' ? '10pt' : templateId === 'apa' ? '12pt' : '11pt');
 
   const handleInsertSectionHeading = (subLevel: boolean) => {
-    // Count existing level-2 headings (excluding REFERENCES) to compute auto number
-    let h2Count = 0;
-    let h3Count = 0;
-    editor.state.doc.descendants((node) => {
-      if (node.type.name === 'heading') {
-        const txt = node.textContent.trim().toUpperCase();
-        if (txt === 'REFERENCES' || txt === 'ACKNOWLEDGMENT') return;
-        if (node.attrs.level <= 2) {
-          h2Count += 1;
-          h3Count = 0;
-        } else {
-          h3Count += 1;
-        }
-      }
-    });
-
-    let prefix = '';
-    if (templateId === 'ieee') {
-      prefix = subLevel
-        ? `${String.fromCharCode(65 + h3Count)}. `
-        : `${toRoman(h2Count + 1)}. `;
-    } else if (templateId === 'imrad' || templateId === 'slr') {
-      prefix = subLevel
-        ? `${Math.max(1, h2Count)}.${h3Count + 1} `
-        : `${h2Count + 1}. `;
-    }
-
-    const defaultLabel = subLevel
-      ? `${prefix}Subsection Heading`
-      : templateId === 'ieee'
-        ? `${prefix}NEW SECTION`
-        : `${prefix}New Section`;
-
-    editor
-      .chain()
-      .focus()
-      .insertContent({
-        type: 'heading',
-        attrs: { level: subLevel ? 3 : 2 },
-        content: [{ type: 'text', text: defaultLabel }],
-      })
-      .run();
+    insertAutoNumberedSectionHeading(editor, templateId, subLevel);
   };
 
   const btnBase =
@@ -109,7 +74,14 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   return (
     <div className="no-print bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none z-20">
       {/* Left: Text Formatting Controls */}
-      <div className="flex flex-wrap items-center gap-1">
+      <div
+        className="flex flex-wrap items-center gap-1"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement)?.tagName !== 'SELECT') {
+            e.preventDefault();
+          }
+        }}
+      >
         {/* Undo / Redo */}
         <div className="flex items-center gap-0.5 pr-1.5 border-r border-slate-200">
           <button
@@ -117,7 +89,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             onClick={() => editor.chain().focus().undo().run()}
             disabled={!editor.can().undo()}
             className={btnBase}
-            title="Undo (Ctrl+Z)"
+            data-tooltip="Undo"
+            data-shortcut={getShortcutLabel('undo')}
+            aria-label="Undo"
           >
             <Undo2 className="w-3.5 h-3.5" />
           </button>
@@ -126,7 +100,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             onClick={() => editor.chain().focus().redo().run()}
             disabled={!editor.can().redo()}
             className={btnBase}
-            title="Redo (Ctrl+Y)"
+            data-tooltip="Redo"
+            data-shortcut={getShortcutLabel('redo')}
+            aria-label="Redo"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
@@ -140,7 +116,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
               editor.chain().focus().setFontFamily(e.target.value).run()
             }
             className="h-7 px-2 text-xs bg-white border border-slate-200 rounded text-slate-800 outline-none focus:border-blue-900"
-            title="Font Family"
+            data-tooltip="Font Family"
+            aria-label="Font Family"
           >
             {FONT_FAMILIES.map((f) => (
               <option key={f.label} value={f.value}>
@@ -155,7 +132,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
               editor.chain().focus().setFontSize(e.target.value).run()
             }
             className="h-7 px-1.5 text-xs bg-white border border-slate-200 rounded text-slate-800 outline-none focus:border-blue-900 tabular-nums"
-            title="Font Size (8pt – 18pt)"
+            data-tooltip="Font Size (8pt – 18pt)"
+            aria-label="Font Size"
           >
             {FONT_SIZES.map((sz) => (
               <option key={sz} value={sz}>
@@ -171,7 +149,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleBold().run()}
             className={`${btnBase} ${editor.isActive('bold') ? btnActive : ''}`}
-            title="Bold"
+            data-tooltip="Bold"
+            data-shortcut={getShortcutLabel('bold')}
+            aria-label="Bold"
           >
             <Bold className="w-3.5 h-3.5" />
           </button>
@@ -179,7 +159,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleItalic().run()}
             className={`${btnBase} ${editor.isActive('italic') ? btnActive : ''}`}
-            title="Italic"
+            data-tooltip="Italic"
+            data-shortcut={getShortcutLabel('italic')}
+            aria-label="Italic"
           >
             <Italic className="w-3.5 h-3.5" />
           </button>
@@ -187,7 +169,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleUnderline().run()}
             className={`${btnBase} ${editor.isActive('underline') ? btnActive : ''}`}
-            title="Underline"
+            data-tooltip="Underline"
+            data-shortcut={getShortcutLabel('underline')}
+            aria-label="Underline"
           >
             <Underline className="w-3.5 h-3.5" />
           </button>
@@ -195,7 +179,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleSuperscript().run()}
             className={`${btnBase} ${editor.isActive('superscript') ? btnActive : ''}`}
-            title="Superscript (x²)"
+            data-tooltip="Superscript (x²)"
+            data-shortcut={getShortcutLabel('superscript')}
+            aria-label="Superscript"
           >
             <Superscript className="w-3.5 h-3.5" />
           </button>
@@ -203,7 +189,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleSubscript().run()}
             className={`${btnBase} ${editor.isActive('subscript') ? btnActive : ''}`}
-            title="Subscript (x₂)"
+            data-tooltip="Subscript (x₂)"
+            data-shortcut={getShortcutLabel('subscript')}
+            aria-label="Subscript"
           >
             <Subscript className="w-3.5 h-3.5" />
           </button>
@@ -217,7 +205,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'left' }) ? btnActive : ''
             }`}
-            title="Align Left"
+            data-tooltip="Align Left"
+            data-shortcut={getShortcutLabel('alignLeft')}
+            aria-label="Align Left"
           >
             <AlignLeft className="w-3.5 h-3.5" />
           </button>
@@ -227,7 +217,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'center' }) ? btnActive : ''
             }`}
-            title="Align Center"
+            data-tooltip="Align Center"
+            data-shortcut={getShortcutLabel('alignCenter')}
+            aria-label="Align Center"
           >
             <AlignCenter className="w-3.5 h-3.5" />
           </button>
@@ -237,7 +229,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'right' }) ? btnActive : ''
             }`}
-            title="Align Right"
+            data-tooltip="Align Right"
+            data-shortcut={getShortcutLabel('alignRight')}
+            aria-label="Align Right"
           >
             <AlignRight className="w-3.5 h-3.5" />
           </button>
@@ -247,7 +241,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'justify' }) ? btnActive : ''
             }`}
-            title="Justify"
+            data-tooltip="Justify"
+            data-shortcut={getShortcutLabel('alignJustify')}
+            aria-label="Justify"
           >
             <AlignJustify className="w-3.5 h-3.5" />
           </button>
@@ -259,7 +255,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleBulletList().run()}
             className={`${btnBase} ${editor.isActive('bulletList') ? btnActive : ''}`}
-            title="Bullet List"
+            data-tooltip="Bullet List"
+            data-shortcut={getShortcutLabel('bulletList')}
+            aria-label="Bullet List"
           >
             <List className="w-3.5 h-3.5" />
           </button>
@@ -267,7 +265,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
             className={`${btnBase} ${editor.isActive('orderedList') ? btnActive : ''}`}
-            title="Numbered List"
+            data-tooltip="Numbered List"
+            data-shortcut={getShortcutLabel('orderedList')}
+            aria-label="Numbered List"
           >
             <ListOrdered className="w-3.5 h-3.5" />
           </button>
@@ -275,13 +275,17 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
       </div>
 
       {/* Right: Academic Insert Tools */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div
+        className="flex flex-wrap items-center gap-1.5"
+        onMouseDown={(e) => e.preventDefault()}
+      >
         <div className="inline-flex rounded border border-slate-200 bg-white overflow-hidden">
           <button
             type="button"
             onClick={() => handleInsertSectionHeading(false)}
             className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-            title="Insert auto-numbered primary Section Heading"
+            data-tooltip="Insert Auto-Numbered Section"
+            data-shortcut={getShortcutLabel('insertSection')}
           >
             <Heading2 className="w-3.5 h-3.5 text-blue-900" />
             <span>Section</span>
@@ -290,7 +294,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             type="button"
             onClick={() => handleInsertSectionHeading(true)}
             className="px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 border-l border-slate-200 whitespace-nowrap"
-            title="Insert Subsection Heading"
+            data-tooltip="Insert Subsection Heading"
+            data-shortcut={getShortcutLabel('insertSubsection')}
           >
             + Sub
           </button>
@@ -299,6 +304,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         <button
           type="button"
           onClick={onInsertFigure}
+          data-tooltip="Import Figure"
+          data-shortcut={getShortcutLabel('insertFigure')}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <ImagePlus className="w-3.5 h-3.5 text-blue-900" />
@@ -308,6 +315,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         <button
           type="button"
           onClick={onInsertTable}
+          data-tooltip="Insert Table"
+          data-shortcut={getShortcutLabel('insertTable')}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Table2 className="w-3.5 h-3.5 text-blue-900" />
@@ -317,6 +326,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         <button
           type="button"
           onClick={onInsertEquation}
+          data-tooltip="Insert Equation"
+          data-shortcut={getShortcutLabel('insertEquation')}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Sigma className="w-3.5 h-3.5 text-blue-900" />
@@ -325,7 +336,20 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
 
         <button
           type="button"
+          onClick={onOpenLatexImport}
+          data-tooltip="Paste Entire LaTeX / .tex File"
+          data-shortcut={getShortcutLabel('pasteLatex')}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+        >
+          <FileCode2 className="w-3.5 h-3.5 text-blue-900" />
+          <span>Paste LaTeX</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onInsertCitation}
+          data-tooltip="Insert Citation / References"
+          data-shortcut={getShortcutLabel('insertCitation')}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-blue-900 hover:bg-blue-800 text-xs font-medium text-white whitespace-nowrap shadow-2xs"
         >
           <Quote className="w-3.5 h-3.5" />

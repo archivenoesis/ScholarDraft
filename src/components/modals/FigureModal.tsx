@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Upload, X, Info, Image as ImageIcon } from 'lucide-react';
 import { FigureWidthMode } from '../../types/paper';
+import { getShortcutLabel } from '../../utils/shortcuts';
 
 interface FigureModalProps {
   isOpen: boolean;
@@ -86,7 +87,7 @@ export const FigureModal: React.FC<FigureModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[1px] p-4">
+    <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[1px] p-4">
       <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-lg overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
           <h2 className="font-display text-sm font-semibold text-slate-900">
@@ -95,6 +96,9 @@ export const FigureModal: React.FC<FigureModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            data-tooltip="Close"
+            data-shortcut={getShortcutLabel('escape')}
+            aria-label="Close"
             className="text-slate-400 hover:text-slate-700 p-1 rounded"
           >
             <X className="w-4 h-4" />
@@ -129,6 +133,7 @@ export const FigureModal: React.FC<FigureModalProps> = ({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) handleFile(file);
+                e.target.value = '';
               }}
               className="hidden"
             />

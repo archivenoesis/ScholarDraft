@@ -30,6 +30,23 @@ import {
   toRoman,
 } from './academicHelpers';
 import { getDesktopBridge } from './desktopBridge';
+import {
+  buildBodyGridMap,
+  getHeaderColCount,
+  isNumericCellValue,
+  resolveTableVisual,
+} from './tableHelpers';
+
+function resolveDocxAlignment(
+  textAlign: unknown,
+  fallback: (typeof AlignmentType)[keyof typeof AlignmentType]
+) {
+  if (textAlign === 'center') return AlignmentType.CENTER;
+  if (textAlign === 'right') return AlignmentType.RIGHT;
+  if (textAlign === 'justify') return AlignmentType.JUSTIFIED;
+  if (textAlign === 'left') return AlignmentType.LEFT;
+  return fallback;
+}
 
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -103,6 +120,7 @@ function convertInlineNodesToRuns(
       const underline = marks.some((m) => m.type === 'underline');
       const sup = marks.some((m) => m.type === 'superscript');
       const sub = marks.some((m) => m.type === 'subscript');
+      const isCode = marks.some((m) => m.type === 'code');
 
       runs.push(
         new TextRun({
@@ -112,8 +130,8 @@ function convertInlineNodesToRuns(
           underline: underline ? {} : undefined,
           superScript: sup,
           subScript: sub,
-          font: fontName,
-          size: fontSizeHalfPt,
+          font: isCode ? 'Courier New' : fontName,
+          size: isCode ? Math.max(16, fontSizeHalfPt - 2) : fontSizeHalfPt,
           color: '000000',
         })
       );
@@ -484,18 +502,30 @@ export async function buildDocxBlob(
       const childrenNodes = Array.isArray(node.content)
         ? (node.content as Array<Record<string, unknown>>)
         : [];
-      const text = childrenNodes.map((c) => String(c.text || '')).join('');
+      const text = childrenNodes
+        .map((c) =>
+          String(
+            c.text ||
+              ((c.attrs as Record<string, unknown> | undefined)?.latex ?? '')
+          )
+        )
+        .join('');
+      const headingLevel =
+        level === 1
+          ? HeadingLevel.HEADING_1
+          : level === 2
+            ? HeadingLevel.HEADING_2
+            : HeadingLevel.HEADING_3;
+      const defaultHeadingAlign =
+        (isIEEE || isAPA) && level <= 2
+          ? AlignmentType.CENTER
+          : AlignmentType.LEFT;
       bodyChildren.push(
         new Paragraph({
-          heading: level <= 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3,
+          heading: headingLevel,
           keepNext: true,
-          alignment:
-            isIEEE && level <= 2
-              ? AlignmentType.CENTER
-              : isAPA && level <= 2
-                ? AlignmentType.CENTER
-                : AlignmentType.LEFT,
-          spacing: { before: 200, after: 80 },
+          alignment: resolveDocxAlignment(attrs.textAlign, defaultHeadingAlign),
+          spacing: { before: level === 1 ? 80 : 200, after: 80 },
           children: [
             new TextRun({
               text: isIEEE && level <= 2 ? text.toUpperCase() : text,
@@ -503,7 +533,7 @@ export async function buildDocxBlob(
               smallCaps: isIEEE && level <= 2,
               italics: isIEEE && level === 3,
               font: fontName,
-              size: isIEEE ? 20 : 24,
+              size: level === 1 ? 32 : isIEEE ? 20 : 24,
               color: '000000',
             }),
           ],
@@ -521,9 +551,15 @@ export async function buildDocxBlob(
         bodySizeHalfPt
       );
       const isAfterHeading = prevType === 'heading';
+      const isBlank = templateId === 'blank';
+      const defaultParagraphAlign =
+        isAPA || isBlank ? AlignmentType.LEFT : AlignmentType.JUSTIFIED;
       bodyChildren.push(
         new Paragraph({
-          alignment: isAPA ? AlignmentType.LEFT : AlignmentType.JUSTIFIED,
+          alignment: resolveDocxAlignment(
+            attrs.textAlign,
+            defaultParagraphAlign
+          ),
           spacing: {
             after: isAPA ? 0 : 100,
             line: isAPA ? 480 : 276,
@@ -536,42 +572,102 @@ export async function buildDocxBlob(
           children: runs,
         })
       );
-    } else if (type === 'bulletList' || type === 'orderedList') {
-      const items = Array.isArray(node.content)
+    } else if (type === 'blockquote') {
+      const bqChildren = Array.isArray(node.content)
         ? (node.content as Array<Record<string, unknown>>)
         : [];
-      items.forEach((li, liIdx) => {
-        const pNodes = Array.isArray(li.content)
-          ? (li.content as Array<Record<string, unknown>>)
+      for (const bqNode of bqChildren) {
+        const inner = Array.isArray(bqNode.content)
+          ? (bqNode.content as Array<Record<string, unknown>>)
           : [];
-        pNodes.forEach((p) => {
-          const childrenNodes = Array.isArray(p.content)
-            ? (p.content as Array<Record<string, unknown>>)
-            : [];
-          const prefix = type === 'orderedList' ? `${liIdx + 1}. ` : '• ';
-          bodyChildren.push(
-            new Paragraph({
-              indent: { left: 360 },
-              spacing: { after: 60 },
-              children: [
-                new TextRun({
-                  text: prefix,
-                  font: fontName,
-                  size: bodySizeHalfPt,
-                  color: '000000',
-                }),
-                ...convertInlineNodesToRuns(
-                  childrenNodes,
-                  references,
-                  citationStyle,
-                  fontName,
-                  bodySizeHalfPt
-                ),
-              ],
-            })
-          );
-        });
+        bodyChildren.push(
+          new Paragraph({
+            indent: { left: 540, right: 360 },
+            spacing: { before: 60, after: 80 },
+            children: convertInlineNodesToRuns(
+              inner,
+              references,
+              citationStyle,
+              fontName,
+              bodySizeHalfPt
+            ),
+          })
+        );
+      }
+    } else if (type === 'codeBlock') {
+      const codeChildren = Array.isArray(node.content)
+        ? (node.content as Array<Record<string, unknown>>)
+        : [];
+      const rawCode = codeChildren.map((c) => String(c.text || '')).join('');
+      const codeLines = rawCode.split(/\r?\n/);
+      codeLines.forEach((line, lIdx) => {
+        bodyChildren.push(
+          new Paragraph({
+            indent: { left: 320 },
+            shading: { fill: 'F8FAFC', type: ShadingType.CLEAR },
+            spacing: { before: lIdx === 0 ? 60 : 0, after: lIdx === codeLines.length - 1 ? 100 : 20 },
+            children: [
+              new TextRun({
+                text: line || ' ',
+                font: 'Courier New',
+                size: 17,
+                color: '0F172A',
+              }),
+            ],
+          })
+        );
       });
+    } else if (type === 'bulletList' || type === 'orderedList') {
+      const emitList = (
+        listNode: Record<string, unknown>,
+        ordered: boolean,
+        depth: number
+      ) => {
+        const items = Array.isArray(listNode.content)
+          ? (listNode.content as Array<Record<string, unknown>>)
+          : [];
+        items.forEach((li, liIdx) => {
+          const pNodes = Array.isArray(li.content)
+            ? (li.content as Array<Record<string, unknown>>)
+            : [];
+          pNodes.forEach((p, pIdx) => {
+            if (p.type === 'bulletList' || p.type === 'orderedList') {
+              emitList(p, p.type === 'orderedList', depth + 1);
+              return;
+            }
+            const childrenNodes = Array.isArray(p.content)
+              ? (p.content as Array<Record<string, unknown>>)
+              : [];
+            const prefix = pIdx === 0 ? (ordered ? `${liIdx + 1}. ` : '• ') : '';
+            bodyChildren.push(
+              new Paragraph({
+                indent: { left: 360 * (depth + 1) },
+                spacing: { after: 60 },
+                children: [
+                  ...(prefix
+                    ? [
+                        new TextRun({
+                          text: prefix,
+                          font: fontName,
+                          size: bodySizeHalfPt,
+                          color: '000000',
+                        }),
+                      ]
+                    : []),
+                  ...convertInlineNodesToRuns(
+                    childrenNodes,
+                    references,
+                    citationStyle,
+                    fontName,
+                    bodySizeHalfPt
+                  ),
+                ],
+              })
+            );
+          });
+        });
+      };
+      emitList(node, type === 'orderedList', 0);
     } else if (type === 'academicEquation') {
       equationCounter += 1;
       const latex = String(attrs.latex || '');
@@ -686,33 +782,54 @@ export async function buildDocxBlob(
           keepNext: true,
           spacing: { before: 140, after: 60 },
           children: [
-            new TextRun({ text: `${tblLabel} `, bold: true, font: fontName, size: 17, color: '000000' }),
-            new TextRun({
-              text: isIEEE ? tbl.title.toUpperCase() : tbl.title,
-              italics: !isIEEE,
-              font: fontName,
-              size: 17,
-              color: '000000',
-            }),
+            new TextRun({ text: tbl.title ? `${tblLabel} ` : tblLabel, bold: true, font: fontName, size: 17, color: '000000' }),
+            ...(tbl.title
+              ? [
+                  new TextRun({
+                    text: isIEEE ? tbl.title.toUpperCase() : tbl.title,
+                    italics: !isIEEE,
+                    font: fontName,
+                    size: 17,
+                    color: '000000',
+                  }),
+                ]
+              : []),
           ],
         })
       );
 
-      const isGrid = tbl.stylePreset === 'full-grid' || tbl.stylePreset === 'gap-matrix';
-      const thinBorder = {
-        style: BorderStyle.SINGLE,
-        size: 4,
-        color: isGrid ? '94A3B8' : 'FFFFFF',
-      };
+      const visual = resolveTableVisual(tbl);
+      const noneBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+      const gridBorder = { style: BorderStyle.SINGLE, size: 4, color: '94A3B8' };
+      const horizBorder = { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' };
       const ruleBorder = { style: BorderStyle.SINGLE, size: 12, color: '0F172A' };
+      const headerBottomBorder = { style: BorderStyle.SINGLE, size: 6, color: '0F172A' };
 
-      const cellMargins = { top: 60, bottom: 60, left: 90, right: 90 };
+      const cellMargins = visual.compact
+        ? { top: 35, bottom: 35, left: 65, right: 65 }
+        : { top: 60, bottom: 60, left: 90, right: 90 };
       const isBooktabsStyle =
         tbl.stylePreset === 'booktabs' || tbl.stylePreset === 'grouped-ablation';
 
+      const bodyRows = tbl.rows || [];
+      const colCount = getHeaderColCount(tbl.headerRows || [], bodyRows);
+      const { anchorMap: bodyAnchorMap, ownerMap: bodyOwnerMap } = buildBodyGridMap(
+        bodyRows.length,
+        colCount,
+        tbl.bodyMerges
+      );
+
       const docxRows: TableRow[] = [];
       (tbl.headerRows || []).forEach((hRow, rIdx) => {
-        const isLastHeader = rIdx === tbl.headerRows.length - 1;
+        const isLastHeader = rIdx === (tbl.headerRows || []).length - 1;
+        const hShade =
+          visual.headerShade === 'accent'
+            ? { fill: '1E3A8A', type: ShadingType.CLEAR }
+            : visual.headerShade === 'subtle'
+              ? { fill: 'F2F2F2', type: ShadingType.CLEAR }
+              : undefined;
+        const hTextColor = visual.headerShade === 'accent' ? 'FFFFFF' : '000000';
+
         docxRows.push(
           new TableRow({
             tableHeader: true,
@@ -723,28 +840,45 @@ export async function buildDocxBlob(
                   columnSpan: cell.colSpan,
                   rowSpan: cell.rowSpan,
                   margins: cellMargins,
-                  shading:
-                    tbl.stylePreset === 'full-grid'
-                      ? { fill: 'F2F2F2', type: ShadingType.CLEAR }
-                      : undefined,
+                  shading: hShade,
                   borders: {
-                    top: rIdx === 0 ? ruleBorder : thinBorder,
+                    top:
+                      rIdx === 0
+                        ? visual.borders === 'booktabs'
+                          ? ruleBorder
+                          : visual.borders === 'all'
+                            ? gridBorder
+                            : visual.borders === 'horizontal'
+                              ? horizBorder
+                              : noneBorder
+                        : visual.borders === 'all'
+                          ? gridBorder
+                          : noneBorder,
                     bottom: isLastHeader
-                      ? { style: BorderStyle.SINGLE, size: 6, color: '0F172A' }
-                      : thinBorder,
-                    left: thinBorder,
-                    right: thinBorder,
+                      ? visual.borders === 'booktabs'
+                        ? headerBottomBorder
+                        : visual.borders === 'all'
+                          ? gridBorder
+                          : horizBorder
+                      : visual.borders === 'all'
+                        ? gridBorder
+                        : horizBorder,
+                    left: visual.borders === 'all' ? gridBorder : noneBorder,
+                    right: visual.borders === 'all' ? gridBorder : noneBorder,
                   },
                   children: [
                     new Paragraph({
-                      alignment: AlignmentType.CENTER,
+                      alignment: resolveDocxAlignment(
+                        visual.cellAlign === 'auto' ? 'center' : visual.cellAlign,
+                        AlignmentType.CENTER
+                      ),
                       children: [
                         new TextRun({
                           text: cell.text,
                           bold: true,
                           font: fontName,
                           size: 16,
-                          color: '000000',
+                          color: hTextColor,
                         }),
                       ],
                     }),
@@ -755,52 +889,94 @@ export async function buildDocxBlob(
         );
       });
 
-      (tbl.rows || []).forEach((bRow, rIdx) => {
-        const isLast = rIdx === tbl.rows.length - 1;
+      bodyRows.forEach((bRow, rIdx) => {
+        const isLast = rIdx === bodyRows.length - 1;
+        const isHighlighted = Boolean(tbl.highlightLastRow && isLast);
+        const rowCells: TableCell[] = [];
+
+        bRow.forEach((val, cIdx) => {
+          const owner = bodyOwnerMap.get(`${rIdx},${cIdx}`);
+          const anchor = bodyAnchorMap.get(`${rIdx},${cIdx}`);
+          if (owner && !anchor) return;
+
+          const trimmed = val.trim();
+          const isSymbol =
+            tbl.stylePreset === 'gap-matrix' &&
+            cIdx > 0 &&
+            (trimmed === '✓' || trimmed === '✗' || trimmed === '~');
+          const isNum = cIdx > 0 && isNumericCellValue(trimmed);
+          const autoAlign =
+            anchor && anchor.colSpan > 1
+              ? AlignmentType.CENTER
+              : cIdx === 0
+                ? AlignmentType.LEFT
+                : isSymbol
+                  ? AlignmentType.CENTER
+                  : isBooktabsStyle || isNum
+                    ? AlignmentType.RIGHT
+                    : AlignmentType.LEFT;
+          const align =
+            visual.cellAlign === 'auto'
+              ? autoAlign
+              : resolveDocxAlignment(visual.cellAlign, autoAlign);
+
+          const cellShading = isHighlighted
+            ? { fill: 'EFF6FF', type: ShadingType.CLEAR }
+            : visual.stripedRows && rIdx % 2 === 1
+              ? { fill: 'F8FAFC', type: ShadingType.CLEAR }
+              : undefined;
+
+          rowCells.push(
+            new TableCell({
+              columnSpan: anchor?.colSpan,
+              rowSpan: anchor?.rowSpan,
+              margins: cellMargins,
+              shading: cellShading,
+              borders: {
+                top:
+                  visual.borders === 'all'
+                    ? gridBorder
+                    : visual.borders === 'horizontal'
+                      ? horizBorder
+                      : noneBorder,
+                bottom: isLast
+                  ? visual.borders === 'booktabs'
+                    ? ruleBorder
+                    : visual.borders === 'all'
+                      ? gridBorder
+                      : visual.borders === 'horizontal'
+                        ? horizBorder
+                        : noneBorder
+                  : visual.borders === 'all'
+                    ? gridBorder
+                    : visual.borders === 'horizontal'
+                      ? horizBorder
+                      : noneBorder,
+                left: visual.borders === 'all' ? gridBorder : noneBorder,
+                right: visual.borders === 'all' ? gridBorder : noneBorder,
+              },
+              children: [
+                new Paragraph({
+                  alignment: align,
+                  children: [
+                    new TextRun({
+                      text: val,
+                      bold: isHighlighted,
+                      font: fontName,
+                      size: 16,
+                      color: '000000',
+                    }),
+                  ],
+                }),
+              ],
+            })
+          );
+        });
+
         docxRows.push(
           new TableRow({
             cantSplit: true,
-            children: bRow.map((val, cIdx) => {
-              const trimmed = val.trim();
-              const isSymbol =
-                tbl.stylePreset === 'gap-matrix' &&
-                cIdx > 0 &&
-                (trimmed === '✓' || trimmed === '✗' || trimmed === '~');
-              const isNum =
-                cIdx > 0 && /^[+-]?[\d.,]+(\s*[±]\s*[\d.,]+)?%?$/.test(trimmed);
-              const align =
-                cIdx === 0
-                  ? AlignmentType.LEFT
-                  : isSymbol
-                    ? AlignmentType.CENTER
-                    : isBooktabsStyle || isNum
-                      ? AlignmentType.RIGHT
-                      : AlignmentType.LEFT;
-
-              return new TableCell({
-                margins: cellMargins,
-                borders: {
-                  top: thinBorder,
-                  bottom: isLast ? ruleBorder : thinBorder,
-                  left: thinBorder,
-                  right: thinBorder,
-                },
-                children: [
-                  new Paragraph({
-                    alignment: align,
-                    children: [
-                      new TextRun({
-                        text: val,
-                        bold: tbl.highlightLastRow && isLast,
-                        font: fontName,
-                        size: 16,
-                        color: '000000',
-                      }),
-                    ],
-                  }),
-                ],
-              });
-            }),
+            children: rowCells,
           })
         );
       });
@@ -994,6 +1170,7 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
           const marks = Array.isArray(n.marks)
             ? (n.marks as Array<Record<string, unknown>>)
             : [];
+          if (marks.some((m) => m.type === 'code')) txt = `\`${txt}\``;
           if (marks.some((m) => m.type === 'bold')) txt = `**${txt}**`;
           if (marks.some((m) => m.type === 'italic')) txt = `*${txt}*`;
           return txt;
@@ -1005,6 +1182,9 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
         if (type === 'inlineEquation') {
           const latex = String(((n.attrs || {}) as Record<string, unknown>).latex || '');
           return `$${latex}$`;
+        }
+        if (type === 'hardBreak') {
+          return '  \n';
         }
         return '';
       })
@@ -1063,6 +1243,39 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
     } else if (type === 'paragraph') {
       const nodes = (node.content || []) as Array<Record<string, unknown>>;
       lines.push(inlineToMd(nodes), '');
+    } else if (type === 'blockquote') {
+      const bqNodes = (node.content || []) as Array<Record<string, unknown>>;
+      for (const child of bqNodes) {
+        const inner = (child.content || []) as Array<Record<string, unknown>>;
+        lines.push(`> ${inlineToMd(inner)}`);
+      }
+      lines.push('');
+    } else if (type === 'codeBlock') {
+      const codeNodes = (node.content || []) as Array<Record<string, unknown>>;
+      lines.push('```', codeNodes.map((c) => String(c.text || '')).join(''), '```', '');
+    } else if (type === 'bulletList' || type === 'orderedList') {
+      const emitMdList = (
+        listNode: Record<string, unknown>,
+        ordered: boolean,
+        depth: number
+      ) => {
+        const items = (listNode.content || []) as Array<Record<string, unknown>>;
+        items.forEach((li, i) => {
+          const subNodes = (li.content || []) as Array<Record<string, unknown>>;
+          subNodes.forEach((sub, sIdx) => {
+            if (sub.type === 'bulletList' || sub.type === 'orderedList') {
+              emitMdList(sub, sub.type === 'orderedList', depth + 1);
+            } else {
+              const indent = '  '.repeat(depth);
+              const marker = sIdx === 0 ? (ordered ? `${i + 1}. ` : '- ') : '  ';
+              const inner = (sub.content || []) as Array<Record<string, unknown>>;
+              lines.push(`${indent}${marker}${inlineToMd(inner)}`);
+            }
+          });
+        });
+      };
+      emitMdList(node, type === 'orderedList', 0);
+      lines.push('');
     } else if (type === 'academicEquation') {
       eqNum += 1;
       lines.push(`$$\n${String(attrs.latex || '')} \\tag{${eqNum}}\n$$`, '');
@@ -1078,10 +1291,22 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
       const tbl = attrs as unknown as AcademicTableData;
       const label =
         templateId === 'ieee' ? `TABLE ${toRoman(tblNum)}.` : `Table ${tblNum}.`;
-      lines.push(`**${label} ${tbl.title}**`, '');
-      const lastHeader = tbl.headerRows[tbl.headerRows.length - 1] || [];
-      lines.push(`| ${lastHeader.map((c) => c.text).join(' | ')} |`);
-      lines.push(`| ${lastHeader.map(() => '---').join(' | ')} |`);
+      lines.push(tbl.title ? `**${label} ${tbl.title}**` : `**${label}**`, '');
+      const colCount = getHeaderColCount(tbl.headerRows || [], tbl.rows || []);
+      const lastHeader =
+        tbl.headerRows && tbl.headerRows.length > 0
+          ? tbl.headerRows[tbl.headerRows.length - 1]
+          : [];
+      const flatHeaders: string[] = [];
+      for (const c of lastHeader) {
+        flatHeaders.push(c.text);
+        for (let s = 1; s < (c.colSpan || 1); s += 1) flatHeaders.push('');
+      }
+      while (flatHeaders.length < colCount) {
+        flatHeaders.push(`Column ${flatHeaders.length + 1}`);
+      }
+      lines.push(`| ${flatHeaders.slice(0, colCount).join(' | ')} |`);
+      lines.push(`| ${flatHeaders.slice(0, colCount).map(() => '---').join(' | ')} |`);
       tbl.rows.forEach((r) => lines.push(`| ${r.join(' | ')} |`));
       if (tbl.footnote) lines.push(`*${tbl.footnote}*`);
       lines.push('');

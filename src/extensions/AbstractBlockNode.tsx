@@ -1,6 +1,6 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { StructuredAbstract } from '../types/paper';
 
@@ -19,6 +19,43 @@ const DEFAULT_ABSTRACT_DATA: AbstractBlockData = {
     conclusion: '',
   },
   keywords: '',
+};
+
+interface AutoResizeTextareaProps {
+  value: string;
+  placeholder: string;
+  onChange: (val: string) => void;
+}
+
+const AutoResizeAbstractTextarea: React.FC<AutoResizeTextareaProps> = ({
+  value,
+  placeholder,
+  onChange,
+}) => {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onInput={(e) => {
+        const el = e.currentTarget;
+        el.style.height = 'auto';
+        el.style.height = `${el.scrollHeight}px`;
+      }}
+      className="no-print select-text w-full resize-none bg-transparent outline-none focus:bg-blue-50/50 rounded px-1.5 py-0.5 text-slate-900 caret-blue-700 overflow-hidden"
+      placeholder={placeholder}
+    />
+  );
 };
 
 interface EditableRunInProps {
@@ -40,10 +77,11 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
   const focusedRef = useRef(false);
 
   useEffect(() => {
-    if (!focusedRef.current && spanRef.current) {
-      if (spanRef.current.textContent !== value) {
-        spanRef.current.textContent = value;
-      }
+    const el = spanRef.current;
+    if (!el) return;
+    const isFocused = focusedRef.current || document.activeElement === el;
+    if (!isFocused && el.textContent !== value) {
+      el.textContent = value;
     }
   }, [value]);
 
@@ -59,12 +97,20 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
       }}
       onBlur={(e) => {
         focusedRef.current = false;
-        onChange(e.currentTarget.textContent || '');
+        const txt = e.currentTarget.textContent || '';
+        if (!txt && e.currentTarget.innerHTML !== '') {
+          e.currentTarget.innerHTML = '';
+        }
+        onChange(txt);
       }}
       onInput={(e) => {
-        onChange(e.currentTarget.textContent || '');
+        const txt = e.currentTarget.textContent || '';
+        if (!txt && e.currentTarget.innerHTML !== '') {
+          e.currentTarget.innerHTML = '';
+        }
+        onChange(txt);
       }}
-      className={`outline-none focus:bg-blue-50/50 rounded-xs empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 empty:before:font-normal ${className}`}
+      className={`select-text inline empty:inline-block empty:min-w-[6px] px-0.5 outline-none focus:bg-blue-50/40 rounded-xs caret-blue-700 empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 focus:empty:before:text-slate-300 empty:before:font-normal empty:before:pointer-events-none ${className}`}
     />
   );
 };
@@ -100,7 +146,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
           : isAPA
             ? 'mb-4 text-[12pt] leading-[2.0] text-left'
             : 'mb-4 border-t border-b border-slate-300 py-2.5 text-[10pt] leading-[1.45] text-justify'
-      } select-text`}
+      } select-none`}
       contentEditable={false}
     >
       <div
@@ -110,7 +156,9 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
         onMouseDownCapture={() => {
           if (!isViewMode) setSelectedBlockId('abstract-block');
         }}
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') e.stopPropagation();
+        }}
       >
         {isIMRaD ? (
           <div className="space-y-1.5">
@@ -129,24 +177,23 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
                 <span className="font-bold italic shrink-0 text-slate-900 pt-0.5">
                   {label}:
                 </span>
-                {isViewMode ? (
-                  <span className="text-slate-900 whitespace-pre-wrap">
-                    {data.structuredAbstract[key]}
-                  </span>
-                ) : (
-                  <textarea
-                    rows={2}
+                <span
+                  className={`${isViewMode ? 'select-text' : 'print-only'} text-slate-900 whitespace-pre-wrap`}
+                >
+                  {data.structuredAbstract[key]}
+                </span>
+                {!isViewMode && (
+                  <AutoResizeAbstractTextarea
                     value={data.structuredAbstract[key]}
-                    onChange={(e) =>
+                    placeholder={`Enter ${label.toLowerCase()} summary...`}
+                    onChange={(nextVal) =>
                       patchData({
                         structuredAbstract: {
                           ...data.structuredAbstract,
-                          [key]: e.target.value,
+                          [key]: nextVal,
                         },
                       })
                     }
-                    className="w-full resize-none bg-transparent outline-none focus:bg-blue-50/50 rounded px-1 text-slate-900"
-                    placeholder={`Enter ${label.toLowerCase()} summary...`}
                   />
                 )}
               </div>
@@ -171,15 +218,12 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
               }
             >
               {!isAPA && (
-                <span
-                  contentEditable={false}
-                  className="font-bold italic select-none"
-                >
+                <span contentEditable={false} className="font-bold italic">
                   Abstract—
                 </span>
               )}
               {isViewMode ? (
-                <span className={isIEEE ? 'font-bold' : ''}>
+                <span className={`select-text ${isIEEE ? 'font-bold' : ''}`}>
                   {data.abstract}
                 </span>
               ) : (
@@ -206,14 +250,13 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
                   : 'mt-2 text-[9.5pt] text-slate-950'
             }
           >
-            <span
-              contentEditable={false}
-              className="italic font-bold select-none mr-0.5"
-            >
+            <span contentEditable={false} className="italic font-bold mr-0.5">
               {isIEEE ? 'Keywords—' : 'Keywords:'}
             </span>
             {isViewMode ? (
-              <span className={isIEEE ? 'italic' : ''}>{data.keywords}</span>
+              <span className={`select-text ${isIEEE ? 'italic' : ''}`}>
+                {data.keywords}
+              </span>
             ) : (
               <EditableRunIn
                 value={data.keywords}

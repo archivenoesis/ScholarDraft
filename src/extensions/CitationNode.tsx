@@ -15,6 +15,8 @@ const CitationComponent: React.FC<NodeViewProps> = ({ node, selected }) => {
       as="span"
       onClick={(e: React.MouseEvent) => {
         if (isViewMode) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed) return;
         e.stopPropagation();
         onOpenReferences(refIds[0]);
       }}
@@ -22,10 +24,12 @@ const CitationComponent: React.FC<NodeViewProps> = ({ node, selected }) => {
         isViewMode
           ? 'text-inherit'
           : `cursor-pointer text-blue-950 hover:bg-blue-100/80 ${
-              selected ? 'bg-blue-100 ring-1 ring-blue-900' : ''
+              selected ? 'bg-blue-200/80 ring-1 ring-blue-900' : ''
             }`
       }`}
-      title={isViewMode ? undefined : 'Click to inspect reference in Reference Manager'}
+      data-tooltip={
+        isViewMode ? undefined : 'Inspect Citation in Reference Manager'
+      }
     >
       {label}
     </NodeViewWrapper>

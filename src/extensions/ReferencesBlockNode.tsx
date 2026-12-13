@@ -4,6 +4,7 @@ import React from 'react';
 import { BookOpen } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { formatReferenceEntry } from '../utils/academicHelpers';
+import { getShortcutLabel } from '../utils/shortcuts';
 
 const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
   const {
@@ -24,13 +25,15 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
       : references;
 
   return (
-    <NodeViewWrapper className="mt-4 pt-1 select-text" contentEditable={false}>
+    <NodeViewWrapper className="mt-4 pt-1 select-none" contentEditable={false}>
       <div
         className="group relative"
         onMouseDownCapture={() => {
           if (!isViewMode) setSelectedBlockId('references-block');
         }}
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') e.stopPropagation();
+        }}
       >
         <div className="flex items-center justify-between mb-1.5">
           <h2
@@ -49,6 +52,8 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
             <button
               type="button"
               onClick={() => onOpenReferences()}
+              data-tooltip="Open References Manager"
+              data-shortcut={getShortcutLabel('sidebarReferences')}
               className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute right-0 top-0 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-sans font-medium bg-blue-900 text-white rounded shadow-sm"
             >
               <BookOpen className="w-3 h-3" /> Manage
@@ -62,7 +67,7 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
           </div>
         ) : (
           <div
-            className={`space-y-1.5 ${
+            className={`select-text space-y-1.5 ${
               isIEEE
                 ? 'text-[8pt] leading-[1.28] text-justify'
                 : isAPA
@@ -77,7 +82,10 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
                 <div
                   key={ref.id}
                   onClick={() => {
-                    if (!isViewMode) onOpenReferences(ref.id);
+                    if (isViewMode) return;
+                    const sel = window.getSelection();
+                    if (sel && !sel.isCollapsed) return;
+                    onOpenReferences(ref.id);
                   }}
                   className={`rounded px-1 -mx-1 transition-colors ${
                     isViewMode ? '' : 'cursor-pointer hover:bg-blue-50/50'

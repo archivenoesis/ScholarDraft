@@ -34,11 +34,23 @@ import { FigureModal } from './components/modals/FigureModal';
 import { TableModal } from './components/modals/TableModal';
 import { EquationModal } from './components/modals/EquationModal';
 import { LocalPapersModal } from './components/modals/LocalPapersModal';
+import { LatexImportModal } from './components/modals/LatexImportModal';
+import { ShortcutTooltipLayer } from './components/ShortcutTooltipLayer';
+import { ParsedLatexDocument } from './utils/latexParser';
+import {
+  getShortcutLabel,
+  insertAutoNumberedSectionHeading,
+  matchesShortcut,
+} from './utils/shortcuts';
 import {
   ArrowLeft,
   Check,
+  Download,
+  ExternalLink,
   Printer,
+  RefreshCw,
   Save,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -61,7 +73,10 @@ import {
   sanitizeFilenameForDownload,
   TEMPLATE_METADATA,
 } from './utils/academicHelpers';
-import { getDesktopBridge } from './utils/desktopBridge';
+import {
+  DesktopUpdateStatus,
+  getDesktopBridge,
+} from './utils/desktopBridge';
 import {
   exportToDocx,
   exportToMarkdown,
@@ -73,48 +88,73 @@ import {
   downloadPaperFile,
   extractPaperTitle,
   loadSavedPapers,
+  mergeSavedPapers,
   SavedPaperEntry,
   savePaperToDisk,
   upsertSavedPaper,
   validatePaperDocumentState,
   writeHandleIfLinked,
 } from './utils/localLibrary';
+import {
+  clearCrashRecoverySnapshots,
+  flushCrashRecoverySync,
+  loadLatestCrashRecovery,
+  saveCrashRecoverySnapshot,
+} from './utils/crashRecovery';
 
 const STORAGE_KEY = 'scholardraft_active_doc_v4';
+const LIBRARY_CLEARED_KEY = 'scholardraft_library_cleared_v1';
 const CUSTOM_TEMPLATE_KEY = 'scholardraft_custom_template_v1';
 
+function readCustomTemplateSafe(): PaperDocumentState | null {
+  try {
+    const raw = localStorage.getItem(CUSTOM_TEMPLATE_KEY);
+    if (!raw) return null;
+    return validatePaperDocumentState(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 function loadInitialPaperId(): string {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    const tplParam = params.get('template') as TemplateId | null;
+    if (tplParam && ['blank', 'ieee', 'imrad', 'apa', 'slr'].includes(tplParam)) {
+      return `paper-${Date.now()}`;
+    }
+  }
   try {
     const existing = localStorage.getItem(ACTIVE_PAPER_ID_KEY);
     if (existing) return existing;
   } catch {
     // Ignore storage read failure
   }
-  const fresh = `paper-${Date.now()}`;
-  try {
-    localStorage.setItem(ACTIVE_PAPER_ID_KEY, fresh);
-  } catch {
-    // Ignore
-  }
-  return fresh;
+  return `paper-${Date.now()}`;
 }
 
-function loadInitialState(): PaperDocumentState {
+function loadInitialState(): {
+  docState: PaperDocumentState;
+  hasActivePaper: boolean;
+} {
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     const tplParam = params.get('template') as TemplateId | null;
-    if (tplParam && ['ieee', 'imrad', 'apa', 'slr'].includes(tplParam)) {
+    if (tplParam && ['blank', 'ieee', 'imrad', 'apa', 'slr'].includes(tplParam)) {
       const meta = TEMPLATE_METADATA[tplParam];
       const starter = buildTemplateBundle(tplParam, 'blank');
       return {
-        version: 1,
-        templateId: tplParam,
-        paperSize: meta.defaultPaperSize,
-        citationStyle: meta.defaultCitationStyle,
-        filenameMeta: starter.filenameMeta,
-        editorJson: starter.editorJson,
-        references: starter.references,
-        lastSavedAt: new Date().toISOString(),
+        hasActivePaper: true,
+        docState: {
+          version: 1,
+          templateId: tplParam,
+          paperSize: meta.defaultPaperSize,
+          citationStyle: meta.defaultCitationStyle,
+          filenameMeta: starter.filenameMeta,
+          editorJson: starter.editorJson,
+          references: starter.references,
+          lastSavedAt: new Date().toISOString(),
+        },
       };
     }
   }
@@ -123,27 +163,47 @@ function loadInitialState(): PaperDocumentState {
     if (raw) {
       const parsed = JSON.parse(raw) as PaperDocumentState;
       if (parsed && parsed.editorJson && parsed.templateId) {
-        return parsed;
+        return { docState: parsed, hasActivePaper: true };
       }
     }
   } catch {
-    // Fallback to clean IEEE template
+    // Fallback below
   }
-  const starter = buildTemplateBundle('ieee', 'blank');
+
+  let wasCleared = false;
+  try {
+    wasCleared = localStorage.getItem(LIBRARY_CLEARED_KEY) === '1';
+  } catch {
+    // Ignore
+  }
+
+  const starterTpl: TemplateId = wasCleared ? 'blank' : 'ieee';
+  const starter = buildTemplateBundle(starterTpl, 'blank');
   return {
-    version: 1,
-    templateId: 'ieee',
-    paperSize: 'a4',
-    citationStyle: 'ieee',
-    filenameMeta: starter.filenameMeta,
-    editorJson: starter.editorJson,
-    references: starter.references,
-    lastSavedAt: new Date().toISOString(),
+    hasActivePaper: false,
+    docState: {
+      version: 1,
+      templateId: starterTpl,
+      paperSize: 'a4',
+      citationStyle: 'ieee',
+      filenameMeta: starter.filenameMeta,
+      editorJson: starter.editorJson,
+      references: starter.references,
+      lastSavedAt: new Date().toISOString(),
+    },
   };
 }
 
 export default function App() {
-  const [initialState] = useState<PaperDocumentState>(() => loadInitialState());
+  const [initialBoot] = useState(() => loadInitialState());
+  const initialState = initialBoot.docState;
+
+  const [hasActivePaper, setHasActivePaper] = useState<boolean>(
+    initialBoot.hasActivePaper
+  );
+  const hasActivePaperRef = useRef<boolean>(initialBoot.hasActivePaper);
+  hasActivePaperRef.current = hasActivePaper;
+  const suppressNextUpdateRef = useRef<boolean>(false);
 
   const [templateId, setTemplateId] = useState<TemplateId>(initialState.templateId);
   const [paperSize, setPaperSize] = useState<PaperSize>(initialState.paperSize);
@@ -180,6 +240,9 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('view') === 'overview';
   });
   const [localPapersOpen, setLocalPapersOpen] = useState<boolean>(false);
+  const [latexModalOpen, setLatexModalOpen] = useState<boolean>(false);
+  const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<DesktopUpdateStatus | null>(null);
   const [saveFlash, setSaveFlash] = useState<boolean>(false);
 
   const [zoom, setZoom] = useState<number>(100);
@@ -235,7 +298,7 @@ export default function App() {
       FontFamily,
       FontSize,
       Placeholder.configure({
-        placeholder: 'Begin writing your academic manuscript...',
+        placeholder: 'Begin writing or click Paste LaTeX to import a manuscript...',
       }),
       PaperHeaderNode,
       AbstractBlockNode,
@@ -253,6 +316,17 @@ export default function App() {
       },
     },
     onUpdate: ({ editor: ed }) => {
+      if (suppressNextUpdateRef.current) {
+        suppressNextUpdateRef.current = false;
+      } else if (!hasActivePaperRef.current) {
+        hasActivePaperRef.current = true;
+        setHasActivePaper(true);
+        try {
+          localStorage.removeItem(LIBRARY_CLEARED_KEY);
+        } catch {
+          // Ignore
+        }
+      }
       setEditorJson(ed.getJSON() as Record<string, unknown>);
     },
     onSelectionUpdate: ({ editor: ed }) => {
@@ -294,29 +368,9 @@ export default function App() {
     },
   });
 
-  const handleSelectBlock = useCallback(
-    (id: string | null) => {
-      setSelectedBlockId(id);
-      if (
-        editor &&
-        !editor.isDestroyed &&
-        id !== null &&
-        !id.startsWith('figure-') &&
-        !id.startsWith('eq-') &&
-        !id.startsWith('inline-eq-') &&
-        editor.state.selection instanceof NodeSelection
-      ) {
-        const { from } = editor.state.selection;
-        const safePos = Math.min(from, editor.state.doc.content.size);
-        editor.view.dispatch(
-          editor.state.tr.setSelection(
-            TextSelection.near(editor.state.doc.resolve(safePos))
-          )
-        );
-      }
-    },
-    [editor]
-  );
+  const handleSelectBlock = useCallback((id: string | null) => {
+    setSelectedBlockId(id);
+  }, []);
 
   const clearAllSelections = useCallback(() => {
     setSelectedBlockId(null);
@@ -349,29 +403,17 @@ export default function App() {
   }, [editor, isViewMode, clearAllSelections]);
 
   useEffect(() => {
+    if (!hasActivePaper) return;
     try {
       localStorage.setItem(ACTIVE_PAPER_ID_KEY, activePaperId);
     } catch {
       // Ignore
     }
-  }, [activePaperId]);
+  }, [activePaperId, hasActivePaper]);
 
+  // Auto-save document synchronously to localStorage whenever active state updates
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isViewMode) {
-          setIsViewMode(false);
-        } else {
-          clearAllSelections();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [clearAllSelections, isViewMode]);
-
-  // Auto-save document to localStorage whenever state updates
-  useEffect(() => {
+    if (!hasActivePaper) return;
     const now = new Date().toISOString();
     const docState: PaperDocumentState = {
       version: 1,
@@ -384,26 +426,47 @@ export default function App() {
       lastSavedAt: now,
     };
     try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(docState));
       setLastSavedAt(now);
     } catch {
-      // Ignore quota errors if very large base64 images exceed storage
+      // Ignore quota errors if very large base64 images exceed storage; IndexedDB + Electron disk recovery still preserve it
     }
-  }, [templateId, paperSize, citationStyle, filenameMeta, editorJson, references]);
+  }, [hasActivePaper, templateId, paperSize, citationStyle, filenameMeta, editorJson, references]);
 
-  // Keep browser document.title synced for clean PDF print header
+  // Keep browser document.title and @page print dimensions synced for clean PDF export
   useEffect(() => {
     document.title = `${formatAcademicFilename(filenameMeta)} — ScholarDraft`;
   }, [filenameMeta]);
+
+  useEffect(() => {
+    const pageMargin =
+      templateId === 'ieee'
+        ? '19mm 14.3mm 25mm 14.3mm'
+        : templateId === 'slr'
+          ? '22mm'
+          : '25.4mm';
+    const pageSizeCss = paperSize === 'letter' ? 'letter' : 'A4';
+    const styleId = 'scholardraft-print-page';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = `@page { size: ${pageSizeCss}; margin: ${pageMargin}; }`;
+  }, [paperSize, templateId]);
 
   const analysis = useMemo(
     () => analyzeDocument(editorJson, references, templateId),
     [editorJson, references, templateId]
   );
 
-  // Keep local library copy updated in background
+  // Crash-safe local library & disk recovery persistence (350ms fast commit + unload sync flush)
   useEffect(() => {
+    if (!hasActivePaper) return;
     const timer = setTimeout(() => {
+      const now = new Date().toISOString();
       const stateForLibrary: PaperDocumentState = {
         version: 1,
         templateId,
@@ -412,14 +475,25 @@ export default function App() {
         filenameMeta,
         editorJson,
         references,
-        lastSavedAt: new Date().toISOString(),
+        lastSavedAt: now,
       };
-      setSavedPapers(
-        upsertSavedPaper(activePaperId, stateForLibrary, analysis.wordCount)
+      const nextLibrary = upsertSavedPaper(
+        activePaperId,
+        stateForLibrary,
+        analysis.wordCount
       );
-    }, 1200);
+      setSavedPapers(nextLibrary);
+      void saveCrashRecoverySnapshot({
+        activePaperId,
+        activeDoc: stateForLibrary,
+        savedPapers: nextLibrary,
+        customTemplate: readCustomTemplateSafe(),
+        updatedAt: now,
+      });
+    }, 350);
     return () => clearTimeout(timer);
   }, [
+    hasActivePaper,
     activePaperId,
     templateId,
     paperSize,
@@ -429,6 +503,151 @@ export default function App() {
     references,
     analysis.wordCount,
   ]);
+
+  const flushActivePaperSync = useCallback(() => {
+    if (!hasActivePaperRef.current) return;
+    const now = new Date().toISOString();
+    const liveJson =
+      editor && !editor.isDestroyed
+        ? (editor.getJSON() as Record<string, unknown>)
+        : editorJson;
+    const liveState: PaperDocumentState = {
+      version: 1,
+      templateId,
+      paperSize,
+      citationStyle,
+      filenameMeta,
+      editorJson: liveJson,
+      references,
+      lastSavedAt: now,
+    };
+    try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(liveState));
+      localStorage.setItem(ACTIVE_PAPER_ID_KEY, activePaperId);
+    } catch {
+      // Ignore quota
+    }
+    const nextLibrary = upsertSavedPaper(
+      activePaperId,
+      liveState,
+      analysis.wordCount
+    );
+    flushCrashRecoverySync({
+      activePaperId,
+      activeDoc: liveState,
+      savedPapers: nextLibrary,
+      customTemplate: readCustomTemplateSafe(),
+      updatedAt: now,
+    });
+  }, [
+    editor,
+    activePaperId,
+    templateId,
+    paperSize,
+    citationStyle,
+    filenameMeta,
+    editorJson,
+    references,
+    analysis.wordCount,
+  ]);
+
+  // Synchronous flush on power-off / window close / page hide / tab background
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushActivePaperSync();
+      }
+    };
+
+    window.addEventListener('beforeunload', flushActivePaperSync);
+    window.addEventListener('pagehide', flushActivePaperSync);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('beforeunload', flushActivePaperSync);
+      window.removeEventListener('pagehide', flushActivePaperSync);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [flushActivePaperSync]);
+
+  // Recover newer crash-safe disk/IndexedDB snapshot on startup (survives power loss, updates, and reinstalls)
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    let cancelled = false;
+    void loadLatestCrashRecovery().then((recovery) => {
+      if (cancelled || !recovery) return;
+      let cleared = false;
+      try {
+        cleared =
+          localStorage.getItem(LIBRARY_CLEARED_KEY) === '1' &&
+          loadSavedPapers().length === 0;
+      } catch {
+        // Ignore
+      }
+      if (cleared) return;
+
+      if (recovery.savedPapers.length > 0) {
+        const currentLocal = loadSavedPapers();
+        const merged = mergeSavedPapers(currentLocal, recovery.savedPapers);
+        setSavedPapers(merged);
+      }
+
+      if (recovery.customTemplate && !readCustomTemplateSafe()) {
+        try {
+          localStorage.setItem(
+            CUSTOM_TEMPLATE_KEY,
+            JSON.stringify(recovery.customTemplate)
+          );
+          setHasCustomTemplate(true);
+        } catch {
+          // Ignore quota
+        }
+      }
+
+      const params =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search)
+          : null;
+      const tplParam = params?.get('template') as TemplateId | null;
+      const hasExplicitUrlTemplate = Boolean(
+        tplParam && ['blank', 'ieee', 'imrad', 'apa', 'slr'].includes(tplParam)
+      );
+
+      const recoveryTime = new Date(recovery.updatedAt).getTime();
+      const localTime = new Date(initialState.lastSavedAt).getTime();
+      const missingLocal =
+        !hasActivePaperRef.current || !localStorage.getItem(STORAGE_KEY);
+
+      if (
+        !hasExplicitUrlTemplate &&
+        recovery.activeDoc &&
+        (missingLocal || recoveryTime > localTime + 500)
+      ) {
+        suppressNextUpdateRef.current = true;
+        setHasActivePaper(true);
+        hasActivePaperRef.current = true;
+        setActivePaperId(recovery.activePaperId);
+        setTemplateId(recovery.activeDoc.templateId);
+        setPaperSize(recovery.activeDoc.paperSize);
+        setCitationStyle(recovery.activeDoc.citationStyle);
+        setFilenameMeta(recovery.activeDoc.filenameMeta);
+        setReferences(recovery.activeDoc.references);
+        setEditorJson(recovery.activeDoc.editorJson);
+        setLastSavedAt(recovery.updatedAt);
+        try {
+          localStorage.removeItem(LIBRARY_CLEARED_KEY);
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(recovery.activeDoc));
+          localStorage.setItem(ACTIVE_PAPER_ID_KEY, recovery.activePaperId);
+        } catch {
+          // Ignore quota
+        }
+        editor.commands.setContent(recovery.activeDoc.editorJson);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editor, initialState.lastSavedAt]);
 
   const stats: DocumentStats = {
     pageCount,
@@ -495,6 +714,8 @@ export default function App() {
     mode: 'style-only' | 'load-blank' | 'load-sample'
   ) => {
     const meta = TEMPLATE_METADATA[nextId];
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
     setTemplateId(nextId);
     setCitationStyle(meta.defaultCitationStyle);
     setPaperSize(meta.defaultPaperSize);
@@ -507,6 +728,7 @@ export default function App() {
       setFilenameMeta(bundle.filenameMeta);
       setReferences(bundle.references);
       setEditorJson(bundle.editorJson);
+      suppressNextUpdateRef.current = true;
       editor?.commands.setContent(bundle.editorJson);
     }
   };
@@ -524,6 +746,13 @@ export default function App() {
     };
     localStorage.setItem(CUSTOM_TEMPLATE_KEY, JSON.stringify(customState));
     setHasCustomTemplate(true);
+    void saveCrashRecoverySnapshot({
+      activePaperId,
+      activeDoc: hasActivePaperRef.current ? currentDocState : null,
+      savedPapers,
+      customTemplate: customState,
+      updatedAt: customState.lastSavedAt,
+    });
   };
 
   const handleLoadCustomTemplate = () => {
@@ -531,12 +760,15 @@ export default function App() {
     if (!raw) return;
     try {
       const parsed = JSON.parse(raw) as PaperDocumentState;
+      setHasActivePaper(true);
+      hasActivePaperRef.current = true;
       setTemplateId(parsed.templateId);
       setPaperSize(parsed.paperSize);
       setCitationStyle(parsed.citationStyle);
       setFilenameMeta(parsed.filenameMeta);
       setReferences(parsed.references);
       setEditorJson(parsed.editorJson);
+      suppressNextUpdateRef.current = true;
       editor?.commands.setContent(parsed.editorJson);
     } catch {
       // Ignore malformed custom template
@@ -717,6 +949,11 @@ export default function App() {
   };
 
   const handleExportPdf = useCallback(async () => {
+    clearAllSelections();
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => setTimeout(resolve, 80));
+    });
+
     const desktop = getDesktopBridge();
     if (desktop) {
       const baseName = sanitizeFilenameForDownload(
@@ -729,7 +966,7 @@ export default function App() {
       if (!res.cancelled && !res.error) return;
     }
     window.print();
-  }, [filenameMeta, paperSize]);
+  }, [clearAllSelections, filenameMeta, paperSize]);
 
   const handleExportDocx = useCallback(async () => {
     setIsExportingDocx(true);
@@ -740,9 +977,9 @@ export default function App() {
     }
   }, [currentDocState]);
 
-  const handleExportMarkdown = () => {
+  const handleExportMarkdown = useCallback(() => {
     exportToMarkdown(currentDocState);
-  };
+  }, [currentDocState]);
 
   const loadParsedPaperState = useCallback(
     (
@@ -751,6 +988,13 @@ export default function App() {
       desktopPath?: string | null
     ) => {
       const newId = `paper-${Date.now()}`;
+      setHasActivePaper(true);
+      hasActivePaperRef.current = true;
+      try {
+        localStorage.removeItem(LIBRARY_CLEARED_KEY);
+      } catch {
+        // Ignore
+      }
       setActivePaperId(newId);
       setLinkedFileHandle(null);
       setLinkedDesktopPath(desktopPath || null);
@@ -761,13 +1005,21 @@ export default function App() {
       setFilenameMeta(parsed.filenameMeta);
       setReferences(parsed.references);
       setEditorJson(parsed.editorJson);
+      suppressNextUpdateRef.current = true;
       editor?.commands.setContent(parsed.editorJson);
       const nextAnalysis = analyzeDocument(
         parsed.editorJson,
         parsed.references,
         parsed.templateId
       );
-      setSavedPapers(upsertSavedPaper(newId, parsed, nextAnalysis.wordCount));
+      const nextLibrary = upsertSavedPaper(newId, parsed, nextAnalysis.wordCount);
+      setSavedPapers(nextLibrary);
+      void saveCrashRecoverySnapshot({
+        activePaperId: newId,
+        activeDoc: parsed,
+        savedPapers: nextLibrary,
+        updatedAt: new Date().toISOString(),
+      });
       setIsExitedScreen(false);
       setShowOverviewPage(false);
     },
@@ -817,28 +1069,48 @@ export default function App() {
 
   const handleQuickSaveLocal = useCallback(async () => {
     const now = new Date().toISOString();
+    const liveJson =
+      editor && !editor.isDestroyed
+        ? (editor.getJSON() as Record<string, unknown>)
+        : editorJson;
     const stateToSave: PaperDocumentState = {
       version: 1,
       templateId,
       paperSize,
       citationStyle,
       filenameMeta,
-      editorJson,
+      editorJson: liveJson,
       references,
       lastSavedAt: now,
     };
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
     try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
     } catch {
       // Ignore quota
     }
     setLastSavedAt(now);
-    setSavedPapers(upsertSavedPaper(activePaperId, stateToSave, analysis.wordCount));
+    const nextLibrary = upsertSavedPaper(
+      activePaperId,
+      stateToSave,
+      analysis.wordCount
+    );
+    setSavedPapers(nextLibrary);
+    await saveCrashRecoverySnapshot({
+      activePaperId,
+      activeDoc: stateToSave,
+      savedPapers: nextLibrary,
+      customTemplate: readCustomTemplateSafe(),
+      updatedAt: now,
+    });
     if (linkedFileHandle || linkedDesktopPath) {
       await writeHandleIfLinked(stateToSave, linkedFileHandle, linkedDesktopPath);
     }
     triggerSaveFlash();
   }, [
+    editor,
     activePaperId,
     analysis.wordCount,
     citationStyle,
@@ -852,19 +1124,9 @@ export default function App() {
     triggerSaveFlash,
   ]);
 
-  useEffect(() => {
-    const onSaveShortcut = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void handleQuickSaveLocal();
-      }
-    };
-    window.addEventListener('keydown', onSaveShortcut);
-    return () => window.removeEventListener('keydown', onSaveShortcut);
-  }, [handleQuickSaveLocal]);
-
   const handleSaveAsCopy = () => {
     const copyId = `paper-${Date.now()}`;
+    const now = new Date().toISOString();
     const copyState: PaperDocumentState = {
       version: 1,
       templateId,
@@ -873,18 +1135,35 @@ export default function App() {
       filenameMeta,
       editorJson,
       references,
-      lastSavedAt: new Date().toISOString(),
+      lastSavedAt: now,
     };
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
+    try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
+    } catch {
+      // Ignore
+    }
     setActivePaperId(copyId);
     setLinkedFileHandle(null);
     setLinkedDesktopPath(null);
     setLinkedFileName(null);
-    setSavedPapers(upsertSavedPaper(copyId, copyState, analysis.wordCount));
+    const nextLibrary = upsertSavedPaper(copyId, copyState, analysis.wordCount);
+    setSavedPapers(nextLibrary);
+    void saveCrashRecoverySnapshot({
+      activePaperId: copyId,
+      activeDoc: copyState,
+      savedPapers: nextLibrary,
+      customTemplate: readCustomTemplateSafe(),
+      updatedAt: now,
+    });
     triggerSaveFlash();
   };
 
   const handleSaveToComputer = useCallback(
     async (forceDialog = false) => {
+      setHasActivePaper(true);
+      hasActivePaperRef.current = true;
       const result = await savePaperToDisk(
         currentDocState,
         linkedFileHandle,
@@ -937,6 +1216,24 @@ export default function App() {
       desktop.onMenuCommand('scholardraft:menu-export-pdf', () => {
         void handleExportPdf();
       }),
+      desktop.onMenuCommand('scholardraft:menu-zoom-in', () => {
+        setZoom((z) => Math.min(150, z + 10));
+      }),
+      desktop.onMenuCommand('scholardraft:menu-zoom-out', () => {
+        setZoom((z) => Math.max(75, z - 10));
+      }),
+      desktop.onMenuCommand('scholardraft:menu-zoom-reset', () => {
+        setZoom(100);
+      }),
+      desktop.onMenuCommand('scholardraft:menu-view-mode', () => {
+        setIsViewMode((prev) => {
+          if (!prev) clearAllSelections();
+          return !prev;
+        });
+      }),
+      desktop.onMenuCommand('scholardraft:menu-toggle-sidebar', () => {
+        setSidebarOpen((v) => !v);
+      }),
       desktop.onMenuCommand('scholardraft:opened-external-file', (data) => {
         const payload = data as
           | { filePath?: string; fileName?: string; content?: string }
@@ -955,9 +1252,21 @@ export default function App() {
           // Ignore malformed file
         }
       }),
+      desktop.onMenuCommand('scholardraft:update-status', (data) => {
+        const status = data as DesktopUpdateStatus | undefined;
+        if (status?.state) {
+          setUpdateStatus(status);
+        }
+      }),
     ];
+
+    void desktop.getAppInfo().then((info) => {
+      if (info?.version) setDesktopVersion(info.version);
+    });
+
     return () => unsubs.forEach((fn) => fn());
   }, [
+    clearAllSelections,
     handleExportPdf,
     handleOpenFromDesktopDialog,
     handleQuickSaveLocal,
@@ -969,6 +1278,13 @@ export default function App() {
 
   const handleOpenSavedPaper = (entry: SavedPaperEntry) => {
     const p = entry.docState;
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
+    try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
+    } catch {
+      // Ignore
+    }
     setActivePaperId(entry.id);
     setLinkedFileHandle(null);
     setLinkedDesktopPath(null);
@@ -979,12 +1295,63 @@ export default function App() {
     setFilenameMeta(p.filenameMeta);
     setReferences(p.references);
     setEditorJson(p.editorJson);
+    suppressNextUpdateRef.current = true;
     editor?.commands.setContent(p.editorJson);
     setIsExitedScreen(false);
   };
 
   const handleDeleteSavedPaper = (id: string) => {
-    setSavedPapers(deleteSavedPaper(id));
+    const next = deleteSavedPaper(id);
+    setSavedPapers(next);
+
+    if (id === activePaperId || next.length === 0) {
+      setHasActivePaper(false);
+      hasActivePaperRef.current = false;
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(ACTIVE_PAPER_ID_KEY);
+        if (next.length === 0) {
+          localStorage.setItem(LIBRARY_CLEARED_KEY, '1');
+        }
+      } catch {
+        // Ignore
+      }
+
+      if (next.length === 0) {
+        void clearCrashRecoverySnapshots();
+      } else {
+        void saveCrashRecoverySnapshot({
+          activePaperId: '',
+          activeDoc: null,
+          savedPapers: next,
+          customTemplate: readCustomTemplateSafe(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      const blankBundle = buildTemplateBundle('blank', 'blank');
+      const freshId = `paper-${Date.now()}`;
+      setActivePaperId(freshId);
+      setLinkedFileHandle(null);
+      setLinkedDesktopPath(null);
+      setLinkedFileName(null);
+      setTemplateId('blank');
+      setPaperSize('a4');
+      setCitationStyle('ieee');
+      setFilenameMeta(blankBundle.filenameMeta);
+      setReferences(blankBundle.references);
+      setEditorJson(blankBundle.editorJson);
+      suppressNextUpdateRef.current = true;
+      editor?.commands.setContent(blankBundle.editorJson);
+    } else {
+      void saveCrashRecoverySnapshot({
+        activePaperId,
+        activeDoc: hasActivePaper ? currentDocState : null,
+        savedPapers: next,
+        customTemplate: readCustomTemplateSafe(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
   };
 
   const handleStartNewPaper = (nextTemplateId: TemplateId) => {
@@ -1002,8 +1369,16 @@ export default function App() {
       references: bundle.references,
       lastSavedAt: now,
     };
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
+    try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
+    } catch {
+      // Ignore
+    }
     setActivePaperId(newId);
     setLinkedFileHandle(null);
+    setLinkedDesktopPath(null);
     setLinkedFileName(null);
     setTemplateId(freshState.templateId);
     setPaperSize(freshState.paperSize);
@@ -1011,29 +1386,450 @@ export default function App() {
     setFilenameMeta(freshState.filenameMeta);
     setReferences(freshState.references);
     setEditorJson(freshState.editorJson);
+    suppressNextUpdateRef.current = true;
     editor?.commands.setContent(freshState.editorJson);
     const nextAnalysis = analyzeDocument(
       freshState.editorJson,
       freshState.references,
       freshState.templateId
     );
-    setSavedPapers(upsertSavedPaper(newId, freshState, nextAnalysis.wordCount));
+    const nextLibrary = upsertSavedPaper(newId, freshState, nextAnalysis.wordCount);
+    setSavedPapers(nextLibrary);
+    void saveCrashRecoverySnapshot({
+      activePaperId: newId,
+      activeDoc: freshState,
+      savedPapers: nextLibrary,
+      customTemplate: readCustomTemplateSafe(),
+      updatedAt: now,
+    });
     setIsViewMode(false);
     setIsExitedScreen(false);
   };
 
-  const handleEnterViewMode = () => {
+  const handleEnterViewMode = useCallback(() => {
     clearAllSelections();
     setIsExitedScreen(false);
     setIsViewMode(true);
-  };
+  }, [clearAllSelections]);
 
-  const handleSaveAndExit = async () => {
+  const handleSaveAndExit = useCallback(async () => {
     clearAllSelections();
     await handleQuickSaveLocal();
     setIsViewMode(false);
     setLocalPapersOpen(false);
     setIsExitedScreen(true);
+  }, [clearAllSelections, handleQuickSaveLocal]);
+
+  // Unified OS-aware keyboard shortcuts (Mac vs Windows/Linux)
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      const anyModalOpen =
+        localPapersOpen ||
+        latexModalOpen ||
+        figureModal.open ||
+        tableModal.open ||
+        equationModal.open;
+
+      if (e.key === 'Escape') {
+        if (latexModalOpen) {
+          e.preventDefault();
+          setLatexModalOpen(false);
+          return;
+        }
+        if (figureModal.open) {
+          e.preventDefault();
+          setFigureModal({ open: false });
+          return;
+        }
+        if (tableModal.open) {
+          e.preventDefault();
+          setTableModal({ open: false });
+          return;
+        }
+        if (equationModal.open) {
+          e.preventDefault();
+          setEquationModal({ open: false });
+          return;
+        }
+        if (localPapersOpen) {
+          e.preventDefault();
+          setLocalPapersOpen(false);
+          return;
+        }
+        if (isViewMode) {
+          e.preventDefault();
+          setIsViewMode(false);
+          return;
+        }
+        clearAllSelections();
+        return;
+      }
+
+      if (anyModalOpen || showOverviewPage || isExitedScreen) {
+        return;
+      }
+
+      if (isViewMode) {
+        if (matchesShortcut(e, 'viewMode')) {
+          e.preventDefault();
+          setIsViewMode(false);
+          return;
+        }
+        if (matchesShortcut(e, 'saveLocal')) {
+          e.preventDefault();
+          void handleQuickSaveLocal();
+          return;
+        }
+        if (matchesShortcut(e, 'exportPdf')) {
+          e.preventDefault();
+          void handleExportPdf();
+          return;
+        }
+        if (matchesShortcut(e, 'zoomIn')) {
+          e.preventDefault();
+          setZoom((z) => Math.min(150, z + 10));
+          return;
+        }
+        if (matchesShortcut(e, 'zoomOut')) {
+          e.preventDefault();
+          setZoom((z) => Math.max(75, z - 10));
+          return;
+        }
+        if (matchesShortcut(e, 'zoomReset')) {
+          e.preventDefault();
+          setZoom(100);
+          return;
+        }
+        return;
+      }
+
+      // File, Export & Workspace shortcuts
+      if (matchesShortcut(e, 'saveProjectFile')) {
+        e.preventDefault();
+        void handleSaveToComputer(true);
+        return;
+      }
+      if (matchesShortcut(e, 'saveLocal')) {
+        e.preventDefault();
+        void handleQuickSaveLocal();
+        return;
+      }
+      if (matchesShortcut(e, 'openPapers')) {
+        e.preventDefault();
+        setLocalPapersOpen(true);
+        return;
+      }
+      if (matchesShortcut(e, 'exportPdf')) {
+        e.preventDefault();
+        void handleExportPdf();
+        return;
+      }
+      if (matchesShortcut(e, 'exportDocx')) {
+        e.preventDefault();
+        void handleExportDocx();
+        return;
+      }
+      if (matchesShortcut(e, 'exportMarkdown')) {
+        e.preventDefault();
+        handleExportMarkdown();
+        return;
+      }
+      if (matchesShortcut(e, 'viewMode')) {
+        e.preventDefault();
+        handleEnterViewMode();
+        return;
+      }
+      if (matchesShortcut(e, 'saveAndExit')) {
+        e.preventDefault();
+        void handleSaveAndExit();
+        return;
+      }
+      if (matchesShortcut(e, 'toggleSidebar')) {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+        return;
+      }
+      if (matchesShortcut(e, 'sidebarOutline')) {
+        e.preventDefault();
+        setSidebarOpen(true);
+        setSidebarTab('outline');
+        return;
+      }
+      if (matchesShortcut(e, 'sidebarReferences')) {
+        e.preventDefault();
+        handleOpenReferences();
+        return;
+      }
+      if (matchesShortcut(e, 'zoomIn')) {
+        e.preventDefault();
+        setZoom((z) => Math.min(150, z + 10));
+        return;
+      }
+      if (matchesShortcut(e, 'zoomOut')) {
+        e.preventDefault();
+        setZoom((z) => Math.max(75, z - 10));
+        return;
+      }
+      if (matchesShortcut(e, 'zoomReset')) {
+        e.preventDefault();
+        setZoom(100);
+        return;
+      }
+
+      // Academic Inserts
+      if (matchesShortcut(e, 'insertFigure')) {
+        e.preventDefault();
+        setFigureModal({ open: true });
+        return;
+      }
+      if (matchesShortcut(e, 'insertTable')) {
+        e.preventDefault();
+        setTableModal({ open: true });
+        return;
+      }
+      if (matchesShortcut(e, 'insertEquation')) {
+        e.preventDefault();
+        setEquationModal({ open: true });
+        return;
+      }
+      if (matchesShortcut(e, 'pasteLatex')) {
+        e.preventDefault();
+        setLatexModalOpen(true);
+        return;
+      }
+      if (matchesShortcut(e, 'insertCitation')) {
+        e.preventDefault();
+        handleOpenReferences();
+        return;
+      }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isExternalInput = Boolean(
+        activeEl &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.tagName === 'SELECT' ||
+            (activeEl.isContentEditable &&
+              !activeEl.classList.contains('paper-prose')))
+      );
+
+      if (!isExternalInput && editor && !editor.isDestroyed) {
+        if (matchesShortcut(e, 'insertSection')) {
+          e.preventDefault();
+          e.stopPropagation();
+          insertAutoNumberedSectionHeading(editor, templateId, false);
+          return;
+        }
+        if (matchesShortcut(e, 'insertSubsection')) {
+          e.preventDefault();
+          e.stopPropagation();
+          insertAutoNumberedSectionHeading(editor, templateId, true);
+          return;
+        }
+
+        // Delete / Edit selected academic block when not typing in an input
+        if (
+          selectedBlockId &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.altKey &&
+          !e.shiftKey
+        ) {
+          const isDel = e.key === 'Delete' || e.key === 'Backspace';
+          const isEnter = e.key === 'Enter' && activeEl?.tagName !== 'BUTTON';
+
+          const extractPos = (prefix: string): number | null => {
+            if (!selectedBlockId.startsWith(prefix)) return null;
+            const n = Number(selectedBlockId.slice(prefix.length));
+            return Number.isFinite(n) ? n : null;
+          };
+
+          const figPos = extractPos('figure-');
+          const tblPos = extractPos('table-');
+          const eqPos = extractPos('eq-');
+          const inlineEqPos = extractPos('inline-eq-');
+
+          if (isDel && tblPos !== null) {
+            const nodeAtPos = editor.state.doc.nodeAt(tblPos);
+            if (nodeAtPos && nodeAtPos.type.name === 'academicTable') {
+              e.preventDefault();
+              editor.view.dispatch(
+                editor.state.tr.delete(tblPos, tblPos + nodeAtPos.nodeSize)
+              );
+              setSelectedBlockId(null);
+              return;
+            }
+          }
+
+          if (isEnter) {
+            if (figPos !== null) {
+              const nodeAtPos = editor.state.doc.nodeAt(figPos);
+              if (nodeAtPos?.type.name === 'academicFigure') {
+                e.preventDefault();
+                handleEditFigureFromNode(figPos, nodeAtPos.attrs);
+                return;
+              }
+            }
+            if (tblPos !== null) {
+              const nodeAtPos = editor.state.doc.nodeAt(tblPos);
+              if (nodeAtPos?.type.name === 'academicTable') {
+                e.preventDefault();
+                handleEditTableFromNode(tblPos, nodeAtPos.attrs);
+                return;
+              }
+            }
+            if (eqPos !== null) {
+              const nodeAtPos = editor.state.doc.nodeAt(eqPos);
+              if (nodeAtPos?.type.name === 'academicEquation') {
+                e.preventDefault();
+                handleEditEquationFromNode(
+                  eqPos,
+                  String(nodeAtPos.attrs.latex || ''),
+                  false
+                );
+                return;
+              }
+            }
+            if (inlineEqPos !== null) {
+              const nodeAtPos = editor.state.doc.nodeAt(inlineEqPos);
+              if (nodeAtPos?.type.name === 'inlineEquation') {
+                e.preventDefault();
+                handleEditEquationFromNode(
+                  inlineEqPos,
+                  String(nodeAtPos.attrs.latex || ''),
+                  true
+                );
+                return;
+              }
+            }
+          }
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onGlobalKeyDown, true);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown, true);
+  }, [
+    clearAllSelections,
+    editor,
+    equationModal.open,
+    figureModal.open,
+    handleEditEquationFromNode,
+    handleEditFigureFromNode,
+    handleEditTableFromNode,
+    handleEnterViewMode,
+    handleExportDocx,
+    handleExportMarkdown,
+    handleExportPdf,
+    handleOpenReferences,
+    handleQuickSaveLocal,
+    handleSaveAndExit,
+    handleSaveToComputer,
+    isExitedScreen,
+    isViewMode,
+    latexModalOpen,
+    localPapersOpen,
+    selectedBlockId,
+    showOverviewPage,
+    tableModal.open,
+    templateId,
+  ]);
+
+  const handleImportLatexBlankPaper = (parsed: ParsedLatexDocument) => {
+    const newId = `paper-${Date.now()}`;
+    const now = new Date().toISOString();
+    const nextJson = {
+      type: 'doc',
+      content: parsed.bodyNodes,
+    };
+    const nextFilenameMeta: FilenameMeta = {
+      conferenceTrack: 'Manuscript',
+      lastName: 'AUTHOR',
+      firstName: 'First',
+      useAutoConvention: false,
+      customTitle: parsed.title
+        ? sanitizeFilenameForDownload(parsed.title).slice(0, 60)
+        : 'LaTeX_Manuscript',
+    };
+    const freshState: PaperDocumentState = {
+      version: 1,
+      templateId: 'blank',
+      paperSize: 'a4',
+      citationStyle: 'ieee',
+      filenameMeta: nextFilenameMeta,
+      editorJson: nextJson,
+      references: parsed.references,
+      lastSavedAt: now,
+    };
+
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
+    try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
+    } catch {
+      // Ignore
+    }
+    setActivePaperId(newId);
+    setLinkedFileHandle(null);
+    setLinkedDesktopPath(null);
+    setLinkedFileName(null);
+    setTemplateId('blank');
+    setPaperSize('a4');
+    setCitationStyle('ieee');
+    setFilenameMeta(nextFilenameMeta);
+    setReferences(parsed.references);
+    setEditorJson(nextJson);
+    suppressNextUpdateRef.current = true;
+    editor?.commands.setContent(nextJson);
+    const nextAnalysis = analyzeDocument(nextJson, parsed.references, 'blank');
+    const nextLibrary = upsertSavedPaper(newId, freshState, nextAnalysis.wordCount);
+    setSavedPapers(nextLibrary);
+    void saveCrashRecoverySnapshot({
+      activePaperId: newId,
+      activeDoc: freshState,
+      savedPapers: nextLibrary,
+      customTemplate: readCustomTemplateSafe(),
+      updatedAt: now,
+    });
+    setIsViewMode(false);
+    setIsExitedScreen(false);
+    setShowOverviewPage(false);
+  };
+
+  const handleInsertLatexIntoCurrent = (parsed: ParsedLatexDocument) => {
+    setHasActivePaper(true);
+    hasActivePaperRef.current = true;
+    try {
+      localStorage.removeItem(LIBRARY_CLEARED_KEY);
+    } catch {
+      // Ignore
+    }
+    if (parsed.references.length > 0) {
+      setReferences((prev) => [...prev, ...parsed.references]);
+    }
+    const existingContent = Array.isArray(editorJson?.content)
+      ? (editorJson.content as Array<Record<string, unknown>>)
+      : [];
+    const alreadyHasRefsBlock = existingContent.some(
+      (n) => n.type === 'referencesBlock'
+    );
+    const nodesToInsert = parsed.bodyNodes.filter(
+      (n) =>
+        n.type !== 'paperHeader' &&
+        n.type !== 'abstractBlock' &&
+        (!alreadyHasRefsBlock || n.type !== 'referencesBlock')
+    );
+    if (editor && nodesToInsert.length > 0) {
+      editor.chain().focus().insertContent(nodesToInsert).run();
+    }
+    setIsExitedScreen(false);
+  };
+
+  const handleCheckForUpdates = () => {
+    const desktop = getDesktopBridge();
+    if (!desktop) return;
+    setUpdateStatus({ state: 'checking' });
+    void desktop.checkForUpdates();
   };
 
   const currentFilename = formatAcademicFilename(filenameMeta);
@@ -1069,17 +1865,22 @@ export default function App() {
           lastSavedFilename={currentFilename}
           lastSavedAt={lastSavedAt}
           wordCount={analysis.wordCount}
+          hasResumablePaper={
+            hasActivePaper && savedPapers.some((e) => e.id === activePaperId)
+          }
           savedPapers={savedPapers}
           onResumeEditing={() => setIsExitedScreen(false)}
           onViewPaper={handleEnterViewMode}
           onDownloadCurrentDocx={() => void handleSaveAsDocx()}
           onDownloadCurrentFile={() => downloadPaperFile(currentDocState)}
           onOpenFromComputer={handleImportJsonBackup}
+          onOpenFromDesktop={() => void handleOpenFromDesktopDialog()}
           onOpenSavedPaper={handleOpenSavedPaper}
           onDownloadSavedDocx={(entry) => void exportToDocx(entry.docState)}
           onDownloadSavedPaper={(entry) => downloadPaperFile(entry.docState)}
           onDeleteSavedPaper={handleDeleteSavedPaper}
           onStartNewPaper={handleStartNewPaper}
+          onOpenLatexImport={() => setLatexModalOpen(true)}
         />
       ) : (
         <div className="h-screen w-screen flex flex-col bg-slate-100 overflow-hidden print-reset-layout">
@@ -1102,7 +1903,10 @@ export default function App() {
                   type="button"
                   onClick={() => setZoom((z) => Math.max(75, z - 10))}
                   className="p-1 rounded-full text-slate-600 hover:bg-slate-100"
-                  title="Zoom Out"
+                  data-tooltip="Zoom Out"
+                  data-shortcut={getShortcutLabel('zoomOut')}
+                  data-tooltip-pos="bottom"
+                  aria-label="Zoom Out"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
@@ -1110,7 +1914,10 @@ export default function App() {
                   type="button"
                   onClick={() => setZoom(100)}
                   className="px-1.5 py-0.5 rounded font-mono-tabular text-[11px] text-slate-700 hover:bg-slate-100"
-                  title="Reset Zoom"
+                  data-tooltip="Reset Zoom to 100%"
+                  data-shortcut={getShortcutLabel('zoomReset')}
+                  data-tooltip-pos="bottom"
+                  aria-label="Reset Zoom"
                 >
                   {zoom}%
                 </button>
@@ -1118,7 +1925,10 @@ export default function App() {
                   type="button"
                   onClick={() => setZoom((z) => Math.min(150, z + 10))}
                   className="p-1 rounded-full text-slate-600 hover:bg-slate-100"
-                  title="Zoom In"
+                  data-tooltip="Zoom In"
+                  data-shortcut={getShortcutLabel('zoomIn')}
+                  data-tooltip-pos="bottom"
+                  aria-label="Zoom In"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
@@ -1129,6 +1939,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleQuickSaveLocal()}
+                data-tooltip="Save Locally"
+                data-shortcut={getShortcutLabel('saveLocal')}
+                data-tooltip-pos="bottom"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
               >
                 {saveFlash ? (
@@ -1147,6 +1960,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => void handleExportPdf()}
+                data-tooltip="Print / Export PDF"
+                data-shortcut={getShortcutLabel('exportPdf')}
+                data-tooltip-pos="bottom"
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
               >
                 <Printer className="w-3.5 h-3.5 text-blue-900" />
@@ -1156,6 +1972,9 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setIsViewMode(false)}
+                data-tooltip="Return to Editor"
+                data-shortcut={getShortcutLabel('escape')}
+                data-tooltip-pos="bottom"
                 className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 whitespace-nowrap shadow-2xs"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -1164,6 +1983,86 @@ export default function App() {
             </div>
           ) : (
             <>
+              {/* Desktop Auto-Update Notification Bar */}
+              {updateStatus && (
+                <div className="no-print bg-blue-950 text-white px-3.5 py-1.5 text-xs flex items-center justify-between gap-3 shrink-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        updateStatus.state === 'checking' ||
+                        updateStatus.state === 'downloading'
+                          ? 'animate-spin text-blue-300'
+                          : 'text-blue-300'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {updateStatus.state === 'checking' &&
+                        'Checking GitHub Releases for ScholarDraft updates...'}
+                      {updateStatus.state === 'available' &&
+                        `ScholarDraft v${updateStatus.version} is available!`}
+                      {updateStatus.state === 'not-available' &&
+                        `You are on the latest version (v${updateStatus.version || desktopVersion || '1.1.0'}).`}
+                      {updateStatus.state === 'downloading' &&
+                        `Downloading update... ${updateStatus.percent ?? 0}%`}
+                      {updateStatus.state === 'downloaded' &&
+                        `Update v${updateStatus.version} is ready to install.`}
+                      {updateStatus.state === 'error' &&
+                        (updateStatus.message || 'Update check could not complete automatically.')}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {updateStatus.state === 'available' && (
+                      <button
+                        type="button"
+                        onClick={() => void getDesktopBridge()?.downloadUpdate()}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-white text-blue-950 font-semibold hover:bg-blue-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        Download Update
+                      </button>
+                    )}
+                    {updateStatus.state === 'downloaded' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          flushActivePaperSync();
+                          void getDesktopBridge()?.installUpdate();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-semibold hover:bg-emerald-300"
+                      >
+                        Restart &amp; Install
+                      </button>
+                    )}
+                    {(updateStatus.state === 'available' ||
+                      updateStatus.state === 'error') &&
+                      updateStatus.releaseUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void getDesktopBridge()?.openExternalUrl(
+                              updateStatus.releaseUrl!
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-700 text-blue-100 hover:bg-blue-900"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Releases
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      onClick={() => setUpdateStatus(null)}
+                      className="p-0.5 rounded text-blue-200 hover:text-white hover:bg-blue-900"
+                      data-tooltip="Dismiss Update Notice"
+                      aria-label="Dismiss"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Zone 1: Top Menu & Action Bar */}
               <TopBar
                 templateId={templateId}
@@ -1189,6 +2088,9 @@ export default function App() {
                 onExportMarkdown={handleExportMarkdown}
                 onToggleSidebar={() => setSidebarOpen((v) => !v)}
                 onOpenDownloadsOverview={() => setShowOverviewPage(true)}
+                onOpenLatexImport={() => setLatexModalOpen(true)}
+                onCheckForUpdates={handleCheckForUpdates}
+                desktopVersion={desktopVersion}
               />
 
               {/* Zone 2: Formatting Ribbon Toolbar */}
@@ -1198,6 +2100,7 @@ export default function App() {
                 onInsertFigure={() => setFigureModal({ open: true })}
                 onInsertTable={() => setTableModal({ open: true })}
                 onInsertEquation={() => setEquationModal({ open: true })}
+                onOpenLatexImport={() => setLatexModalOpen(true)}
                 onInsertCitation={() => handleOpenReferences()}
               />
             </>
@@ -1214,6 +2117,7 @@ export default function App() {
               onPageCountChange={setPageCount}
               onDropImageFile={handleDropImageFile}
               onClearSelection={clearAllSelections}
+              onClearBlockSelection={() => setSelectedBlockId(null)}
             />
 
             {!isViewMode && (
@@ -1244,6 +2148,8 @@ export default function App() {
               stats={stats}
               zoom={zoom}
               lastSavedAt={lastSavedAt}
+              hasActivePaper={hasActivePaper}
+              templateId={templateId}
               onChangeZoom={setZoom}
               onOpenReferencesTab={() => handleOpenReferences()}
             />
@@ -1253,6 +2159,7 @@ export default function App() {
           <LocalPapersModal
             isOpen={localPapersOpen}
             activePaperId={activePaperId}
+            hasActivePaper={hasActivePaper}
             currentTitle={currentTitle}
             currentFilename={currentFilename}
             linkedFileName={linkedFileName}
@@ -1269,6 +2176,7 @@ export default function App() {
             onDownloadSavedPaper={(entry) => downloadPaperFile(entry.docState)}
             onDeleteSavedPaper={handleDeleteSavedPaper}
             onStartNewPaper={handleStartNewPaper}
+            onOpenLatexImport={() => setLatexModalOpen(true)}
             onSaveAndExit={() => void handleSaveAndExit()}
           />
 
@@ -1302,6 +2210,15 @@ export default function App() {
           />
         </div>
       )}
+
+      <LatexImportModal
+        isOpen={latexModalOpen}
+        onClose={() => setLatexModalOpen(false)}
+        onImportBlankPaper={handleImportLatexBlankPaper}
+        onInsertIntoCurrent={handleInsertLatexIntoCurrent}
+      />
+
+      <ShortcutTooltipLayer />
     </PaperEditorProvider>
   );
 }

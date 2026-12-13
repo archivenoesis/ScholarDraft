@@ -1,9 +1,124 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
+const RELEASES_URL = 'https://github.com/archivenoesis/ScholarDraft/releases/latest';
+
 let mainWindow = null;
 let pendingOpenFilePath = null;
+let autoUpdaterInstance = null;
+let manualUpdateCheck = false;
+
+function sendUpdateStatus(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('scholardraft:update-status', {
+      releaseUrl: RELEASES_URL,
+      ...payload,
+    });
+  }
+}
+
+function getAutoUpdater() {
+  if (autoUpdaterInstance) return autoUpdaterInstance;
+  try {
+    const { autoUpdater } = require('electron-updater');
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = true;
+
+    autoUpdater.on('checking-for-update', () => {
+      if (manualUpdateCheck) {
+        sendUpdateStatus({ state: 'checking' });
+      }
+    });
+
+    autoUpdater.on('update-available', (info) => {
+      manualUpdateCheck = false;
+      sendUpdateStatus({
+        state: 'available',
+        version: info?.version || 'newer',
+      });
+    });
+
+    autoUpdater.on('update-not-available', () => {
+      if (manualUpdateCheck) {
+        manualUpdateCheck = false;
+        sendUpdateStatus({
+          state: 'not-available',
+          version: app.getVersion(),
+        });
+      }
+    });
+
+    autoUpdater.on('download-progress', (progress) => {
+      sendUpdateStatus({
+        state: 'downloading',
+        percent: Math.round(progress?.percent || 0),
+      });
+    });
+
+    autoUpdater.on('update-downloaded', (info) => {
+      sendUpdateStatus({
+        state: 'downloaded',
+        version: info?.version || 'latest',
+      });
+    });
+
+    autoUpdater.on('error', (err) => {
+      if (manualUpdateCheck) {
+        manualUpdateCheck = false;
+        sendUpdateStatus({
+          state: 'error',
+          message: String(err?.message || 'Unable to check for updates automatically.'),
+        });
+      }
+    });
+
+    autoUpdaterInstance = autoUpdater;
+    return autoUpdaterInstance;
+  } catch {
+    return null;
+  }
+}
+
+async function triggerUpdateCheck(isManual = false) {
+  manualUpdateCheck = isManual;
+  if (!app.isPackaged) {
+    if (isManual) {
+      sendUpdateStatus({
+        state: 'error',
+        message: 'Auto-updater runs in installed desktop builds. Use Releases page to view latest builds.',
+      });
+    }
+    return { started: false, packaged: false };
+  }
+
+  const updater = getAutoUpdater();
+  if (!updater) {
+    if (isManual) {
+      sendUpdateStatus({
+        state: 'error',
+        message: 'Updater module unavailable. Download directly from GitHub Releases.',
+      });
+    }
+    return { started: false };
+  }
+
+  try {
+    if (isManual) {
+      sendUpdateStatus({ state: 'checking' });
+    }
+    await updater.checkForUpdates();
+    return { started: true };
+  } catch (err) {
+    if (isManual) {
+      sendUpdateStatus({
+        state: 'error',
+        message: String(err?.message || 'Could not reach GitHub Releases.'),
+      });
+    }
+    return { started: false, error: String(err?.message || err) };
+  }
+}
 
 function getScholarDocsDir() {
   const docs = app.getPath('documents');
@@ -12,6 +127,143 @@ function getScholarDocsDir() {
     fs.mkdirSync(dir, { recursive: true });
   }
   return dir;
+}
+
+function getRecoveryTargets() {
+  const userDataDir = app.getPath('userData');
+  const targets = [
+    {
+      dir: userDataDir,
+      main: path.join(userDataDir, 'scholardraft-recovery.json'),
+      bak: path.join(userDataDir, 'scholardraft-recovery.json.bak'),
+      tmp: path.join(userDataDir, 'scholardraft-recovery.json.tmp'),
+    },
+  ];
+  try {
+    const vaultDir = path.join(getScholarDocsDir(), '.scholardraft-vault');
+    targets.push({
+      dir: vaultDir,
+      main: path.join(vaultDir, 'library-backup.json'),
+      bak: path.join(vaultDir, 'library-backup.json.bak'),
+      tmp: path.join(vaultDir, 'library-backup.json.tmp'),
+    });
+  } catch {
+    // Ignore if Documents folder is temporarily unavailable
+  }
+  return targets;
+}
+
+function writeAtomicToTarget(target, payloadStr) {
+  if (!fs.existsSync(target.dir)) {
+    fs.mkdirSync(target.dir, { recursive: true });
+  }
+  // Write + fsync to temporary file first so sudden power loss never corrupts the main file
+  const fd = fs.openSync(target.tmp, 'w');
+  try {
+    fs.writeFileSync(fd, payloadStr, 'utf-8');
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  // Keep previous valid recovery file as .bak before atomic swap
+  if (fs.existsSync(target.main)) {
+    try {
+      const existing = fs.readFileSync(target.main, 'utf-8');
+      JSON.parse(existing);
+      fs.writeFileSync(target.bak, existing, 'utf-8');
+    } catch {
+      // Ignore invalid previous file
+    }
+  }
+  fs.renameSync(target.tmp, target.main);
+}
+
+function writeRecoveryAtomic(payloadStr) {
+  const targets = getRecoveryTargets();
+  let wroteAny = false;
+  let lastError = null;
+  for (const target of targets) {
+    try {
+      writeAtomicToTarget(target, payloadStr);
+      wroteAny = true;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (!wroteAny && lastError) {
+    throw lastError;
+  }
+}
+
+function getLegacyRecoveryCandidates() {
+  const candidates = [];
+  try {
+    const appDataDir = app.getPath('appData');
+    const currentUserData = path.resolve(app.getPath('userData'));
+    if (fs.existsSync(appDataDir)) {
+      for (const entry of fs.readdirSync(appDataDir)) {
+        if (/^scholardraft/i.test(entry)) {
+          const dir = path.resolve(appDataDir, entry);
+          if (dir !== currentUserData) {
+            candidates.push(path.join(dir, 'scholardraft-recovery.json'));
+            candidates.push(path.join(dir, 'scholardraft-recovery.json.bak'));
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore legacy scan errors
+  }
+  return candidates;
+}
+
+function readRecoverySafe() {
+  const targets = getRecoveryTargets();
+  const candidates = [];
+  for (const t of targets) {
+    candidates.push(t.main, t.bak);
+  }
+  candidates.push(...getLegacyRecoveryCandidates());
+
+  let best = null;
+  let bestTime = -1;
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const raw = fs.readFileSync(candidate, 'utf-8');
+      if (!raw || !raw.trim()) continue;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const ts = typeof parsed.updatedAt === 'string'
+          ? new Date(parsed.updatedAt).getTime()
+          : 0;
+        const safeTs = Number.isFinite(ts) ? ts : 0;
+        if (!best || safeTs >= bestTime) {
+          best = parsed;
+          bestTime = safeTs;
+        }
+      }
+    } catch {
+      // Fall through to next backup candidate
+    }
+  }
+  return best;
+}
+
+function clearRecoveryFiles() {
+  const targets = getRecoveryTargets();
+  const pathsToDelete = [];
+  for (const t of targets) {
+    pathsToDelete.push(t.main, t.bak, t.tmp);
+  }
+  pathsToDelete.push(...getLegacyRecoveryCandidates());
+  for (const p of pathsToDelete) {
+    try {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 }
 
 function findPaperArg(argv) {
@@ -75,6 +327,7 @@ function createApplicationMenu(win) {
         { type: 'separator' },
         {
           label: 'Export Word (.docx)...',
+          accelerator: process.platform === 'darwin' ? 'Cmd+Alt+W' : 'Alt+Shift+W',
           click: () => sendCmd('scholardraft:menu-export-docx'),
         },
         {
@@ -109,9 +362,32 @@ function createApplicationMenu(win) {
         { role: 'reload' },
         { role: 'forceReload' },
         { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
+        {
+          label: 'Reset Paper Zoom',
+          accelerator: 'CmdOrCtrl+0',
+          click: () => sendCmd('scholardraft:menu-zoom-reset'),
+        },
+        {
+          label: 'Zoom In Paper',
+          accelerator: 'CmdOrCtrl+=',
+          click: () => sendCmd('scholardraft:menu-zoom-in'),
+        },
+        {
+          label: 'Zoom Out Paper',
+          accelerator: 'CmdOrCtrl+-',
+          click: () => sendCmd('scholardraft:menu-zoom-out'),
+        },
+        { type: 'separator' },
+        {
+          label: 'Toggle View Paper Mode',
+          accelerator: 'CmdOrCtrl+Shift+F',
+          click: () => sendCmd('scholardraft:menu-view-mode'),
+        },
+        {
+          label: 'Toggle Sidebar',
+          accelerator: 'CmdOrCtrl+\\',
+          click: () => sendCmd('scholardraft:menu-toggle-sidebar'),
+        },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -119,6 +395,21 @@ function createApplicationMenu(win) {
     {
       label: 'Window',
       submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }],
+    },
+    {
+      label: 'Help',
+      submenu: [
+        {
+          label: 'Check for Updates...',
+          click: () => {
+            void triggerUpdateCheck(true);
+          },
+        },
+        {
+          label: 'Open GitHub Releases Page',
+          click: () => shell.openExternal(RELEASES_URL),
+        },
+      ],
     },
   ];
 
@@ -142,6 +433,14 @@ function createWindow() {
   });
 
   createApplicationMenu(mainWindow);
+
+  mainWindow.on('close', () => {
+    try {
+      mainWindow.webContents.session.flushStorageData();
+    } catch {
+      // Ignore
+    }
+  });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -169,6 +468,12 @@ function createWindow() {
       } catch {
         // Ignore read error
       }
+    }
+
+    if (app.isPackaged) {
+      setTimeout(() => {
+        void triggerUpdateCheck(false);
+      }, 3500);
     }
   });
 }
@@ -303,6 +608,79 @@ ipcMain.handle('scholardraft:open-docs-folder', () => {
   return shell.openPath(getScholarDocsDir());
 });
 
+ipcMain.handle('scholardraft:save-recovery', (_event, payload) => {
+  try {
+    writeRecoveryAtomic(JSON.stringify(payload));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.on('scholardraft:save-recovery-sync', (event, payload) => {
+  try {
+    writeRecoveryAtomic(JSON.stringify(payload));
+    event.returnValue = true;
+  } catch {
+    event.returnValue = false;
+  }
+});
+
+ipcMain.handle('scholardraft:load-recovery', () => {
+  return readRecoverySafe();
+});
+
+ipcMain.handle('scholardraft:clear-recovery', () => {
+  clearRecoveryFiles();
+  return { ok: true };
+});
+
+ipcMain.handle('scholardraft:open-external-url', (_event, url) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+    return shell.openExternal(url);
+  }
+  return false;
+});
+
+ipcMain.handle('scholardraft:check-updates', () => {
+  return triggerUpdateCheck(true);
+});
+
+ipcMain.handle('scholardraft:download-update', async () => {
+  const updater = getAutoUpdater();
+  if (!updater || !app.isPackaged) {
+    return { started: false };
+  }
+  try {
+    sendUpdateStatus({ state: 'downloading', percent: 0 });
+    await updater.downloadUpdate();
+    return { started: true };
+  } catch (err) {
+    sendUpdateStatus({
+      state: 'error',
+      message:
+        process.platform === 'darwin'
+          ? 'macOS requires manual replacement for unsigned builds. Click Open Releases to download the latest .dmg.'
+          : String(err?.message || 'Update download failed.'),
+    });
+    return { started: false, error: String(err?.message || err) };
+  }
+});
+
+ipcMain.handle('scholardraft:install-update', () => {
+  const updater = getAutoUpdater();
+  if (!updater || !app.isPackaged) return false;
+  try {
+    session.defaultSession.flushStorageData();
+  } catch {
+    // Ignore storage flush errors
+  }
+  setImmediate(() => {
+    updater.quitAndInstall(false, true);
+  });
+  return true;
+});
+
 // Single instance lock & OS file association handling
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -353,6 +731,14 @@ if (!gotLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('before-quit', () => {
+    try {
+      session.defaultSession.flushStorageData();
+    } catch {
+      // Ignore storage flush errors
+    }
   });
 
   app.on('window-all-closed', () => {

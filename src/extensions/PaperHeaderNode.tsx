@@ -1,6 +1,6 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { Plus, Trash2, UserCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { AuthorEntry, PaperHeaderData } from '../types/paper';
@@ -37,8 +37,16 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
     ...(node.attrs.data as Partial<PaperHeaderData>),
   };
   const [editingAuthors, setEditingAuthors] = useState(false);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
   const showAuthorEditor =
     !isViewMode && editingAuthors && selectedBlockId === 'paper-header';
+
+  useLayoutEffect(() => {
+    const el = titleRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [data.title, templateId, isViewMode]);
 
   const patchData = (patch: Partial<PaperHeaderData>) => {
     updateAttributes({
@@ -79,7 +87,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
   const isAPA = templateId === 'apa';
 
   return (
-    <NodeViewWrapper className="span-all mb-4 select-text" contentEditable={false}>
+    <NodeViewWrapper className="span-all mb-4 select-none" contentEditable={false}>
       <div
         className={`group relative rounded border border-transparent ${
           isViewMode ? '' : 'hover:border-slate-200/80'
@@ -87,26 +95,27 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
         onMouseDownCapture={() => {
           if (!isViewMode) setSelectedBlockId('paper-header');
         }}
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') e.stopPropagation();
+        }}
       >
         {/* APA 7th Professional Running Head (ALL CAPS flush left, page 1 flush right) */}
         {isAPA && (
-          <div className="flex items-center justify-between text-[12pt] text-slate-900 mb-10">
-            {isViewMode ? (
-              <span
-                className="uppercase tracking-normal"
-                style={{
-                  fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
-                }}
-              >
-                {data.runningHead}
-              </span>
-            ) : (
+          <div className="flex items-center justify-between text-[12pt] text-slate-900 mb-10 select-text">
+            <span
+              className={`${isViewMode ? '' : 'print-only'} uppercase tracking-normal`}
+              style={{
+                fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
+              }}
+            >
+              {data.runningHead}
+            </span>
+            {!isViewMode && (
               <input
                 type="text"
                 value={data.runningHead}
                 onChange={(e) => patchData({ runningHead: e.target.value })}
-                className="w-full bg-transparent uppercase tracking-normal outline-none focus:bg-blue-50/50 rounded px-0.5"
+                className="no-print w-full bg-transparent uppercase tracking-normal outline-none focus:bg-blue-50/50 rounded px-1 caret-blue-700"
                 placeholder="SHORTENED PAPER TITLE (MAX 50 CHARS)"
                 style={{
                   fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
@@ -125,24 +134,24 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
         )}
 
         {/* Paper Title */}
-        {isViewMode ? (
-          <div
-            className={`w-full whitespace-pre-wrap px-1 ${
-              isIEEE
-                ? 'text-center text-[24pt] font-normal leading-[1.15] text-slate-950 mb-3'
-                : isAPA
-                  ? 'text-center text-[12pt] font-bold leading-[2.0] text-slate-950 mb-4'
-                  : 'text-left text-[16pt] font-bold leading-[1.25] text-slate-950 mb-2'
-            }`}
-            style={{
-              fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
-            }}
-          >
-            {data.title}
-          </div>
-        ) : (
+        <div
+          className={`${isViewMode ? 'select-text' : 'print-only'} w-full whitespace-pre-wrap px-1 ${
+            isIEEE
+              ? 'text-center text-[24pt] font-normal leading-[1.15] text-slate-950 mb-3'
+              : isAPA
+                ? 'text-center text-[12pt] font-bold leading-[2.0] text-slate-950 mb-4'
+                : 'text-left text-[16pt] font-bold leading-[1.25] text-slate-950 mb-2'
+          }`}
+          style={{
+            fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
+          }}
+        >
+          {data.title}
+        </div>
+        {!isViewMode && (
           <textarea
-            rows={2}
+            ref={titleRef}
+            rows={1}
             value={data.title}
             onChange={(e) => patchData({ title: e.target.value })}
             onInput={(e) => {
@@ -151,7 +160,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
               el.style.height = `${el.scrollHeight}px`;
             }}
             placeholder="Enter full academic paper title..."
-            className={`w-full resize-none bg-transparent outline-none focus:bg-blue-50/40 rounded px-1 overflow-hidden ${
+            className={`no-print select-text w-full resize-none bg-transparent border-0 outline-none focus:outline-none focus:ring-0 focus:bg-blue-50/40 rounded px-1.5 py-0.5 caret-blue-700 overflow-hidden ${
               isIEEE
                 ? 'text-center text-[24pt] font-normal leading-[1.15] text-slate-950 mb-3'
                 : isAPA
@@ -166,7 +175,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
 
         {/* Authors & Affiliations Display */}
         <div
-          className={`${
+          className={`select-text ${
             isIEEE || isAPA ? 'text-center' : 'text-left'
           } ${isAPA ? 'leading-[2.0] text-[12pt] mb-4' : 'mb-3'} relative`}
           style={{
@@ -247,7 +256,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
 
           {/* Toggle Author Editor Button */}
           {!isViewMode && (
-            <div className="mt-1.5 no-print flex justify-center">
+            <div className="mt-1.5 no-print select-none flex justify-center">
               <button
                 type="button"
                 onClick={() => {
@@ -256,6 +265,11 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                     selectedBlockId === 'paper-header' ? !v : true
                   );
                 }}
+                data-tooltip={
+                  showAuthorEditor
+                    ? 'Hide Author & Affiliation Editor'
+                    : 'Edit Authors, Superscripts & Affiliations'
+                }
                 className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-sans font-medium text-slate-500 hover:text-blue-900 bg-slate-100/80 hover:bg-blue-50 rounded transition-colors"
               >
                 {showAuthorEditor ? (
@@ -282,6 +296,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                 <button
                   type="button"
                   onClick={addAuthor}
+                  data-tooltip="Add Co-Author Row"
                   className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-white bg-blue-900 hover:bg-blue-800 rounded"
                 >
                   <Plus className="w-3 h-3" /> Add Author
@@ -327,7 +342,8 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                   <div className="col-span-1 flex items-center justify-end gap-1">
                     <button
                       type="button"
-                      title="Toggle Corresponding Author"
+                      data-tooltip="Toggle Corresponding Author"
+                      aria-label="Toggle Corresponding Author"
                       onClick={() =>
                         updateAuthor(author.id, {
                           isCorresponding: !author.isCorresponding,
@@ -343,7 +359,8 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                     </button>
                     <button
                       type="button"
-                      title="Remove Author"
+                      data-tooltip="Remove Author"
+                      aria-label="Remove Author"
                       onClick={() => removeAuthor(author.id)}
                       disabled={data.authors.length <= 1}
                       className="p-1 text-slate-400 hover:text-red-600 disabled:opacity-30"

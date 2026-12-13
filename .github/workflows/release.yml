@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag version (e.g. v1.0.0)'
+        description: 'Release tag version (e.g. v1.1.0)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.1.0'
 
 permissions:
   contents: write
@@ -62,6 +62,8 @@ jobs:
             release/*.AppImage
             release/*.deb
             release/*.tar.gz
+            release/*.yml
+            release/*.blockmap
           if-no-files-found: error
 
   publish_release:
@@ -79,7 +81,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag_name || github.ref_name }}
-          name: ScholarDraft ${{ inputs.tag_name || github.ref_name }}
+          name: ScholarDraft
           generate_release_notes: true
           files: |
             artifacts/*.exe
@@ -88,5 +90,7 @@ jobs:
             artifacts/*.AppImage
             artifacts/*.deb
             artifacts/*.tar.gz
+            artifacts/*.yml
+            artifacts/*.blockmap
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

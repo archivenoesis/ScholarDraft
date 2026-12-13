@@ -21,6 +21,18 @@ export interface TemplateMetadata {
 }
 
 export const TEMPLATE_METADATA: Record<TemplateId, TemplateMetadata> = {
+  blank: {
+    id: 'blank',
+    name: 'Empty Paper (No Template)',
+    shortName: 'Empty Paper',
+    description:
+      'Clean, unformatted blank canvas with zero template boilerplate—write freely or paste an entire LaTeX manuscript.',
+    defaultCitationStyle: 'ieee',
+    defaultPaperSize: 'a4',
+    twoColumn: false,
+    headingStyle: 'decimal',
+    tableNumberStyle: 'decimal',
+  },
   ieee: {
     id: 'ieee',
     name: 'IEEE / Engineering Conference (A4 Two-Column)',
@@ -505,6 +517,61 @@ export function analyzeDocument(
   const abstractMin = templateId === 'ieee' ? 120 : 140;
   const abstractMax = 260;
   const abstractOk = abstractWords >= abstractMin && abstractWords <= abstractMax;
+
+  if (templateId === 'blank') {
+    const readinessChecks: ReadinessCheckItem[] = [
+      {
+        id: 'figure-captions',
+        label: 'Figure captions placed below images',
+        passed: figureCount === 0 || figuresWithCaption === figureCount,
+        statusText:
+          figureCount === 0
+            ? 'No figures'
+            : figuresWithCaption === figureCount
+              ? 'Passed'
+              : 'Missing caption',
+        detail:
+          figureCount === 0
+            ? 'Add figures via Import Figure when ready.'
+            : `${figuresWithCaption} of ${figureCount} figures have captions.`,
+      },
+      {
+        id: 'table-titles',
+        label: 'Table titles placed above tables',
+        passed: tableCount === 0 || tablesWithTitle === tableCount,
+        statusText:
+          tableCount === 0
+            ? 'No tables'
+            : tablesWithTitle === tableCount
+              ? 'Passed'
+              : 'Missing title',
+        detail:
+          tableCount === 0
+            ? 'Add tables via Insert Table or Paste LaTeX.'
+            : `${tablesWithTitle} of ${tableCount} tables have titles.`,
+      },
+      {
+        id: 'blank-references',
+        label: 'Bibliography references',
+        passed: true,
+        statusText: `${references.length} listed`,
+        detail:
+          references.length === 0
+            ? 'Optional in Empty Paper mode; add references in the References tab or via \\bibitem in LaTeX.'
+            : `${references.length} references in bibliography.`,
+      },
+    ];
+
+    return {
+      outline,
+      wordCount: bodyWords,
+      abstractWordCount: abstractWords,
+      figureCount,
+      tableCount,
+      equationCount,
+      readinessChecks,
+    };
+  }
 
   const readinessChecks: ReadinessCheckItem[] = [
     {

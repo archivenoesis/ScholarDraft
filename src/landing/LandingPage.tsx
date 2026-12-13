@@ -2,9 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  Copy,
   Download,
-  ExternalLink,
   FileText,
   FolderOpen,
   HardDrive,
@@ -25,8 +23,6 @@ interface ReleaseAsset {
 
 interface GithubReleaseInfo {
   tag_name: string;
-  published_at: string;
-  html_url: string;
   assets: ReleaseAsset[];
 }
 
@@ -72,23 +68,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [visitorOS] = useState<DetectedOS>(() => detectVisitorOS());
   const [previewTemplate, setPreviewTemplate] = useState<TemplateId>('ieee');
   const [previewTab, setPreviewTab] = useState<'paper' | 'storage'>('paper');
-  const [repoSlug, setRepoSlug] = useState<string>(() => inferGithubRepo());
+  const repoSlug = useMemo(() => inferGithubRepo(), []);
   const [release, setRelease] = useState<GithubReleaseInfo | null>(null);
-  const [releaseStatus, setReleaseStatus] = useState<
-    'idle' | 'loading' | 'loaded' | 'none'
-  >('idle');
-  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
 
   useEffect(() => {
     const cleanRepo = repoSlug.trim();
     if (!cleanRepo || !cleanRepo.includes('/')) {
       setRelease(null);
-      setReleaseStatus('none');
       return;
     }
 
     let cancelled = false;
-    setReleaseStatus('loading');
     fetch(`https://api.github.com/repos/${cleanRepo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
     })
@@ -106,16 +96,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         if (cancelled) return;
         if (data && data.tag_name && Array.isArray(data.assets)) {
           setRelease(data as GithubReleaseInfo);
-          setReleaseStatus('loaded');
         } else {
           setRelease(null);
-          setReleaseStatus('none');
         }
       })
       .catch(() => {
         if (!cancelled) {
           setRelease(null);
-          setReleaseStatus('none');
         }
       });
 
@@ -149,7 +136,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const releasesBaseUrl = repoSlug.trim()
     ? `https://github.com/${repoSlug.trim()}/releases/latest`
-    : '#guide';
+    : '#downloads';
 
   const primaryDownload = useMemo(() => {
     if (visitorOS === 'macos') {
@@ -191,12 +178,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     window.location.href = target;
   };
 
-  const copyText = (id: string, txt: string) => {
-    navigator.clipboard?.writeText(txt);
-    setCopiedCmd(id);
-    setTimeout(() => setCopiedCmd(null), 1600);
-  };
-
   const activeMeta = TEMPLATE_METADATA[previewTemplate];
 
   return (
@@ -230,12 +211,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             >
               Downloads
             </a>
-            <a
-              href="#guide"
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
-            >
-              Release Guide
-            </a>
           </nav>
 
           <div className="flex items-center shrink-0">
@@ -258,14 +233,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <span>Desktop &amp; Web Manuscript Studio</span>
               <span aria-hidden="true">·</span>
               <span>Windows, macOS &amp; Linux</span>
-              {release?.tag_name && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono-tabular text-blue-900 font-semibold">
-                    {release.tag_name}
-                  </span>
-                </>
-              )}
             </div>
 
             <h1
@@ -513,6 +480,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                         : '"Times New Roman", "Source Serif 4", Georgia, serif',
                   }}
                 >
+                  {previewTemplate === 'blank' && (
+                    <div className="space-y-3 text-[11.5px] leading-relaxed text-left">
+                      <div className="text-lg font-bold text-slate-950">
+                        Neural Signal Denoising in Portable EEG Monitors
+                      </div>
+                      <div className="text-[11px] italic text-slate-600">
+                        A. Rahman, M. Takahashi
+                      </div>
+                      <div className="font-bold text-xs text-slate-900 pt-1">
+                        1. Introduction
+                      </div>
+                      <p className="text-slate-800 text-[11px]">
+                        Start with a completely blank sheet or click{' '}
+                        <span className="font-semibold">Paste LaTeX</span> to convert
+                        an entire <span className="font-mono-tabular">.tex</span>{' '}
+                        manuscript into editable text, math, and tables—without any
+                        forced template chrome.
+                      </p>
+                      <div className="flex items-center justify-between py-1.5 text-[11px] border-y border-slate-100">
+                        <span className="mx-auto italic">
+                          L(θ) = ‖x̂(t) − x_clean(t)‖² + λ ∑ |w_k|
+                        </span>
+                        <span>(1)</span>
+                      </div>
+                    </div>
+                  )}
+
                   {previewTemplate === 'ieee' && (
                     <div>
                       <div className="text-center text-lg leading-tight mb-1">
@@ -821,43 +815,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         className="border-t border-slate-200 bg-white py-16"
       >
         <div className="max-w-[1200px] mx-auto px-6 space-y-8">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div>
-              <h2 className="font-display font-bold text-2xl sm:text-3xl tracking-tight text-slate-950">
-                Download ScholarDraft Desktop
-              </h2>
-              <div className="text-xs text-slate-500 mt-1.5 flex flex-wrap items-center gap-2">
-                {releaseStatus === 'loaded' && release ? (
-                  <>
-                    <span>Latest Release: {release.tag_name}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      Published{' '}
-                      {new Date(release.published_at).toLocaleDateString()}
-                    </span>
-                  </>
-                ) : releaseStatus === 'loading' ? (
-                  <span>Checking latest GitHub Release...</span>
-                ) : (
-                  <span>
-                    Builds automatically via GitHub Actions for Windows, macOS &amp;
-                    Linux
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {repoSlug.trim() && (
-              <a
-                href={`https://github.com/${repoSlug.trim()}/releases`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline whitespace-nowrap"
-              >
-                <span>View all GitHub Releases</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
+          <div>
+            <h2 className="font-display font-bold text-2xl sm:text-3xl tracking-tight text-slate-950">
+              Download ScholarDraft Desktop
+            </h2>
+            <p className="text-xs text-slate-500 mt-1.5">
+              Desktop installers for Windows, macOS, and Linux — or open the web workspace directly.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -1005,112 +969,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 >
                   <span>Debian / Ubuntu (.deb)</span>
                 </a>
-              </div>
-            </div>
-          </div>
-
-          {/* Fast VS Code + GitHub Actions Release Guide */}
-          <div
-            id="guide"
-            className="mt-8 p-6 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4"
-          >
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-950">
-                  Fastest GitHub Release &amp; Pages Workflow (VS Code)
-                </h3>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Push a version tag from VS Code — GitHub Actions builds Windows,
-                  macOS, and Linux installers in the cloud and attaches them to
-                  GitHub Releases automatically.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <label className="text-[11px] font-medium text-slate-600 whitespace-nowrap">
-                  GitHub Repo:
-                </label>
-                <input
-                  type="text"
-                  value={repoSlug}
-                  onChange={(e) => setRepoSlug(e.target.value)}
-                  placeholder="username/scholardraft"
-                  className="px-2.5 py-1 text-xs font-mono-tabular bg-white border border-slate-300 rounded-md w-48 outline-none focus:border-blue-900"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-              <div className="p-4 rounded-lg bg-white border border-slate-200 space-y-2">
-                <div className="font-semibold text-slate-900">
-                  1. Enable GitHub Pages &amp; Permissions
-                </div>
-                <p className="text-slate-600 leading-relaxed">
-                  In your GitHub repo: <strong>Settings → Pages → Source</strong>{' '}
-                  choose <strong>GitHub Actions</strong>. Under{' '}
-                  <strong>Settings → Actions → General</strong>, allow{' '}
-                  <em>Read and write permissions</em>.
-                </p>
-              </div>
-
-              <div className="p-4 rounded-lg bg-white border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-900">
-                    2. Release All 3 OS Installers
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText(
-                        'tag',
-                        'git tag v1.0.0\ngit push origin v1.0.0'
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] text-blue-900 hover:underline"
-                  >
-                    {copiedCmd === 'tag' ? (
-                      <>
-                        <Check className="w-3 h-3" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" /> Copy
-                      </>
-                    )}
-                  </button>
-                </div>
-                <pre className="p-2.5 rounded bg-slate-900 text-slate-100 font-mono-tabular text-[11px] overflow-x-auto">
-{`git tag v1.0.0
-git push origin v1.0.0`}
-                </pre>
-              </div>
-
-              <div className="p-4 rounded-lg bg-white border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-900">
-                    3. Or Run Locally in VS Code
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText('local', 'npm install\nnpm run desktop:dev')
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] text-blue-900 hover:underline"
-                  >
-                    {copiedCmd === 'local' ? (
-                      <>
-                        <Check className="w-3 h-3" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" /> Copy
-                      </>
-                    )}
-                  </button>
-                </div>
-                <pre className="p-2.5 rounded bg-slate-900 text-slate-100 font-mono-tabular text-[11px] overflow-x-auto">
-{`npm install
-npm run desktop:dev`}
-                </pre>
               </div>
             </div>
           </div>

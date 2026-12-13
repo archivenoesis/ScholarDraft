@@ -184,6 +184,24 @@ function makeAbstractNode(headerData: PaperHeaderData) {
  * Clean, proper academic template skeletons matching official layout & empty/placeholder tables
  */
 function buildBlankTemplateBundle(templateId: TemplateId): TemplateBundle {
+  if (templateId === 'blank') {
+    return {
+      templateId: 'blank',
+      filenameMeta: {
+        conferenceTrack: 'Manuscript',
+        lastName: 'AUTHOR',
+        firstName: 'First',
+        useAutoConvention: false,
+        customTitle: 'Untitled_Document',
+      },
+      references: [],
+      editorJson: {
+        type: 'doc',
+        content: [{ type: 'paragraph' }],
+      },
+    };
+  }
+
   if (templateId === 'ieee') {
     const headerData: PaperHeaderData = {
       title: 'Paper Title',

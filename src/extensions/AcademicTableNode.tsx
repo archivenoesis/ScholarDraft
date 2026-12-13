@@ -1,35 +1,50 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Minus,
   Columns2,
   Maximize2,
   Merge,
+  SplitSquareHorizontal,
   Trash2,
-  Edit3,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import {
+  TableBorderStyle,
+  TableCellAlign,
   TableHeaderCell,
+  TableHeaderShade,
+  TableMergeRegion,
   TableSpanMode,
   TableStylePreset,
 } from '../types/paper';
 import { toRoman } from '../utils/academicHelpers';
+import { getShortcutLabel, matchesShortcut } from '../utils/shortcuts';
+import {
+  buildBodyGridMap,
+  buildHeaderGrid,
+  expandBodyRange,
+  expandHeaderRange,
+  getHeaderColCount,
+  hasMergedBodyInRange,
+  hasMergedHeaderInRange,
+  isNumericCellValue,
+  mergeBodyRange,
+  mergeHeaderRange,
+  resolveTableVisual,
+  sanitizeBodyMerges,
+  splitBodyRange,
+  splitHeaderRange,
+  TABLE_STYLE_LABELS,
+  TableCellRange,
+} from '../utils/tableHelpers';
 
-const STYLE_LABELS: Record<TableStylePreset, string> = {
-  booktabs: 'Booktabs (3-Line)',
-  'gap-matrix': 'Gap Matrix',
-  'grouped-ablation': 'Grouped Ablation',
-  'full-grid': 'Full-Grid',
-};
-
-function isNumericCell(val: string): boolean {
-  const cleaned = val.trim();
-  if (!cleaned) return false;
-  return /^[+-]?[\d.,]+(\s*[±]\s*[\d.,]+)?%?$/.test(cleaned);
+interface ActiveCellRange extends TableCellRange {
+  section: 'header' | 'body';
 }
 
 const AcademicTableComponent: React.FC<NodeViewProps> = ({
@@ -51,6 +66,10 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   const pos = typeof getPos === 'function' ? getPos() : 0;
   const blockKey = `table-${typeof pos === 'number' ? pos : String(node.attrs.id || '')}`;
 
+  const [cellRange, setCellRange] = useState<ActiveCellRange | null>(null);
+  const anchorRectRef = useRef<ActiveCellRange | null>(null);
+  const isDraggingCellsRef = useRef(false);
+
   const selectThisTableOnly = () => {
     if (isViewMode) return;
     setSelectedBlockId(blockKey);
@@ -64,18 +83,108 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     }
   };
 
+  useEffect(() => {
+    const onWindowMouseMove = (e: MouseEvent) => {
+      if (!isDraggingCellsRef.current || !anchorRectRef.current) return;
+      const el = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest('[data-cell-section]') as HTMLElement | null;
+      if (!el) return;
+      const sec = el.getAttribute('data-cell-section');
+      if (sec !== anchorRectRef.current.section) return;
+      const row = Number(el.getAttribute('data-cell-row'));
+      const col = Number(el.getAttribute('data-cell-col'));
+      const rSpan = Number(el.getAttribute('data-cell-rspan') || '1');
+      const cSpan = Number(el.getAttribute('data-cell-cspan') || '1');
+      if (Number.isNaN(row) || Number.isNaN(col)) return;
+      const a = anchorRectRef.current;
+      const next: ActiveCellRange = {
+        section: a.section,
+        startRow: Math.min(a.startRow, row),
+        startCol: Math.min(a.startCol, col),
+        endRow: Math.max(a.endRow, row + rSpan - 1),
+        endCol: Math.max(a.endCol, col + cSpan - 1),
+      };
+      const isMovingOutsideAnchor =
+        next.startRow !== a.startRow ||
+        next.startCol !== a.startCol ||
+        next.endRow !== a.endRow ||
+        next.endCol !== a.endCol;
+      if (isMovingOutsideAnchor) {
+        window.getSelection()?.removeAllRanges();
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (activeEl && activeEl.tagName === 'INPUT') {
+          activeEl.blur();
+        }
+        setCellRange(next);
+      }
+    };
+    const onWindowMouseUp = () => {
+      isDraggingCellsRef.current = false;
+    };
+    window.addEventListener('mousemove', onWindowMouseMove);
+    window.addEventListener('mouseup', onWindowMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onWindowMouseMove);
+      window.removeEventListener('mouseup', onWindowMouseUp);
+    };
+  }, []);
+
+  const isTableSelected =
+    !isViewMode &&
+    (selectedBlockId === blockKey ||
+      (selected && (!selectedBlockId || selectedBlockId === blockKey)));
+
+  useEffect(() => {
+    if (!isTableSelected) {
+      setCellRange(null);
+      anchorRectRef.current = null;
+      isDraggingCellsRef.current = false;
+    }
+  }, [isTableSelected]);
+
   const title = String(node.attrs.title || '');
   const stylePreset = (node.attrs.stylePreset || 'booktabs') as TableStylePreset;
   const span = (node.attrs.span || 'column') as TableSpanMode;
-  const headerRows = (node.attrs.headerRows || [
-    [{ text: 'Column 1' }, { text: 'Column 2' }, { text: 'Column 3' }],
-  ]) as TableHeaderCell[][];
-  const rows = (node.attrs.rows || [
-    ['', '', ''],
-    ['', '', ''],
-  ]) as string[][];
+  const headerRows = (
+    Array.isArray(node.attrs.headerRows)
+      ? node.attrs.headerRows
+      : [[{ text: 'Column 1' }, { text: 'Column 2' }, { text: 'Column 3' }]]
+  ) as TableHeaderCell[][];
+  const rows = (
+    Array.isArray(node.attrs.rows) && node.attrs.rows.length > 0
+      ? node.attrs.rows
+      : [
+          ['', '', ''],
+          ['', '', ''],
+        ]
+  ) as string[][];
+  const bodyMerges = (
+    Array.isArray(node.attrs.bodyMerges) ? node.attrs.bodyMerges : []
+  ) as TableMergeRegion[];
+  const borderStyle = (node.attrs.borderStyle || 'default') as TableBorderStyle;
+  const headerShade = (node.attrs.headerShade || 'default') as TableHeaderShade;
+  const stripedRows =
+    typeof node.attrs.stripedRows === 'boolean'
+      ? node.attrs.stripedRows
+      : undefined;
+  const compact = Boolean(node.attrs.compact);
+  const cellAlign = (node.attrs.cellAlign || 'auto') as TableCellAlign;
   const highlightLastRow = Boolean(node.attrs.highlightLastRow);
   const footnote = String(node.attrs.footnote || '');
+
+  const visual = useMemo(
+    () =>
+      resolveTableVisual({
+        stylePreset,
+        borderStyle,
+        headerShade,
+        stripedRows,
+        compact,
+        cellAlign,
+      }),
+    [stylePreset, borderStyle, headerShade, stripedRows, compact, cellAlign]
+  );
 
   // Compute dynamic table number
   const tableNumber = useMemo(() => {
@@ -92,7 +201,75 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     return found;
   }, [editor.state.doc, pos]);
 
-  const leafColCount = rows[0]?.length || headerRows[headerRows.length - 1]?.length || 3;
+  const leafColCount = getHeaderColCount(headerRows, rows);
+  const { placements: headerPlacements } = useMemo(
+    () => buildHeaderGrid(headerRows, leafColCount),
+    [headerRows, leafColCount]
+  );
+  const { anchorMap: bodyAnchorMap, ownerMap: bodyOwnerMap } = useMemo(
+    () => buildBodyGridMap(rows.length, leafColCount, bodyMerges),
+    [rows.length, leafColCount, bodyMerges]
+  );
+
+  const normalizedSelection = useMemo((): ActiveCellRange | null => {
+    if (!cellRange) return null;
+    if (cellRange.section === 'header') {
+      if (headerRows.length === 0) return null;
+      const exp = expandHeaderRange(headerRows, leafColCount, cellRange);
+      return { section: 'header', ...exp };
+    }
+    const exp = expandBodyRange(rows.length, leafColCount, bodyMerges, cellRange);
+    return { section: 'body', ...exp };
+  }, [cellRange, headerRows, leafColCount, rows.length, bodyMerges]);
+
+  const isMultiCellSelected = useMemo(() => {
+    if (!normalizedSelection) return false;
+    const area =
+      (normalizedSelection.endRow - normalizedSelection.startRow + 1) *
+      (normalizedSelection.endCol - normalizedSelection.startCol + 1);
+    if (area <= 1) return false;
+    // Also ensure it is not just a single already-merged cell
+    if (normalizedSelection.section === 'header') {
+      const { matrix } = buildHeaderGrid(headerRows, leafColCount);
+      const first = matrix[normalizedSelection.startRow]?.[normalizedSelection.startCol];
+      if (
+        first &&
+        first.rowSpan ===
+          normalizedSelection.endRow - normalizedSelection.startRow + 1 &&
+        first.colSpan ===
+          normalizedSelection.endCol - normalizedSelection.startCol + 1
+      ) {
+        return false;
+      }
+      return true;
+    }
+    const m = bodyAnchorMap.get(
+      `${normalizedSelection.startRow},${normalizedSelection.startCol}`
+    );
+    if (
+      m &&
+      m.rowSpan ===
+        normalizedSelection.endRow - normalizedSelection.startRow + 1 &&
+      m.colSpan ===
+        normalizedSelection.endCol - normalizedSelection.startCol + 1
+    ) {
+      return false;
+    }
+    return true;
+  }, [normalizedSelection, headerRows, leafColCount, bodyAnchorMap]);
+
+  const canSplitSelection = useMemo(() => {
+    if (!normalizedSelection) return false;
+    if (normalizedSelection.section === 'header') {
+      return hasMergedHeaderInRange(headerRows, leafColCount, normalizedSelection);
+    }
+    return hasMergedBodyInRange(
+      rows.length,
+      leafColCount,
+      bodyMerges,
+      normalizedSelection
+    );
+  }, [normalizedSelection, headerRows, leafColCount, rows.length, bodyMerges]);
 
   const updateHeaderCell = (rIdx: number, cIdx: number, text: string) => {
     const next = headerRows.map((row, r) =>
@@ -117,16 +294,26 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
 
   const removeRow = () => {
     if (rows.length <= 1) return;
-    updateAttributes({ rows: rows.slice(0, -1) });
+    const nextRows = rows.slice(0, -1);
+    const nextMerges = sanitizeBodyMerges(
+      bodyMerges,
+      nextRows.length,
+      leafColCount
+    );
+    updateAttributes({ rows: nextRows, bodyMerges: nextMerges });
+    setCellRange(null);
   };
 
   const addColumn = () => {
-    const nextHeaders = headerRows.map((row, rIdx) => {
-      if (headerRows.length > 1 && rIdx === 0) {
-        return [...row, { text: `Col ${leafColCount + 1}`, rowSpan: 2 }];
-      }
-      return [...row, { text: `Subhead` }];
-    });
+    const nextHeaders =
+      headerRows.length === 0
+        ? []
+        : headerRows.map((row, rIdx) => {
+            if (headerRows.length > 1 && rIdx === 0) {
+              return [...row, { text: `Col ${leafColCount + 1}`, rowSpan: 2 }];
+            }
+            return [...row, { text: `Column ${leafColCount + 1}` }];
+          });
     const nextRows = rows.map((row) => [
       ...row,
       stylePreset === 'gap-matrix' ? '✗' : '',
@@ -135,37 +322,162 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   };
 
   const removeColumn = () => {
-    if (leafColCount <= 2) return;
-    const nextHeaders =
-      headerRows.length > 1
-        ? [
-            headerRows[0].map((c) => c),
-            headerRows[headerRows.length - 1].slice(0, -1),
-          ]
-        : [headerRows[0].slice(0, -1)];
-    const safeHeaders =
-      headerRows.length > 1
-        ? [
-            Array.from({ length: leafColCount - 1 }, (_, i) => ({
-              text: headerRows[headerRows.length - 1][i]?.text || `Col ${i + 1}`,
-            })),
-          ]
-        : nextHeaders;
+    if (leafColCount <= 1) return;
     const nextRows = rows.map((row) => row.slice(0, -1));
-    updateAttributes({ headerRows: safeHeaders, rows: nextRows });
+    const nextCols = leafColCount - 1;
+    const nextMerges = sanitizeBodyMerges(bodyMerges, nextRows.length, nextCols);
+    setCellRange(null);
+
+    if (headerRows.length === 0) {
+      updateAttributes({ rows: nextRows, bodyMerges: nextMerges });
+      return;
+    }
+
+    if (headerRows.length === 1) {
+      // Handle merged colSpans cleanly by using grid matrix or shrinking last cell
+      const { placements } = buildHeaderGrid(headerRows, leafColCount);
+      const last = placements[0]?.[placements[0].length - 1];
+      if (last && last.colSpan > 1) {
+        const updatedRow = headerRows[0].map((c, idx) =>
+          idx === headerRows[0].length - 1
+            ? last.colSpan > 2
+              ? { ...c, colSpan: last.colSpan - 1 }
+              : { text: c.text }
+            : c
+        );
+        updateAttributes({
+          headerRows: [updatedRow],
+          rows: nextRows,
+          bodyMerges: nextMerges,
+        });
+      } else {
+        updateAttributes({
+          headerRows: [headerRows[0].slice(0, -1)],
+          rows: nextRows,
+          bodyMerges: nextMerges,
+        });
+      }
+      return;
+    }
+
+    const topRow = [...headerRows[0]];
+    const subRow = [...headerRows[headerRows.length - 1]];
+    const lastTop = topRow[topRow.length - 1];
+    if (lastTop) {
+      const spanVal = lastTop.colSpan || 1;
+      if (spanVal > 2) {
+        topRow[topRow.length - 1] = { ...lastTop, colSpan: spanVal - 1 };
+        subRow.pop();
+      } else if (spanVal === 2) {
+        topRow[topRow.length - 1] = { text: lastTop.text };
+        subRow.pop();
+      } else {
+        topRow.pop();
+        if (!(lastTop.rowSpan && lastTop.rowSpan > 1)) {
+          subRow.pop();
+        }
+      }
+    }
+
+    const nextHeaders = subRow.length > 0 ? [topRow, subRow] : [topRow];
+    updateAttributes({
+      headerRows: nextHeaders,
+      rows: nextRows,
+      bodyMerges: nextMerges,
+    });
+  };
+
+  const handleMergeSelectedCells = () => {
+    if (!normalizedSelection || !isMultiCellSelected) return;
+    if (normalizedSelection.section === 'header') {
+      const nextHeaders = mergeHeaderRange(
+        headerRows,
+        leafColCount,
+        normalizedSelection
+      );
+      updateAttributes({ headerRows: nextHeaders });
+      const exp = expandHeaderRange(nextHeaders, leafColCount, normalizedSelection);
+      setCellRange({ section: 'header', ...exp });
+      return;
+    }
+    const result = mergeBodyRange(rows, bodyMerges, normalizedSelection);
+    updateAttributes({
+      rows: result.rows,
+      bodyMerges: result.bodyMerges,
+    });
+    const exp = expandBodyRange(
+      result.rows.length,
+      leafColCount,
+      result.bodyMerges,
+      normalizedSelection
+    );
+    setCellRange({ section: 'body', ...exp });
+  };
+
+  const handleSplitSelectedCells = () => {
+    if (!normalizedSelection || !canSplitSelection) return;
+    if (normalizedSelection.section === 'header') {
+      const nextHeaders = splitHeaderRange(
+        headerRows,
+        leafColCount,
+        normalizedSelection
+      );
+      updateAttributes({ headerRows: nextHeaders });
+      setCellRange(null);
+      return;
+    }
+    const nextMerges = splitBodyRange(
+      rows.length,
+      leafColCount,
+      bodyMerges,
+      normalizedSelection
+    );
+    updateAttributes({ bodyMerges: nextMerges });
+    setCellRange(null);
   };
 
   const toggleGroupedHeaderMerge = () => {
+    setCellRange(null);
+    if (headerRows.length === 0) {
+      updateAttributes({
+        headerRows: [
+          Array.from({ length: leafColCount }, (_, i) => ({
+            text: `Column ${i + 1}`,
+          })),
+        ],
+      });
+      return;
+    }
+
     if (headerRows.length > 1) {
       const flatCols = Array.from({ length: leafColCount }, (_, i) => ({
-        text: headerRows[headerRows.length - 1][i]?.text || `Column ${i + 1}`,
+        text:
+          headerRows[headerRows.length - 1][i]?.text ||
+          headerRows[0][i]?.text ||
+          `Column ${i + 1}`,
       }));
       updateAttributes({ headerRows: [flatCols] });
       return;
     }
 
     const oldRow = headerRows[0];
-    const topRow: TableHeaderCell[] = [{ text: oldRow[0]?.text || 'Table Head', rowSpan: 2 }];
+    if (leafColCount < 2) return;
+    if (leafColCount === 2) {
+      updateAttributes({
+        headerRows: [
+          [{ text: 'Group Header', colSpan: 2 }],
+          [
+            { text: oldRow[0]?.text || 'Column 1' },
+            { text: oldRow[1]?.text || 'Column 2' },
+          ],
+        ],
+      });
+      return;
+    }
+
+    const topRow: TableHeaderCell[] = [
+      { text: oldRow[0]?.text || 'Table Head', rowSpan: 2 },
+    ];
     const subRow: TableHeaderCell[] = [];
     let i = 1;
     let groupIdx = 1;
@@ -186,7 +498,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     }
     updateAttributes({
       headerRows: [topRow, subRow],
-      stylePreset: stylePreset === 'booktabs' ? 'grouped-ablation' : stylePreset,
+      stylePreset:
+        stylePreset === 'booktabs' ? 'grouped-ablation' : stylePreset,
     });
   };
 
@@ -199,16 +512,133 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     }
   };
 
+  const beginCellDrag = (
+    e: React.MouseEvent,
+    section: 'header' | 'body',
+    row: number,
+    col: number,
+    rowSpan: number,
+    colSpan: number
+  ) => {
+    if (isViewMode) return;
+    const rect: ActiveCellRange = {
+      section,
+      startRow: row,
+      startCol: col,
+      endRow: row + rowSpan - 1,
+      endCol: col + colSpan - 1,
+    };
+
+    if (
+      e.shiftKey &&
+      anchorRectRef.current &&
+      anchorRectRef.current.section === section
+    ) {
+      e.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      setCellRange({
+        section,
+        startRow: Math.min(anchorRectRef.current.startRow, rect.startRow),
+        startCol: Math.min(anchorRectRef.current.startCol, rect.startCol),
+        endRow: Math.max(anchorRectRef.current.endRow, rect.endRow),
+        endCol: Math.max(anchorRectRef.current.endCol, rect.endCol),
+      });
+      return;
+    }
+
+    anchorRectRef.current = rect;
+    isDraggingCellsRef.current = true;
+    setCellRange(rect);
+  };
+
+  const extendCellDrag = (
+    section: 'header' | 'body',
+    row: number,
+    col: number,
+    rowSpan: number,
+    colSpan: number
+  ) => {
+    if (
+      !isDraggingCellsRef.current ||
+      !anchorRectRef.current ||
+      anchorRectRef.current.section !== section
+    ) {
+      return;
+    }
+    const a = anchorRectRef.current;
+    const next: ActiveCellRange = {
+      section,
+      startRow: Math.min(a.startRow, row),
+      startCol: Math.min(a.startCol, col),
+      endRow: Math.max(a.endRow, row + rowSpan - 1),
+      endCol: Math.max(a.endCol, col + colSpan - 1),
+    };
+    const isMovingOutsideAnchor =
+      next.startRow !== a.startRow ||
+      next.startCol !== a.startCol ||
+      next.endRow !== a.endRow ||
+      next.endCol !== a.endCol;
+
+    if (isMovingOutsideAnchor) {
+      window.getSelection()?.removeAllRanges();
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl && activeEl.tagName === 'INPUT') {
+        activeEl.blur();
+      }
+      setCellRange(next);
+    }
+  };
+
+  const isCellInSelection = (
+    section: 'header' | 'body',
+    row: number,
+    col: number,
+    rowSpan: number,
+    colSpan: number
+  ): boolean => {
+    if (!normalizedSelection || normalizedSelection.section !== section) {
+      return false;
+    }
+    if (!isMultiCellSelected && !canSplitSelection) {
+      return false;
+    }
+    const r2 = row + rowSpan - 1;
+    const c2 = col + colSpan - 1;
+    return (
+      row <= normalizedSelection.endRow &&
+      r2 >= normalizedSelection.startRow &&
+      col <= normalizedSelection.endCol &&
+      c2 >= normalizedSelection.startCol
+    );
+  };
+
   const isFullSpan = span === 'full';
-  const showToolbar =
-    !isViewMode &&
-    (selectedBlockId === blockKey ||
-      (selected && (!selectedBlockId || selectedBlockId === blockKey)));
+  const showToolbar = isTableSelected;
 
   const isBooktabsOrGrouped =
     stylePreset === 'booktabs' || stylePreset === 'grouped-ablation';
-  const isFullGrid = stylePreset === 'full-grid';
   const isGapMatrix = stylePreset === 'gap-matrix';
+
+  const tableBorderClass =
+    visual.borders === 'booktabs'
+      ? 'border-t-2 border-b-2 border-slate-950'
+      : visual.borders === 'all'
+        ? 'border border-slate-400'
+        : visual.borders === 'horizontal'
+          ? 'border-t border-b border-slate-300'
+          : '';
+
+  const cellBorderClass =
+    visual.borders === 'all' ? 'border border-slate-300' : '';
+
+  const cellPadClass = visual.compact ? 'px-1 py-0.5' : 'px-1.5 py-1';
+
+  const headerShadeClass =
+    visual.headerShade === 'accent'
+      ? 'bg-blue-950 text-white'
+      : visual.headerShade === 'subtle'
+        ? 'bg-[#f2f2f2] text-slate-950'
+        : 'text-slate-950';
 
   return (
     <NodeViewWrapper
@@ -221,73 +651,137 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         }`}
         onMouseDownCapture={() => selectThisTableOnly()}
         onFocusCapture={() => selectThisTableOnly()}
-        onKeyDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (matchesShortcut(e.nativeEvent, 'mergeTableCells') && isMultiCellSelected) {
+            e.preventDefault();
+            e.stopPropagation();
+            handleMergeSelectedCells();
+            return;
+          }
+          if (e.key === 'Escape' && isMultiCellSelected) {
+            setCellRange(null);
+            anchorRectRef.current = null;
+          }
+          if (e.key !== 'Escape') e.stopPropagation();
+        }}
       >
         {/* Floating Table Toolbar */}
         {showToolbar && (
           <div className="no-print absolute -top-9 left-0 right-0 z-20 flex flex-wrap items-center justify-center">
-            <div className="flex items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap">
+            <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans max-w-[95vw]">
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={addRow}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-0.5"
-                title="Add Row"
+                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-0.5 whitespace-nowrap"
+                data-tooltip="Add Row"
+                data-tooltip-pos="top"
               >
                 <Plus className="w-3 h-3" /> Row
               </button>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={removeRow}
                 disabled={rows.length <= 1}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-0.5"
-                title="Delete Last Row"
+                className="px-1.5 py-0.5 rounded hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-0.5 whitespace-nowrap"
+                data-tooltip="Delete Last Row"
+                data-tooltip-pos="top"
               >
                 <Minus className="w-3 h-3" /> Row
               </button>
               <span className="w-px h-3.5 bg-slate-700" />
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={addColumn}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-0.5"
-                title="Add Column"
+                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-0.5 whitespace-nowrap"
+                data-tooltip="Add Column"
+                data-tooltip-pos="top"
               >
                 <Plus className="w-3 h-3" /> Col
               </button>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={removeColumn}
-                disabled={leafColCount <= 2}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-0.5"
-                title="Delete Last Column"
+                disabled={leafColCount <= 1}
+                className="px-1.5 py-0.5 rounded hover:bg-slate-700 disabled:opacity-40 inline-flex items-center gap-0.5 whitespace-nowrap"
+                data-tooltip="Delete Last Column"
+                data-tooltip-pos="top"
               >
                 <Minus className="w-3 h-3" /> Col
               </button>
               <span className="w-px h-3.5 bg-slate-700" />
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleMergeSelectedCells}
+                disabled={!isMultiCellSelected}
+                className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
+                  isMultiCellSelected
+                    ? 'bg-blue-600 text-white hover:bg-blue-500'
+                    : 'text-slate-400 opacity-50 cursor-not-allowed'
+                }`}
+                data-tooltip="Merge Selected Cells (Drag or Shift+Click 2+ cells)"
+                data-shortcut={getShortcutLabel('mergeTableCells')}
+                data-tooltip-pos="top"
+              >
+                <Merge className="w-3 h-3" /> Merge
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleSplitSelectedCells}
+                disabled={!canSplitSelection}
+                className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
+                  canSplitSelection
+                    ? 'bg-amber-600 text-white hover:bg-amber-500'
+                    : 'text-slate-400 opacity-50 cursor-not-allowed'
+                }`}
+                data-tooltip="Split / Unmerge Selected Cell"
+                data-tooltip-pos="top"
+              >
+                <SplitSquareHorizontal className="w-3 h-3" /> Split
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={toggleGroupedHeaderMerge}
-                className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 ${
+                className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
                   headerRows.length > 1 ? 'bg-blue-600' : 'hover:bg-slate-700'
                 }`}
-                title="Toggle 2-Tier Merged Header Cells"
+                data-tooltip={
+                  headerRows.length === 0
+                    ? 'Add Header Row'
+                    : 'Toggle 2-Tier Grouped Header Row'
+                }
+                data-tooltip-pos="top"
               >
-                <Merge className="w-3 h-3" /> Merge Headers
+                {headerRows.length === 0 ? '+ Hdr' : '2-Tier Hdr'}
               </button>
               <select
                 value={stylePreset}
                 onChange={(e) =>
                   updateAttributes({
                     stylePreset: e.target.value as TableStylePreset,
+                    borderStyle: 'default',
+                    headerShade: 'default',
+                    stripedRows: undefined,
                   })
                 }
                 className="bg-slate-800 text-white text-[11px] px-1.5 py-0.5 rounded border border-slate-700 outline-none"
-                title="Switch Table Research Style"
+                data-tooltip="Switch Table Style Preset"
+                data-tooltip-pos="top"
+                aria-label="Switch Table Style"
               >
-                {(Object.keys(STYLE_LABELS) as TableStylePreset[]).map((key) => (
-                  <option key={key} value={key}>
-                    {STYLE_LABELS[key]}
-                  </option>
-                ))}
+                {(Object.keys(TABLE_STYLE_LABELS) as TableStylePreset[]).map(
+                  (key) => (
+                    <option key={key} value={key}>
+                      {TABLE_STYLE_LABELS[key]}
+                    </option>
+                  )
+                )}
               </select>
               <button
                 type="button"
@@ -296,10 +790,11 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                     span: span === 'full' ? 'column' : 'full',
                   })
                 }
-                className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 ${
+                className={`px-1.5 py-0.5 rounded inline-flex items-center gap-1 whitespace-nowrap ${
                   span === 'full' ? 'bg-blue-600' : 'hover:bg-slate-700'
                 }`}
-                title="Toggle 1-Column vs Full-Width Span"
+                data-tooltip="Toggle 1-Column vs Full-Width Span"
+                data-tooltip-pos="top"
               >
                 {span === 'full' ? (
                   <>
@@ -314,21 +809,26 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const pos = typeof getPos === 'function' ? getPos() : 0;
-                  if (typeof pos === 'number') {
-                    onEditTable(pos, { ...node.attrs });
+                  const nodePos = typeof getPos === 'function' ? getPos() : 0;
+                  if (typeof nodePos === 'number') {
+                    onEditTable(nodePos, { ...node.attrs });
                   }
                 }}
-                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1"
-                title="Edit Title & Footnote"
+                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+                data-tooltip="Customize Table Design & Caption"
+                data-shortcut={getShortcutLabel('editBlock')}
+                data-tooltip-pos="top"
               >
-                <Edit3 className="w-3 h-3" />
+                <SlidersHorizontal className="w-3 h-3" /> Design
               </button>
               <button
                 type="button"
                 onClick={() => deleteNode()}
                 className="px-1.5 py-0.5 rounded hover:bg-red-600 text-red-300 hover:text-white inline-flex items-center"
-                title="Delete Table"
+                data-tooltip="Delete Table"
+                data-shortcut={getShortcutLabel('deleteBlock')}
+                data-tooltip-pos="top"
+                aria-label="Delete Table"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -366,7 +866,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               type="text"
               value={title}
               onChange={(e) => updateAttributes({ title: e.target.value })}
-              placeholder="Enter table title..."
+              placeholder="Enter table title (optional)..."
               className={`w-full bg-transparent outline-none focus:bg-blue-50/50 rounded px-1 ${
                 templateId === 'ieee'
                   ? 'text-center text-[8pt]'
@@ -382,117 +882,199 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         {/* Table Body */}
         <div className="overflow-x-auto">
           <table
-            className={`w-full border-collapse text-[8pt] leading-snug text-slate-900 ${
-              isBooktabsOrGrouped
-                ? 'border-t-2 border-b-2 border-slate-950'
-                : isFullGrid
-                  ? 'border border-slate-400'
-                  : 'border-t-2 border-b-2 border-slate-800'
-            }`}
+            className={`w-full border-collapse text-[8pt] leading-snug text-slate-900 ${tableBorderClass}`}
             style={{
               fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
-            <thead>
-              {headerRows.map((hRow, rIdx) => {
-                const isLastHeaderRow = rIdx === headerRows.length - 1;
-                return (
-                  <tr
-                    key={rIdx}
-                    className={`${
-                      isFullGrid
-                        ? 'bg-[#f2f2f2] border-b border-slate-400'
-                        : isGapMatrix
-                          ? 'bg-slate-100/90 border-b border-slate-400'
-                          : isLastHeaderRow
-                            ? 'border-b border-slate-950'
-                            : 'border-b border-slate-300'
-                    }`}
-                  >
-                    {hRow.map((cell, cIdx) => (
-                      <th
-                        key={cIdx}
-                        colSpan={cell.colSpan || 1}
-                        rowSpan={cell.rowSpan || 1}
-                        className={`px-1.5 py-1 font-bold text-slate-950 ${
-                          isFullGrid || isGapMatrix ? 'border border-slate-300' : ''
-                        } ${
-                          cell.colSpan && cell.colSpan > 1
-                            ? 'text-center border-b border-slate-400'
-                            : cIdx === 0
+            {headerPlacements.length > 0 && (
+              <thead>
+                {headerPlacements.map((hRow, rIdx) => {
+                  const isLastHeaderRow = rIdx === headerPlacements.length - 1;
+                  const rowBorderClass =
+                    visual.borders === 'all'
+                      ? 'border-b border-slate-400'
+                      : visual.borders === 'booktabs'
+                        ? isLastHeaderRow
+                          ? 'border-b border-slate-950'
+                          : 'border-b border-slate-300'
+                        : visual.borders === 'horizontal'
+                          ? 'border-b border-slate-400'
+                          : 'border-b border-slate-200';
+                  return (
+                    <tr
+                      key={rIdx}
+                      className={`${headerShadeClass} ${rowBorderClass}`}
+                    >
+                      {hRow.map((p) => {
+                        const isSelectedCell = isCellInSelection(
+                          'header',
+                          p.gridRow,
+                          p.gridCol,
+                          p.rowSpan,
+                          p.colSpan
+                        );
+                        const alignClass =
+                          p.colSpan > 1
+                            ? 'text-center'
+                            : visual.cellAlign === 'left'
                               ? 'text-left'
-                              : isBooktabsOrGrouped && headerRows.length === 1
-                                ? 'text-right'
-                                : 'text-center'
-                        }`}
-                      >
-                        {isViewMode ? (
-                          <span>{cell.text}</span>
-                        ) : (
-                          <input
-                            type="text"
-                            value={cell.text}
-                            onChange={(e) =>
-                              updateHeaderCell(rIdx, cIdx, e.target.value)
-                            }
-                            className={`w-full bg-transparent outline-none focus:bg-blue-50/70 rounded px-0.5 font-bold ${
-                              cell.colSpan && cell.colSpan > 1
+                              : visual.cellAlign === 'center'
                                 ? 'text-center'
-                                : cIdx === 0
-                                  ? 'text-left'
-                                  : isBooktabsOrGrouped && headerRows.length === 1
-                                    ? 'text-right'
-                                    : 'text-center'
-                            }`}
-                          />
-                        )}
-                      </th>
-                    ))}
-                  </tr>
-                );
-              })}
-            </thead>
+                                : visual.cellAlign === 'right'
+                                  ? 'text-right'
+                                  : p.gridCol === 0
+                                    ? 'text-left'
+                                    : isBooktabsOrGrouped && headerPlacements.length === 1
+                                      ? 'text-right'
+                                      : 'text-center';
+
+                        return (
+                          <th
+                            key={`${p.rIdx}-${p.cIdx}`}
+                            colSpan={p.colSpan}
+                            rowSpan={p.rowSpan}
+                            data-cell-section="header"
+                            data-cell-row={p.gridRow}
+                            data-cell-col={p.gridCol}
+                            data-cell-rspan={p.rowSpan}
+                            data-cell-cspan={p.colSpan}
+                            onMouseDown={(e) =>
+                              beginCellDrag(
+                                e,
+                                'header',
+                                p.gridRow,
+                                p.gridCol,
+                                p.rowSpan,
+                                p.colSpan
+                              )
+                            }
+                            onMouseEnter={() =>
+                              extendCellDrag(
+                                'header',
+                                p.gridRow,
+                                p.gridCol,
+                                p.rowSpan,
+                                p.colSpan
+                              )
+                            }
+                            className={`${cellPadClass} font-bold relative ${cellBorderClass} ${
+                              p.colSpan > 1 && visual.borders === 'booktabs'
+                                ? 'border-b border-slate-400'
+                                : ''
+                            } ${
+                              isSelectedCell
+                                ? 'bg-blue-200/75 text-slate-950 ring-2 ring-inset ring-blue-700'
+                                : ''
+                            } ${alignClass}`}
+                          >
+                            {isViewMode ? (
+                              <span>{p.cell.text}</span>
+                            ) : (
+                              <input
+                                type="text"
+                                value={p.cell.text}
+                                onChange={(e) =>
+                                  updateHeaderCell(p.rIdx, p.cIdx, e.target.value)
+                                }
+                                placeholder="Header"
+                                className={`w-full select-text bg-transparent outline-none rounded px-1 font-bold ${
+                                  visual.headerShade === 'accent' && !isSelectedCell
+                                    ? 'text-white caret-white placeholder:text-blue-200/60 focus:bg-blue-900'
+                                    : 'text-slate-950 caret-blue-700 placeholder:text-slate-400 focus:bg-blue-50/70'
+                                } ${alignClass}`}
+                              />
+                            )}
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </thead>
+            )}
             <tbody>
               {rows.map((row, rIdx) => {
-                const isHighlightedProposed =
-                  highlightLastRow && rIdx === rows.length - 1;
+                const isLastRow = rIdx === rows.length - 1;
+                const isHighlightedProposed = highlightLastRow && isLastRow;
+                const rowBorderClass =
+                  visual.borders === 'all'
+                    ? 'border-b border-slate-300'
+                    : visual.borders === 'horizontal' && !isLastRow
+                      ? 'border-b border-slate-200'
+                      : '';
                 return (
                   <tr
                     key={rIdx}
                     className={`${
                       isHighlightedProposed
                         ? 'bg-blue-50/70 font-bold border-t border-slate-400'
-                        : isGapMatrix && rIdx % 2 === 1
-                          ? 'bg-slate-50/60'
+                        : visual.stripedRows && rIdx % 2 === 1
+                          ? 'bg-slate-50/80'
                           : ''
-                    } ${
-                      isFullGrid || isGapMatrix ? 'border-b border-slate-300' : ''
-                    }`}
+                    } ${rowBorderClass}`}
                   >
                     {row.map((val, cIdx) => {
-                      const numeric = cIdx > 0 && isNumericCell(val);
+                      const owner = bodyOwnerMap.get(`${rIdx},${cIdx}`);
+                      const anchor = bodyAnchorMap.get(`${rIdx},${cIdx}`);
+                      if (owner && !anchor) {
+                        return null;
+                      }
+                      const rowSpan = anchor?.rowSpan || 1;
+                      const colSpan = anchor?.colSpan || 1;
+                      const isSelectedCell = isCellInSelection(
+                        'body',
+                        rIdx,
+                        cIdx,
+                        rowSpan,
+                        colSpan
+                      );
+
+                      const numeric = cIdx > 0 && isNumericCellValue(val);
                       const isStatusSymbol =
                         isGapMatrix &&
                         cIdx > 0 &&
                         (val.trim() === '✓' || val.trim() === '✗' || val.trim() === '~');
 
+                      const alignClass =
+                        colSpan > 1 && visual.cellAlign === 'auto'
+                          ? 'text-center'
+                          : visual.cellAlign === 'left'
+                            ? 'text-left'
+                            : visual.cellAlign === 'center'
+                              ? 'text-center'
+                              : visual.cellAlign === 'right'
+                                ? 'text-right'
+                                : cIdx === 0
+                                  ? 'text-left'
+                                  : isStatusSymbol
+                                    ? 'text-center'
+                                    : isBooktabsOrGrouped || numeric
+                                      ? 'text-right'
+                                      : 'text-left';
+
                       return (
                         <td
                           key={cIdx}
-                          className={`px-1.5 py-1 ${
-                            isFullGrid || isGapMatrix
-                              ? 'border border-slate-300'
+                          colSpan={colSpan}
+                          rowSpan={rowSpan}
+                          data-cell-section="body"
+                          data-cell-row={rIdx}
+                          data-cell-col={cIdx}
+                          data-cell-rspan={rowSpan}
+                          data-cell-cspan={colSpan}
+                          onMouseDown={(e) =>
+                            beginCellDrag(e, 'body', rIdx, cIdx, rowSpan, colSpan)
+                          }
+                          onMouseEnter={() =>
+                            extendCellDrag('body', rIdx, cIdx, rowSpan, colSpan)
+                          }
+                          className={`${cellPadClass} ${cellBorderClass} ${
+                            isSelectedCell
+                              ? 'bg-blue-200/75 ring-2 ring-inset ring-blue-700'
                               : ''
-                          } ${
-                            cIdx === 0
-                              ? 'text-left'
-                              : isStatusSymbol
-                                ? 'text-center'
-                                : isBooktabsOrGrouped || numeric
-                                  ? 'text-right'
-                                  : 'text-left'
-                          }`}
+                          } ${alignClass}`}
                         >
                           {isViewMode ? (
                             <span
@@ -505,10 +1087,12 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           ) : isStatusSymbol ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                handleCellToggleSymbol(rIdx, cIdx, val)
-                              }
-                              title="Click to toggle ✓ / ✗ / ~"
+                              onClick={() => {
+                                if (!isMultiCellSelected) {
+                                  handleCellToggleSymbol(rIdx, cIdx, val);
+                                }
+                              }}
+                              data-tooltip="Toggle ✓ / ✗ / ~ (or drag across cells to merge)"
                               className={`w-full text-center font-sans font-bold text-[9pt] rounded hover:bg-slate-200/70 transition-colors py-0.5 ${
                                 val.trim() === '✓'
                                   ? 'text-emerald-700'
@@ -527,15 +1111,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                 updateBodyCell(rIdx, cIdx, e.target.value)
                               }
                               placeholder="—"
-                              className={`w-full min-h-[18px] bg-transparent outline-none focus:bg-blue-50/70 rounded px-0.5 placeholder:text-slate-300 ${
+                              className={`w-full min-h-[18px] bg-transparent outline-none focus:bg-blue-50/70 rounded px-1 caret-blue-700 placeholder:text-slate-300 ${
                                 isHighlightedProposed ? 'font-bold' : ''
-                              } ${
-                                cIdx === 0
-                                  ? 'text-left'
-                                  : isBooktabsOrGrouped || numeric
-                                    ? 'text-right'
-                                    : 'text-left'
-                              }`}
+                              } ${alignClass}`}
                             />
                           )}
                         </td>
@@ -561,7 +1139,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                 type="text"
                 value={footnote}
                 onChange={(e) => updateAttributes({ footnote: e.target.value })}
-                placeholder="Optional table footnote (e.g., a Statistical significance p < 0.01)..."
+                placeholder="Optional table footnote (drag across cells to merge)..."
                 className="w-full bg-transparent outline-none focus:bg-blue-50/50 rounded px-1"
               />
             )}
@@ -582,12 +1160,12 @@ export const AcademicTableNode = Node.create({
   addAttributes() {
     return {
       id: { default: '' },
-      title: { default: 'Table Title' },
+      title: { default: 'Summary Table' },
       stylePreset: { default: 'booktabs' },
       span: { default: 'column' },
       headerRows: {
         default: [
-          [{ text: 'Table Head' }, { text: 'Column Head' }, { text: 'Column Head' }],
+          [{ text: 'Column 1' }, { text: 'Column 2' }, { text: 'Column 3' }],
         ],
       },
       rows: {
@@ -596,6 +1174,12 @@ export const AcademicTableNode = Node.create({
           ['', '', ''],
         ],
       },
+      bodyMerges: { default: [] },
+      borderStyle: { default: 'default' },
+      headerShade: { default: 'default' },
+      stripedRows: { default: undefined },
+      compact: { default: false },
+      cellAlign: { default: 'auto' },
       highlightLastRow: { default: false },
       footnote: { default: '' },
     };

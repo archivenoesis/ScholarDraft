@@ -21,6 +21,28 @@ export interface DesktopOpenResult {
   error?: string;
 }
 
+export interface DesktopUpdateStatus {
+  state:
+    | 'checking'
+    | 'available'
+    | 'not-available'
+    | 'downloading'
+    | 'downloaded'
+    | 'error';
+  version?: string;
+  percent?: number;
+  message?: string;
+  releaseUrl?: string;
+}
+
+export interface DesktopRecoverySnapshot {
+  activePaperId: string;
+  activeDoc: unknown;
+  savedPapers: unknown[];
+  customTemplate?: unknown;
+  updatedAt: string;
+}
+
 export interface ScholarDesktopAPI {
   getAppInfo: () => Promise<DesktopAppInfo>;
   savePaper: (payload: {
@@ -39,6 +61,14 @@ export interface ScholarDesktopAPI {
     pageSize: 'a4' | 'letter';
   }) => Promise<DesktopSaveResult>;
   openDocsFolder: () => Promise<string>;
+  saveRecovery?: (payload: DesktopRecoverySnapshot) => Promise<{ ok: boolean; error?: string }>;
+  saveRecoverySync?: (payload: DesktopRecoverySnapshot) => boolean;
+  loadRecovery?: () => Promise<DesktopRecoverySnapshot | null>;
+  clearRecovery?: () => Promise<{ ok: boolean }>;
+  openExternalUrl: (url: string) => Promise<boolean>;
+  checkForUpdates: () => Promise<{ started: boolean; error?: string }>;
+  downloadUpdate: () => Promise<{ started: boolean; error?: string }>;
+  installUpdate: () => Promise<boolean>;
   onMenuCommand: (
     channel:
       | 'scholardraft:menu-open'
@@ -46,7 +76,13 @@ export interface ScholarDesktopAPI {
       | 'scholardraft:menu-save-as'
       | 'scholardraft:menu-export-docx'
       | 'scholardraft:menu-export-pdf'
-      | 'scholardraft:opened-external-file',
+      | 'scholardraft:menu-zoom-in'
+      | 'scholardraft:menu-zoom-out'
+      | 'scholardraft:menu-zoom-reset'
+      | 'scholardraft:menu-view-mode'
+      | 'scholardraft:menu-toggle-sidebar'
+      | 'scholardraft:opened-external-file'
+      | 'scholardraft:update-status',
     handler: (data?: unknown) => void
   ) => () => void;
 }

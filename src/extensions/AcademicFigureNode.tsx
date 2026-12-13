@@ -4,6 +4,7 @@ import React, { useMemo, useRef } from 'react';
 import { Edit3, Image as ImageIcon, Maximize2, Columns2, Trash2 } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { FigureWidthMode } from '../types/paper';
+import { getShortcutLabel } from '../utils/shortcuts';
 
 const AcademicFigureComponent: React.FC<NodeViewProps> = ({
   node,
@@ -44,6 +45,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
 
   const handleReplaceImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -79,7 +81,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             className={`px-1.5 py-0.5 rounded ${
               widthMode === '50%' ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'
             }`}
-            title="50% Column Width"
+            data-tooltip="50% Column Width"
+            data-tooltip-pos="top"
           >
             50% Col
           </button>
@@ -89,7 +92,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             className={`px-1.5 py-0.5 rounded ${
               widthMode === '100%' ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'
             }`}
-            title="100% Column Width"
+            data-tooltip="100% Column Width"
+            data-tooltip-pos="top"
           >
             <span className="inline-flex items-center gap-1">
               <Columns2 className="w-3 h-3" /> 100% Col
@@ -101,7 +105,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             className={`px-1.5 py-0.5 rounded ${
               widthMode === 'full' ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'
             }`}
-            title="Full Page Span (Two-Column Span)"
+            data-tooltip="Full Page Span (Two-Column Span)"
+            data-tooltip-pos="top"
           >
             <span className="inline-flex items-center gap-1">
               <Maximize2 className="w-3 h-3" /> Full Span
@@ -112,7 +117,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1"
-            title="Replace Image"
+            data-tooltip="Replace Image File"
+            data-tooltip-pos="top"
           >
             <ImageIcon className="w-3 h-3" /> Replace
           </button>
@@ -125,7 +131,9 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
               }
             }}
             className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1"
-            title="Edit Caption"
+            data-tooltip="Edit Caption & Settings"
+            data-shortcut={getShortcutLabel('editBlock')}
+            data-tooltip-pos="top"
           >
             <Edit3 className="w-3 h-3" /> Caption
           </button>
@@ -133,7 +141,10 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             type="button"
             onClick={() => deleteNode()}
             className="px-1.5 py-0.5 rounded hover:bg-red-600 text-red-300 hover:text-white inline-flex items-center"
-            title="Delete Figure"
+            data-tooltip="Delete Figure"
+            data-shortcut={getShortcutLabel('deleteBlock')}
+            data-tooltip-pos="top"
+            aria-label="Delete Figure"
           >
             <Trash2 className="w-3 h-3" />
           </button>

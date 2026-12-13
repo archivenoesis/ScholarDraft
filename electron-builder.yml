@@ -17,14 +17,17 @@ win:
       arch:
         - x64
   icon: electron/icon.png
-  artifactName: "${productName}-${version}-Windows-${arch}.${ext}"
+  artifactName: "${productName}-Windows-${arch}.${ext}"
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
+  shortcutName: ScholarDraft
+  uninstallDisplayName: ScholarDraft
 portable:
-  artifactName: "${productName}-${version}-Windows-Portable-${arch}.${ext}"
+  artifactName: "${productName}-Windows-Portable-${arch}.${ext}"
 mac:
   category: public.app-category.productivity
   target:
@@ -37,7 +40,7 @@ mac:
         - x64
         - arm64
   icon: electron/icon.png
-  artifactName: "${productName}-${version}-macOS-${arch}.${ext}"
+  artifactName: "${productName}-macOS-${arch}.${ext}"
 linux:
   category: Office
   maintainer: ScholarDraft <support@scholardraft.app>
@@ -56,6 +59,8 @@ linux:
       arch:
         - x64
   icon: electron/icon.png
-  artifactName: "${productName}-${version}-Linux-${arch}.${ext}"
+  artifactName: "${productName}-Linux-${arch}.${ext}"
 publish:
   provider: github
+  owner: archivenoesis
+  repo: ScholarDraft

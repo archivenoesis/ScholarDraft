@@ -12,6 +12,7 @@ interface PaperCanvasProps {
   onPageCountChange: (pages: number) => void;
   onDropImageFile: (file: File) => void;
   onClearSelection: () => void;
+  onClearBlockSelection?: () => void;
 }
 
 // 1mm = 3.7795275591px at 96dpi
@@ -26,8 +27,10 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   onPageCountChange,
   onDropImageFile,
   onClearSelection,
+  onClearBlockSelection,
 }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const [sheetHeightPx, setSheetHeightPx] = useState(1123);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -36,13 +39,13 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const pageWidthPx = Math.round(pageWidthMm * MM_TO_PX);
   const pageHeightPx = Math.round(pageHeightMm * MM_TO_PX);
 
-  // Authentic margins per academic template
-  const marginTop =
-    templateId === 'ieee' ? '19mm' : templateId === 'slr' ? '22mm' : '25.4mm';
-  const marginBottom =
-    templateId === 'ieee' ? '26mm' : templateId === 'slr' ? '22mm' : '25.4mm';
-  const marginH =
-    templateId === 'ieee' ? '14.3mm' : templateId === 'slr' ? '22mm' : '25.4mm';
+  // Authentic margins per academic template (aligned 1:1 with @page in index.css / App.tsx)
+  const marginTopMm = templateId === 'ieee' ? 19 : templateId === 'slr' ? 22 : 25.4;
+  const marginBottomMm = templateId === 'ieee' ? 25 : templateId === 'slr' ? 22 : 25.4;
+  const marginHMm = templateId === 'ieee' ? 14.3 : templateId === 'slr' ? 22 : 25.4;
+  const marginTop = `${marginTopMm}mm`;
+  const marginBottom = `${marginBottomMm}mm`;
+  const marginH = `${marginHMm}mm`;
 
   const pageCount = Math.max(1, Math.ceil((sheetHeightPx - 12) / pageHeightPx));
 
@@ -51,20 +54,24 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   }, [pageCount, onPageCountChange]);
 
   useEffect(() => {
-    const el = sheetRef.current;
-    if (!el) return;
+    const contentEl = contentRef.current;
+    const sheetEl = sheetRef.current;
+    if (!contentEl || !sheetEl) return;
+
+    const verticalPadPx = (marginTopMm + marginBottomMm) * MM_TO_PX;
 
     const updateHeight = () => {
-      if (sheetRef.current) {
-        setSheetHeightPx(Math.max(pageHeightPx, sheetRef.current.scrollHeight));
-      }
+      if (!contentRef.current) return;
+      const contentHeight = contentRef.current.scrollHeight;
+      setSheetHeightPx(Math.max(pageHeightPx, Math.ceil(contentHeight + verticalPadPx)));
     };
 
     updateHeight();
     const ro = new ResizeObserver(updateHeight);
-    ro.observe(el);
+    ro.observe(contentEl);
+    ro.observe(sheetEl);
     return () => ro.disconnect();
-  }, [pageHeightPx, templateId, paperSize]);
+  }, [pageHeightPx, marginTopMm, marginBottomMm, templateId, paperSize]);
 
   const scale = zoom / 100;
 
@@ -87,8 +94,14 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLElement>) => {
     if (isViewMode) return;
     const target = e.target as HTMLElement | null;
-    if (!sheetRef.current || !sheetRef.current.contains(target) || !target?.closest('.ProseMirror')) {
+    if (!sheetRef.current || !sheetRef.current.contains(target)) {
       onClearSelection();
+      return;
+    }
+    // Clicking inside body prose or paper sheet padding should dismiss floating block toolbars
+    // without wiping active text highlights or stealing drag-selection focus.
+    if (!target?.closest('[data-node-view-wrapper]')) {
+      onClearBlockSelection?.();
     }
   };
 
@@ -124,6 +137,13 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       >
         <div
           ref={sheetRef}
+          onClick={(e) => {
+            if (isViewMode || !editor || editor.isDestroyed) return;
+            const sel = window.getSelection();
+            if (e.target === sheetRef.current && (!sel || sel.isCollapsed)) {
+              editor.commands.focus('end');
+            }
+          }}
           className={`paper-sheet paper-template-${templateId} ${
             isViewMode ? 'paper-view-mode' : ''
           } origin-top-left`}
@@ -188,7 +208,9 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
           )}
 
           {/* TipTap WYSIWYG Document Content */}
-          <EditorContent editor={editor} />
+          <div ref={contentRef}>
+            <EditorContent editor={editor} />
+          </div>
         </div>
       </div>
     </main>

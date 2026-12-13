@@ -8,27 +8,33 @@ import {
   Trash2,
   ArrowRight,
   FilePlus2,
+  FileCode2,
 } from 'lucide-react';
 import { SavedPaperEntry } from '../utils/localLibrary';
 import { TemplateId } from '../types/paper';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
+import { isDesktopApp } from '../utils/desktopBridge';
+import { getShortcutLabel } from '../utils/shortcuts';
 
 interface ExitedPaperScreenProps {
   lastSavedTitle: string;
   lastSavedFilename: string;
   lastSavedAt: string;
   wordCount: number;
+  hasResumablePaper: boolean;
   savedPapers: SavedPaperEntry[];
   onResumeEditing: () => void;
   onViewPaper: () => void;
   onDownloadCurrentDocx: () => void;
   onDownloadCurrentFile: () => void;
   onOpenFromComputer: (file: File) => void;
+  onOpenFromDesktop?: () => void;
   onOpenSavedPaper: (entry: SavedPaperEntry) => void;
   onDownloadSavedDocx: (entry: SavedPaperEntry) => void;
   onDownloadSavedPaper: (entry: SavedPaperEntry) => void;
   onDeleteSavedPaper: (id: string) => void;
   onStartNewPaper: (templateId: TemplateId) => void;
+  onOpenLatexImport: () => void;
 }
 
 export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
@@ -36,19 +42,30 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
   lastSavedFilename,
   lastSavedAt,
   wordCount,
+  hasResumablePaper,
   savedPapers,
   onResumeEditing,
   onViewPaper,
   onDownloadCurrentDocx,
   onDownloadCurrentFile,
   onOpenFromComputer,
+  onOpenFromDesktop,
   onOpenSavedPaper,
   onDownloadSavedDocx,
   onDownloadSavedPaper,
   onDeleteSavedPaper,
   onStartNewPaper,
+  onOpenLatexImport,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleOpenComputerClick = () => {
+    if (isDesktopApp() && onOpenFromDesktop) {
+      onOpenFromDesktop();
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
 
   const savedTime = lastSavedAt
     ? new Date(lastSavedAt).toLocaleTimeString([], {
@@ -59,8 +76,20 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
 
   return (
     <div className="min-h-screen w-screen bg-[#e6ebf2] flex flex-col items-center justify-start py-10 px-4 overflow-y-auto">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,.scholardraft.json,application/json"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onOpenFromComputer(f);
+          e.target.value = '';
+        }}
+        className="hidden"
+      />
       <div className="w-full max-w-3xl space-y-6">
-        {/* Saved & Safe to Exit Banner */}
+        {/* Saved & Safe to Exit Banner (hidden when active paper is deleted or no saves remain) */}
+        {hasResumablePaper && savedPapers.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div className="flex items-start gap-3.5">
@@ -78,7 +107,7 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
                   <span className="font-mono-tabular text-slate-700">
                     {lastSavedFilename}
                   </span>{' '}
-                  · {wordCount.toLocaleString()} words. Your paper is saved in this browser. Download as <strong className="text-slate-700">.docx</strong> to continue editing in Microsoft Word or Google Docs.
+                  · {wordCount.toLocaleString()} words. Your paper is saved locally on this device. Save as <strong className="text-slate-700">.docx</strong> to continue editing in Microsoft Word or Google Docs.
                 </p>
               </div>
             </div>
@@ -88,6 +117,7 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
             <button
               type="button"
               onClick={onResumeEditing}
+              data-tooltip="Return to Paper Editor"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-semibold text-white bg-blue-900 hover:bg-blue-800 shadow-2xs"
             >
               <ArrowRight className="w-3.5 h-3.5" />
@@ -97,6 +127,8 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
             <button
               type="button"
               onClick={onDownloadCurrentDocx}
+              data-tooltip="Download Word Document (.docx)"
+              data-shortcut={getShortcutLabel('exportDocx')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 hover:bg-blue-100"
             >
               <Download className="w-3.5 h-3.5 text-blue-900" />
@@ -106,6 +138,8 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
             <button
               type="button"
               onClick={onViewPaper}
+              data-tooltip="Distraction-Free View Mode"
+              data-shortcut={getShortcutLabel('viewMode')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200"
             >
               <Eye className="w-3.5 h-3.5 text-blue-900" />
@@ -115,26 +149,18 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
             <button
               type="button"
               onClick={onDownloadCurrentFile}
+              data-tooltip="Download Portable Project File (.scholardraft.json)"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50"
             >
               <Download className="w-3.5 h-3.5 text-slate-500" />
               Project Backup (.json)
             </button>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,.scholardraft.json,application/json"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onOpenFromComputer(f);
-                e.target.value = '';
-              }}
-              className="hidden"
-            />
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
+              onClick={handleOpenComputerClick}
+              data-tooltip="Open Paper from Computer Drive"
+              data-shortcut={getShortcutLabel('openPapers')}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50"
             >
               <FolderOpen className="w-3.5 h-3.5 text-amber-700" />
@@ -142,6 +168,7 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* Saved Local Papers */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -152,12 +179,25 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
                 Your Saved Local Papers ({savedPapers.length})
               </h2>
             </div>
+            {!(hasResumablePaper && savedPapers.length > 0) && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenComputerClick}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-amber-700" />
+                  Open File from Computer
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="divide-y divide-slate-100">
             {savedPapers.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
-                No additional saved papers yet.
+                No saved papers yet. Start a new paper, paste LaTeX, or open a{' '}
+                <span className="font-mono-tabular">.scholardraft.json</span> file below.
               </div>
             ) : (
               savedPapers.map((entry) => {
@@ -193,7 +233,7 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => onDownloadSavedDocx(entry)}
-                        title="Download Word (.docx) to edit in Microsoft Word or Google Docs"
+                        data-tooltip="Download Word (.docx) for Word or Google Docs"
                         className="px-2.5 py-1 rounded text-[11px] font-medium text-blue-950 bg-blue-50 border border-blue-200 hover:bg-blue-100"
                       >
                         .docx
@@ -201,7 +241,8 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => onDownloadSavedPaper(entry)}
-                        title="Download .scholardraft.json project file"
+                        data-tooltip="Download .scholardraft.json Project File"
+                        aria-label="Download Project File"
                         className="p-1.5 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -209,7 +250,8 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => onDeleteSavedPaper(entry.id)}
-                        title="Delete from local library"
+                        data-tooltip="Delete from Local Library"
+                        aria-label="Delete Paper"
                         className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -235,6 +277,14 @@ export const ExitedPaperScreen: React.FC<ExitedPaperScreenProps> = ({
                 {TEMPLATE_METADATA[id].shortName}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={onOpenLatexImport}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-blue-50 border border-blue-200 text-blue-900 hover:bg-blue-100"
+            >
+              <FileCode2 className="w-3 h-3" />
+              Paste Entire LaTeX
+            </button>
           </div>
         </div>
       </div>

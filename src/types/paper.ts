@@ -1,4 +1,4 @@
-export type TemplateId = 'ieee' | 'imrad' | 'apa' | 'slr';
+export type TemplateId = 'blank' | 'ieee' | 'imrad' | 'apa' | 'slr';
 
 export type PaperSize = 'a4' | 'letter';
 
@@ -6,9 +6,29 @@ export type CitationStyle = 'ieee' | 'apa';
 
 export type TableStylePreset =
   | 'booktabs'
-  | 'gap-matrix'
+  | 'full-grid'
+  | 'striped'
+  | 'minimal'
   | 'grouped-ablation'
-  | 'full-grid';
+  | 'gap-matrix';
+
+export type TableBorderStyle =
+  | 'default'
+  | 'booktabs'
+  | 'all'
+  | 'horizontal'
+  | 'none';
+
+export type TableHeaderShade = 'default' | 'none' | 'subtle' | 'accent';
+
+export type TableCellAlign = 'auto' | 'left' | 'center' | 'right';
+
+export interface TableMergeRegion {
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+}
 
 export type FigureWidthMode = '50%' | '100%' | 'full';
 
@@ -63,6 +83,12 @@ export interface AcademicTableData {
   span: TableSpanMode;
   headerRows: TableHeaderCell[][];
   rows: string[][];
+  bodyMerges?: TableMergeRegion[];
+  borderStyle?: TableBorderStyle;
+  headerShade?: TableHeaderShade;
+  stripedRows?: boolean;
+  compact?: boolean;
+  cellAlign?: TableCellAlign;
   highlightLastRow: boolean;
   footnote: string;
 }

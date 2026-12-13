@@ -4,6 +4,7 @@ import katex from 'katex';
 import React, { useMemo } from 'react';
 import { Edit3, Trash2 } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
+import { getShortcutLabel } from '../utils/shortcuts';
 
 const AcademicEquationComponent: React.FC<NodeViewProps> = ({
   node,
@@ -68,6 +69,9 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
           <button
             type="button"
             onClick={handleOpenEdit}
+            data-tooltip="Edit LaTeX Equation"
+            data-shortcut={getShortcutLabel('editBlock')}
+            data-tooltip-pos="top"
             className="px-1.5 py-0.5 hover:bg-slate-700 rounded inline-flex items-center gap-1"
           >
             <Edit3 className="w-3 h-3" /> Edit LaTeX
@@ -75,6 +79,10 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
           <button
             type="button"
             onClick={() => deleteNode()}
+            data-tooltip="Delete Equation"
+            data-shortcut={getShortcutLabel('deleteBlock')}
+            data-tooltip-pos="top"
+            aria-label="Delete Equation"
             className="px-1 py-0.5 hover:bg-red-600 rounded text-red-300 hover:text-white inline-flex items-center"
           >
             <Trash2 className="w-3 h-3" />
@@ -93,7 +101,8 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
               ? 'cursor-pointer bg-blue-50/50 ring-1 ring-blue-900'
               : 'cursor-pointer hover:bg-slate-50'
         }`}
-        title={isViewMode ? undefined : 'Double-click to edit LaTeX equation'}
+        data-tooltip={isViewMode ? undefined : 'Double-click or press Enter to edit LaTeX'}
+        data-shortcut={isViewMode ? undefined : getShortcutLabel('editBlock')}
       >
         <div className="flex-1 overflow-x-auto text-center">
           <div
@@ -177,14 +186,15 @@ const InlineEquationComponent: React.FC<NodeViewProps> = ({
           onEditEquation(pos, latex, true);
         }
       }}
-      className={`inline-block px-0.5 rounded align-baseline ${
+      className={`inline px-0.5 rounded align-baseline ${
         isViewMode
           ? ''
           : isSelected
-            ? 'cursor-pointer bg-blue-100 ring-1 ring-blue-800'
+            ? 'cursor-pointer bg-blue-200/80 ring-1 ring-blue-800'
             : 'cursor-pointer hover:bg-blue-50/70'
       }`}
-      title={isViewMode ? undefined : 'Double-click to edit inline math'}
+      data-tooltip={isViewMode ? undefined : 'Double-click to edit inline math'}
+      data-shortcut={isViewMode ? undefined : getShortcutLabel('editBlock')}
     >
       <span dangerouslySetInnerHTML={{ __html: renderedHtml }} />
     </NodeViewWrapper>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import katex from 'katex';
 import { X, Sigma } from 'lucide-react';
+import { getShortcutLabel } from '../../utils/shortcuts';
 
 interface EquationModalProps {
   isOpen: boolean;
@@ -64,7 +65,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[1px] p-4">
+    <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[1px] p-4">
       <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-lg overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
           <h2 className="font-display text-sm font-semibold text-slate-900">
@@ -73,6 +74,9 @@ export const EquationModal: React.FC<EquationModalProps> = ({
           <button
             type="button"
             onClick={onClose}
+            data-tooltip="Close"
+            data-shortcut={getShortcutLabel('escape')}
+            aria-label="Close"
             className="text-slate-400 hover:text-slate-700 p-1 rounded"
           >
             <X className="w-4 h-4" />

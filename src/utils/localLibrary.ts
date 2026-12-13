@@ -30,6 +30,15 @@ export function extractPaperTitle(
       if (t) return t;
     }
   }
+  for (const node of content) {
+    if (node.type === 'heading' && Array.isArray(node.content)) {
+      const t = node.content
+        .map((c) => String((c as Record<string, unknown>).text || ''))
+        .join('')
+        .trim();
+      if (t) return t;
+    }
+  }
   return fallback || 'Untitled Research Paper';
 }
 
@@ -54,6 +63,37 @@ function persistSavedPapers(entries: SavedPaperEntry[]): void {
   } catch {
     // Ignore storage quota overflow
   }
+}
+
+export function replaceSavedPapers(entries: SavedPaperEntry[]): SavedPaperEntry[] {
+  persistSavedPapers(entries);
+  return entries;
+}
+
+export function mergeSavedPapers(
+  localEntries: SavedPaperEntry[],
+  recoveryEntries: SavedPaperEntry[]
+): SavedPaperEntry[] {
+  const byId = new Map<string, SavedPaperEntry>();
+  for (const entry of [...localEntries, ...recoveryEntries]) {
+    const existing = byId.get(entry.id);
+    if (!existing) {
+      byId.set(entry.id, entry);
+      continue;
+    }
+    const existingTs = new Date(existing.updatedAt || 0).getTime() || 0;
+    const candidateTs = new Date(entry.updatedAt || 0).getTime() || 0;
+    if (candidateTs >= existingTs) {
+      byId.set(entry.id, entry);
+    }
+  }
+  const merged = Array.from(byId.values()).sort(
+    (a, b) =>
+      (new Date(b.updatedAt || 0).getTime() || 0) -
+      (new Date(a.updatedAt || 0).getTime() || 0)
+  );
+  persistSavedPapers(merged);
+  return merged;
 }
 
 export function upsertSavedPaper(
