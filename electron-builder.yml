@@ -9,10 +9,6 @@ files:
   - electron/**/*
   - build/icon.png
   - package.json
-fileAssociations:
-  - ext: scholardraft.json
-    name: ScholarDraft Paper
-    role: Editor
 win:
   target:
     - target: nsis
