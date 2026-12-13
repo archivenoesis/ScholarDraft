@@ -18,6 +18,16 @@ function sendUpdateStatus(payload) {
   }
 }
 
+function compareSemver(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 function getAutoUpdater() {
   if (autoUpdaterInstance) return autoUpdaterInstance;
   try {
@@ -39,14 +49,38 @@ function getAutoUpdater() {
       });
     });
 
-    autoUpdater.on('update-not-available', () => {
-      if (manualUpdateCheck) {
-        manualUpdateCheck = false;
-        sendUpdateStatus({
-          state: 'not-available',
-          version: app.getVersion(),
-        });
+    autoUpdater.on('update-not-available', async () => {
+      if (!manualUpdateCheck) return;
+      manualUpdateCheck = false;
+      try {
+        const res = await fetch(
+          'https://api.github.com/repos/archivenoesis/ScholarDraft/releases/latest',
+          {
+            headers: {
+              Accept: 'application/vnd.github+json',
+              'User-Agent': 'ScholarDraft',
+            },
+          }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const tag = String(data?.tag_name || '').replace(/^v/i, '');
+          if (tag && compareSemver(tag, app.getVersion()) > 0) {
+            sendUpdateStatus({
+              state: 'error',
+              message: `ScholarDraft v${tag} is released on GitHub (updater feed lists v${app.getVersion()}). Click Releases to download directly.`,
+              releaseUrl: data?.html_url || RELEASES_URL,
+            });
+            return;
+          }
+        }
+      } catch {
+        // Ignore fallback check errors
       }
+      sendUpdateStatus({
+        state: 'not-available',
+        version: app.getVersion(),
+      });
     });
 
     autoUpdater.on('download-progress', (progress) => {
