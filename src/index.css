@@ -1,0 +1,318 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+@layer base {
+  body {
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-display {
+    font-family: 'Plus Jakarta Sans', 'DM Sans', sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* =========================================================
+   ACADEMIC PAPER CANVAS & AUTHENTIC TEMPLATE TYPOGRAPHY
+   ========================================================= */
+
+.paper-sheet {
+  background: #ffffff;
+  color: #111827;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.08),
+    0 12px 32px -8px rgba(15, 23, 42, 0.14),
+    0 0 0 1px rgba(15, 23, 42, 0.06);
+  position: relative;
+  box-sizing: border-box;
+}
+
+.paper-prose {
+  outline: none;
+  font-family: "Times New Roman", "Source Serif 4", Georgia, serif;
+  color: #0f172a;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
+}
+
+/* --- 1. IEEE Conference Two-Column (A4: 19mm top, 14.3mm sides, 4.5mm gutter) --- */
+.paper-template-ieee .paper-prose {
+  font-size: 10pt;
+  line-height: 1.2;
+  text-align: justify;
+  column-count: 2;
+  column-gap: 4.5mm;
+  column-fill: balance;
+}
+
+.paper-template-ieee .paper-prose h1,
+.paper-template-ieee .paper-prose h2 {
+  font-size: 10pt;
+  font-weight: 400;
+  font-variant: small-caps;
+  text-align: center;
+  letter-spacing: 0.02em;
+  margin-top: 10pt;
+  margin-bottom: 4pt;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.paper-template-ieee .paper-prose h3 {
+  font-size: 10pt;
+  font-weight: 400;
+  font-style: italic;
+  text-align: left;
+  margin-top: 7pt;
+  margin-bottom: 3pt;
+  text-indent: 0;
+  break-after: avoid;
+}
+
+.paper-template-ieee .paper-prose p {
+  margin-top: 0;
+  margin-bottom: 4pt;
+  text-indent: 1em;
+}
+
+.paper-template-ieee .paper-prose h2 + p,
+.paper-template-ieee .paper-prose h3 + p {
+  text-indent: 0;
+}
+
+/* --- 2. IMRaD Empirical Study (Single Column, 1-inch margins, 1.5 spacing) --- */
+.paper-template-imrad .paper-prose {
+  font-family: "Times New Roman", "Source Serif 4", Georgia, serif;
+  font-size: 11.5pt;
+  line-height: 1.5;
+  text-align: justify;
+  column-count: 1;
+}
+
+.paper-template-imrad .paper-prose h1,
+.paper-template-imrad .paper-prose h2 {
+  font-size: 13pt;
+  font-weight: 700;
+  color: #0f172a;
+  margin-top: 16pt;
+  margin-bottom: 6pt;
+  text-align: left;
+  border-bottom: 1px solid #cbd5e1;
+  padding-bottom: 2pt;
+  break-after: avoid;
+}
+
+.paper-template-imrad .paper-prose h3 {
+  font-size: 11.5pt;
+  font-weight: 700;
+  margin-top: 12pt;
+  margin-bottom: 4pt;
+  text-align: left;
+  break-after: avoid;
+}
+
+.paper-template-imrad .paper-prose p {
+  margin-top: 0;
+  margin-bottom: 8pt;
+}
+
+/* --- 3. APA 7th Edition (12pt Times New Roman, Double-spaced 2.0, Left-aligned, 0.5in indent) --- */
+.paper-template-apa .paper-prose {
+  font-family: "Times New Roman", "Source Serif 4", Georgia, serif;
+  font-size: 12pt;
+  line-height: 2.0;
+  text-align: left;
+  column-count: 1;
+}
+
+.paper-template-apa .paper-prose h1,
+.paper-template-apa .paper-prose h2 {
+  font-size: 12pt;
+  font-weight: 700;
+  text-align: center;
+  margin-top: 0;
+  margin-bottom: 0;
+  break-after: avoid;
+}
+
+.paper-template-apa .paper-prose h3 {
+  font-size: 12pt;
+  font-weight: 700;
+  text-align: left;
+  margin-top: 0;
+  margin-bottom: 0;
+  break-after: avoid;
+}
+
+.paper-template-apa .paper-prose p {
+  margin-top: 0;
+  margin-bottom: 0;
+  text-indent: 0.5in;
+}
+
+/* --- 4. Systematic Literature Review / Survey (PRISMA) --- */
+.paper-template-slr .paper-prose {
+  font-family: Georgia, "Source Serif 4", "Times New Roman", serif;
+  font-size: 10.5pt;
+  line-height: 1.45;
+  text-align: justify;
+  column-count: 1;
+}
+
+.paper-template-slr .paper-prose h1,
+.paper-template-slr .paper-prose h2 {
+  font-size: 12.5pt;
+  font-weight: 700;
+  color: #1e3a8a;
+  margin-top: 16pt;
+  margin-bottom: 6pt;
+  text-align: left;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 2pt;
+  break-after: avoid;
+}
+
+.paper-template-slr .paper-prose h3 {
+  font-size: 11pt;
+  font-weight: 700;
+  color: #1e293b;
+  margin-top: 11pt;
+  margin-bottom: 4pt;
+  text-align: left;
+  break-after: avoid;
+}
+
+.paper-template-slr .paper-prose p {
+  margin-top: 0;
+  margin-bottom: 7pt;
+}
+
+/* Shared Lists inside paper */
+.paper-prose ul {
+  list-style-type: disc;
+  padding-left: 1.5em;
+  margin: 4pt 0 6pt 0;
+}
+
+.paper-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5em;
+  margin: 4pt 0 6pt 0;
+}
+
+.paper-prose li p {
+  text-indent: 0 !important;
+  margin-bottom: 2pt !important;
+}
+
+/* Column spanning for full-width blocks in 2-column mode */
+.span-all {
+  column-span: all;
+  -webkit-column-span: all;
+  width: 100%;
+}
+
+.break-inside-avoid {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+/* TipTap Node Selection highlight (custom node views handle their own rings) */
+.ProseMirror-selectednode {
+  outline: none;
+}
+
+/* View Paper mode: remove all node selection outlines and editing carets */
+.paper-view-mode .ProseMirror-selectednode {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
+.paper-view-mode .ProseMirror {
+  caret-color: transparent !important;
+}
+
+.paper-view-mode *:focus {
+  outline: none !important;
+}
+
+/* Scrollbar subtlety */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* =========================================================
+   EXACT PRINT / PDF EXPORT STYLES
+   ========================================================= */
+@media print {
+  @page {
+    size: A4;
+    margin: 19mm 14.3mm 25mm 14.3mm;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    height: auto !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-reset-layout {
+    display: block !important;
+    position: static !important;
+    overflow: visible !important;
+    height: auto !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .paper-zoom-wrapper {
+    transform: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .paper-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    width: 100% !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .paper-page-guide,
+  .paper-margin-guide {
+    display: none !important;
+  }
+
+  .paper-template-ieee .paper-prose {
+    column-count: 2 !important;
+    column-gap: 4.5mm !important;
+    column-fill: balance !important;
+  }
+}

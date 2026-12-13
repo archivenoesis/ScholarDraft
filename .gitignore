@@ -1,0 +1,11 @@
+node_modules/
+build/*
+!build/icon.png
+dist/
+dist-pages/
+release/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example

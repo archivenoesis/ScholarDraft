@@ -1,0 +1,110 @@
+import React from 'react';
+import { Check, CheckCircle2, ZoomIn, ZoomOut } from 'lucide-react';
+import { DocumentStats } from '../types/paper';
+
+interface StatusBarProps {
+  stats: DocumentStats;
+  zoom: number;
+  lastSavedAt: string;
+  onChangeZoom: (z: number) => void;
+  onOpenReferencesTab: () => void;
+}
+
+export const StatusBar: React.FC<StatusBarProps> = ({
+  stats,
+  zoom,
+  lastSavedAt,
+  onChangeZoom,
+  onOpenReferencesTab,
+}) => {
+  const meetsRefMinimum = stats.referenceCount >= 15;
+  const savedTime = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : 'Just now';
+
+  return (
+    <footer className="no-print h-8 bg-slate-50 border-t border-slate-200 px-3 flex items-center justify-between text-xs text-slate-600 shrink-0 select-none z-20">
+      {/* Left: Document Metrics */}
+      <div className="flex items-center gap-3 font-mono-tabular whitespace-nowrap overflow-x-auto">
+        <span>Pages: {stats.pageCount}</span>
+        <span className="text-slate-300" aria-hidden="true">
+          ·
+        </span>
+        <span>Words: {stats.wordCount.toLocaleString()}</span>
+        <span className="text-slate-300" aria-hidden="true">
+          ·
+        </span>
+        <span>
+          Figures: {stats.figureCount} · Tables: {stats.tableCount}
+        </span>
+        <span className="text-slate-300" aria-hidden="true">
+          ·
+        </span>
+        <button
+          type="button"
+          onClick={onOpenReferencesTab}
+          className={`inline-flex items-center gap-1 font-medium transition-colors ${
+            meetsRefMinimum
+              ? 'text-emerald-700 hover:text-emerald-800'
+              : 'text-amber-700 hover:text-amber-800'
+          }`}
+          title="Click to manage references (recommended minimum: 15)"
+        >
+          {meetsRefMinimum && <CheckCircle2 className="w-3.5 h-3.5" />}
+          <span>
+            References: {stats.referenceCount}
+            {meetsRefMinimum ? ' (Ready)' : ' / 15 min'}
+          </span>
+        </button>
+      </div>
+
+      {/* Right: Auto-Saved Status & Zoom Slider (75% - 150%) */}
+      <div className="flex items-center gap-4 shrink-0">
+        <div className="hidden sm:flex items-center gap-1 text-slate-500">
+          <Check className="w-3.5 h-3.5 text-emerald-700" />
+          <span>Auto-Saved · {savedTime}</span>
+        </div>
+
+        <div className="flex items-center gap-1.5 border-l border-slate-200 pl-3">
+          <button
+            type="button"
+            onClick={() => onChangeZoom(Math.max(75, zoom - 10))}
+            className="p-0.5 text-slate-500 hover:text-slate-900"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <input
+            type="range"
+            min={75}
+            max={150}
+            step={5}
+            value={zoom}
+            onChange={(e) => onChangeZoom(Number(e.target.value))}
+            aria-label="Paper Zoom Percentage"
+            className="w-24 accent-blue-900 cursor-pointer"
+          />
+          <button
+            type="button"
+            onClick={() => onChangeZoom(Math.min(150, zoom + 10))}
+            className="p-0.5 text-slate-500 hover:text-slate-900"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeZoom(100)}
+            className="w-10 text-right font-mono-tabular text-slate-700 hover:text-blue-900 font-medium"
+            title="Reset Zoom to 100%"
+          >
+            {zoom}%
+          </button>
+        </div>
+      </div>
+    </footer>
+  );
+};

@@ -1,0 +1,8 @@
+{
+  "name": "ScholarDraft — Academic Paper Editor",
+  "description": "Browser-based WYSIWYG academic research paper editor with strict IEEE, IMRaD, APA 7th, and Systematic Literature Review templates, KaTeX equations, academic tables, figure management, and PDF/DOCX export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

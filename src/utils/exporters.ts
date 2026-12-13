@@ -1,0 +1,1114 @@
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  HeadingLevel,
+  ImageRun,
+  Packer,
+  Paragraph,
+  SectionType,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
+import {
+  AcademicTableData,
+  CitationStyle,
+  PaperDocumentState,
+  PaperHeaderData,
+  ReferenceItem,
+  TemplateId,
+} from '../types/paper';
+import {
+  formatAcademicFilename,
+  formatInlineCitation,
+  formatReferenceEntry,
+  sanitizeFilenameForDownload,
+  toRoman,
+} from './academicHelpers';
+import { getDesktopBridge } from './desktopBridge';
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function dataUrlToPngBytes(
+  dataUrl: string
+): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
+  if (!dataUrl) return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const targetW = Math.min(720, img.naturalWidth || 600);
+      const ratio = (img.naturalHeight || 400) / (img.naturalWidth || 600);
+      const targetH = Math.round(targetW * ratio);
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(null);
+        return;
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          resolve(null);
+          return;
+        }
+        blob.arrayBuffer().then((buf) => {
+          resolve({
+            bytes: new Uint8Array(buf),
+            width: Math.min(440, targetW),
+            height: Math.round(Math.min(440, targetW) * ratio),
+          });
+        });
+      }, 'image/png');
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+}
+
+function convertInlineNodesToRuns(
+  nodes: Array<Record<string, unknown>>,
+  references: ReferenceItem[],
+  citationStyle: CitationStyle,
+  fontName: string,
+  fontSizeHalfPt: number
+): TextRun[] {
+  const runs: TextRun[] = [];
+  for (const child of nodes) {
+    const type = String(child.type || '');
+    if (type === 'text') {
+      const text = String(child.text || '');
+      const marks = Array.isArray(child.marks)
+        ? (child.marks as Array<Record<string, unknown>>)
+        : [];
+      const bold = marks.some((m) => m.type === 'bold');
+      const italics = marks.some((m) => m.type === 'italic');
+      const underline = marks.some((m) => m.type === 'underline');
+      const sup = marks.some((m) => m.type === 'superscript');
+      const sub = marks.some((m) => m.type === 'subscript');
+
+      runs.push(
+        new TextRun({
+          text,
+          bold,
+          italics,
+          underline: underline ? {} : undefined,
+          superScript: sup,
+          subScript: sub,
+          font: fontName,
+          size: fontSizeHalfPt,
+          color: '000000',
+        })
+      );
+    } else if (type === 'citationNode') {
+      const attrs = (child.attrs || {}) as Record<string, unknown>;
+      const refIds = (attrs.refIds || []) as string[];
+      const label = formatInlineCitation(refIds, references, citationStyle);
+      runs.push(
+        new TextRun({
+          text: label,
+          font: fontName,
+          size: fontSizeHalfPt,
+          color: '000000',
+        })
+      );
+    } else if (type === 'inlineEquation') {
+      const attrs = (child.attrs || {}) as Record<string, unknown>;
+      const latex = String(attrs.latex || '');
+      runs.push(
+        new TextRun({
+          text: latex,
+          italics: true,
+          font: fontName,
+          size: fontSizeHalfPt,
+          color: '000000',
+        })
+      );
+    } else if (type === 'hardBreak') {
+      runs.push(new TextRun({ break: 1 }));
+    }
+  }
+  return runs;
+}
+
+export async function buildDocxBlob(
+  docState: PaperDocumentState
+): Promise<{ blob: Blob; fileName: string }> {
+  const { templateId, citationStyle, references, editorJson, filenameMeta } = docState;
+  const content = Array.isArray(editorJson?.content)
+    ? (editorJson.content as Array<Record<string, unknown>>)
+    : [];
+
+  const isIEEE = templateId === 'ieee';
+  const isAPA = templateId === 'apa';
+  const fontName = templateId === 'slr' ? 'Georgia' : 'Times New Roman';
+  const bodySizeHalfPt = isIEEE ? 20 : isAPA ? 24 : 22; // half-points (20 = 10pt, 24 = 12pt)
+  const hasAbstractBlock = content.some((n) => n.type === 'abstractBlock');
+
+  const headerParagraphs: Paragraph[] = [];
+  const bodyChildren: Array<Paragraph | Table> = [];
+
+  let figureCounter = 0;
+  let tableCounter = 0;
+  let equationCounter = 0;
+
+  for (let nodeIdx = 0; nodeIdx < content.length; nodeIdx += 1) {
+    const node = content[nodeIdx];
+    const prevType = nodeIdx > 0 ? String(content[nodeIdx - 1]?.type || '') : '';
+    const type = String(node.type || '');
+    const attrs = (node.attrs || {}) as Record<string, unknown>;
+
+    if (type === 'paperHeader') {
+      const data = attrs.data as PaperHeaderData | undefined;
+      if (!data) continue;
+
+      if (isAPA && data.runningHead) {
+        headerParagraphs.push(
+          new Paragraph({
+            alignment: AlignmentType.LEFT,
+            spacing: { after: 200 },
+            children: [
+              new TextRun({
+                text: `Running head: ${data.runningHead.toUpperCase()}`,
+                font: fontName,
+                size: 20,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      }
+
+      headerParagraphs.push(
+        new Paragraph({
+          alignment: isIEEE || isAPA ? AlignmentType.CENTER : AlignmentType.LEFT,
+          spacing: { after: 180 },
+          children: [
+            new TextRun({
+              text: data.title || 'Untitled Paper',
+              bold: !isIEEE,
+              font: fontName,
+              size: isIEEE ? 48 : 32,
+              color: '000000',
+            }),
+          ],
+        })
+      );
+
+      // Authors
+      headerParagraphs.push(
+        new Paragraph({
+          alignment: isIEEE || isAPA ? AlignmentType.CENTER : AlignmentType.LEFT,
+          spacing: { after: 80 },
+          children: data.authors.flatMap((a, idx) => [
+            new TextRun({
+              text: a.name,
+              font: fontName,
+              size: 22,
+              color: '000000',
+            }),
+            new TextRun({
+              text: a.superscript || '',
+              superScript: true,
+              font: fontName,
+              size: 16,
+              color: '000000',
+            }),
+            ...(idx < data.authors.length - 1
+              ? [new TextRun({ text: ', ', font: fontName, size: 22, color: '000000' })]
+              : []),
+          ]),
+        })
+      );
+
+      // Affiliations
+      const uniqueAffs = Array.from(
+        new Set(data.authors.map((a) => a.affiliation.trim()).filter(Boolean))
+      );
+      for (const aff of uniqueAffs) {
+        headerParagraphs.push(
+          new Paragraph({
+            alignment: isIEEE || isAPA ? AlignmentType.CENTER : AlignmentType.LEFT,
+            spacing: { after: 40 },
+            children: [
+              new TextRun({
+                text: aff,
+                italics: true,
+                font: fontName,
+                size: 18,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      }
+
+      // Emails
+      if (!isAPA) {
+        const emails = data.authors.map((a) => a.email.trim()).filter(Boolean);
+        if (emails.length > 0) {
+          headerParagraphs.push(
+            new Paragraph({
+              alignment: isIEEE ? AlignmentType.CENTER : AlignmentType.LEFT,
+              spacing: { after: 60 },
+              children: [
+                new TextRun({
+                  text: emails.join(', '),
+                  font: 'Courier New',
+                  size: 18,
+                  color: '000000',
+                }),
+              ],
+            })
+          );
+        }
+      }
+
+      if (data.correspondingNote) {
+        headerParagraphs.push(
+          new Paragraph({
+            alignment: isIEEE || isAPA ? AlignmentType.CENTER : AlignmentType.LEFT,
+            spacing: { after: 180 },
+            children: [
+              new TextRun({
+                text: data.correspondingNote,
+                font: fontName,
+                size: 16,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      }
+
+      // Legacy fallback: only emit abstract/keywords from paperHeader if no abstractBlock node exists
+      if (!hasAbstractBlock) {
+        if (templateId === 'imrad') {
+          const sa = data.structuredAbstract;
+          headerParagraphs.push(
+            new Paragraph({
+              spacing: { before: 120, after: 80 },
+              children: [
+                new TextRun({
+                  text: 'STRUCTURED ABSTRACT',
+                  bold: true,
+                  font: fontName,
+                  size: 20,
+                  color: '000000',
+                }),
+              ],
+            })
+          );
+          (
+            [
+              ['Background: ', sa.background],
+              ['Methods: ', sa.methods],
+              ['Results: ', sa.results],
+              ['Conclusion: ', sa.conclusion],
+            ] as const
+          ).forEach(([label, val]) => {
+            if (val) {
+              headerParagraphs.push(
+                new Paragraph({
+                  alignment: AlignmentType.JUSTIFIED,
+                  spacing: { after: 80 },
+                  children: [
+                    new TextRun({ text: label, bold: true, italics: true, font: fontName, size: 20, color: '000000' }),
+                    new TextRun({ text: val, font: fontName, size: 20, color: '000000' }),
+                  ],
+                })
+              );
+            }
+          });
+        } else if (data.abstract) {
+          headerParagraphs.push(
+            new Paragraph({
+              alignment: isAPA ? AlignmentType.LEFT : AlignmentType.JUSTIFIED,
+              spacing: { before: 100, after: 100 },
+              children: [
+                new TextRun({
+                  text: isAPA ? 'Abstract: ' : 'Abstract—',
+                  bold: true,
+                  italics: true,
+                  font: fontName,
+                  size: 18,
+                  color: '000000',
+                }),
+                new TextRun({
+                  text: data.abstract,
+                  font: fontName,
+                  size: 18,
+                  color: '000000',
+                }),
+              ],
+            })
+          );
+        }
+
+        if (data.keywords) {
+          headerParagraphs.push(
+            new Paragraph({
+              spacing: { after: 220 },
+              children: [
+                new TextRun({
+                  text: isIEEE ? 'Keywords—' : 'Keywords: ',
+                  bold: true,
+                  italics: true,
+                  font: fontName,
+                  size: 18,
+                  color: '000000',
+                }),
+                new TextRun({
+                  text: data.keywords,
+                  italics: true,
+                  font: fontName,
+                  size: 18,
+                  color: '000000',
+                }),
+              ],
+            })
+          );
+        }
+      }
+    } else if (type === 'abstractBlock') {
+      const data = attrs.data as Partial<PaperHeaderData> | undefined;
+      if (!data) continue;
+      const targetList = isIEEE ? bodyChildren : headerParagraphs;
+      if (templateId === 'imrad' && data.structuredAbstract) {
+        const sa = data.structuredAbstract;
+        targetList.push(
+          new Paragraph({
+            spacing: { before: 120, after: 80 },
+            children: [
+              new TextRun({
+                text: 'STRUCTURED ABSTRACT',
+                bold: true,
+                font: fontName,
+                size: 20,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+        (
+          [
+            ['Background: ', sa.background],
+            ['Methods: ', sa.methods],
+            ['Results: ', sa.results],
+            ['Conclusion: ', sa.conclusion],
+          ] as const
+        ).forEach(([label, val]) => {
+          if (val) {
+            targetList.push(
+              new Paragraph({
+                alignment: AlignmentType.JUSTIFIED,
+                spacing: { after: 80 },
+                children: [
+                  new TextRun({ text: label, bold: true, italics: true, font: fontName, size: 20, color: '000000' }),
+                  new TextRun({ text: val, font: fontName, size: 20, color: '000000' }),
+                ],
+              })
+            );
+          }
+        });
+      } else if (data.abstract) {
+        targetList.push(
+          new Paragraph({
+            alignment: isAPA ? AlignmentType.LEFT : AlignmentType.JUSTIFIED,
+            spacing: { before: 60, after: 100 },
+            indent: isIEEE ? { firstLine: 240 } : undefined,
+            children: [
+              new TextRun({
+                text: isAPA ? 'Abstract: ' : 'Abstract—',
+                bold: true,
+                italics: true,
+                font: fontName,
+                size: 18,
+                color: '000000',
+              }),
+              new TextRun({
+                text: data.abstract,
+                bold: isIEEE,
+                font: fontName,
+                size: 18,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      }
+      if (data.keywords) {
+        targetList.push(
+          new Paragraph({
+            spacing: { after: 160 },
+            indent: isIEEE ? { firstLine: 240 } : undefined,
+            children: [
+              new TextRun({
+                text: isIEEE ? 'Keywords—' : 'Keywords: ',
+                bold: true,
+                italics: true,
+                font: fontName,
+                size: 18,
+                color: '000000',
+              }),
+              new TextRun({
+                text: data.keywords,
+                italics: true,
+                font: fontName,
+                size: 18,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      }
+    } else if (type === 'heading') {
+      const level = Number(attrs.level || 2);
+      const childrenNodes = Array.isArray(node.content)
+        ? (node.content as Array<Record<string, unknown>>)
+        : [];
+      const text = childrenNodes.map((c) => String(c.text || '')).join('');
+      bodyChildren.push(
+        new Paragraph({
+          heading: level <= 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3,
+          keepNext: true,
+          alignment:
+            isIEEE && level <= 2
+              ? AlignmentType.CENTER
+              : isAPA && level <= 2
+                ? AlignmentType.CENTER
+                : AlignmentType.LEFT,
+          spacing: { before: 200, after: 80 },
+          children: [
+            new TextRun({
+              text: isIEEE && level <= 2 ? text.toUpperCase() : text,
+              bold: !isIEEE,
+              smallCaps: isIEEE && level <= 2,
+              italics: isIEEE && level === 3,
+              font: fontName,
+              size: isIEEE ? 20 : 24,
+              color: '000000',
+            }),
+          ],
+        })
+      );
+    } else if (type === 'paragraph') {
+      const childrenNodes = Array.isArray(node.content)
+        ? (node.content as Array<Record<string, unknown>>)
+        : [];
+      const runs = convertInlineNodesToRuns(
+        childrenNodes,
+        references,
+        citationStyle,
+        fontName,
+        bodySizeHalfPt
+      );
+      const isAfterHeading = prevType === 'heading';
+      bodyChildren.push(
+        new Paragraph({
+          alignment: isAPA ? AlignmentType.LEFT : AlignmentType.JUSTIFIED,
+          spacing: {
+            after: isAPA ? 0 : 100,
+            line: isAPA ? 480 : 276,
+          },
+          indent: isAPA
+            ? { firstLine: 720 }
+            : isIEEE && !isAfterHeading
+              ? { firstLine: 240 }
+              : undefined,
+          children: runs,
+        })
+      );
+    } else if (type === 'bulletList' || type === 'orderedList') {
+      const items = Array.isArray(node.content)
+        ? (node.content as Array<Record<string, unknown>>)
+        : [];
+      items.forEach((li, liIdx) => {
+        const pNodes = Array.isArray(li.content)
+          ? (li.content as Array<Record<string, unknown>>)
+          : [];
+        pNodes.forEach((p) => {
+          const childrenNodes = Array.isArray(p.content)
+            ? (p.content as Array<Record<string, unknown>>)
+            : [];
+          const prefix = type === 'orderedList' ? `${liIdx + 1}. ` : '• ';
+          bodyChildren.push(
+            new Paragraph({
+              indent: { left: 360 },
+              spacing: { after: 60 },
+              children: [
+                new TextRun({
+                  text: prefix,
+                  font: fontName,
+                  size: bodySizeHalfPt,
+                  color: '000000',
+                }),
+                ...convertInlineNodesToRuns(
+                  childrenNodes,
+                  references,
+                  citationStyle,
+                  fontName,
+                  bodySizeHalfPt
+                ),
+              ],
+            })
+          );
+        });
+      });
+    } else if (type === 'academicEquation') {
+      equationCounter += 1;
+      const latex = String(attrs.latex || '');
+      const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+      const borderNone = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
+      bodyChildren.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: [
+            new TableRow({
+              cantSplit: true,
+              children: [
+                new TableCell({
+                  width: { size: 15, type: WidthType.PERCENTAGE },
+                  borders: borderNone,
+                  children: [new Paragraph({ children: [] })],
+                }),
+                new TableCell({
+                  width: { size: 70, type: WidthType.PERCENTAGE },
+                  borders: borderNone,
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      spacing: { before: 100, after: 100 },
+                      children: [
+                        new TextRun({
+                          text: latex,
+                          italics: true,
+                          font: fontName,
+                          size: bodySizeHalfPt,
+                          color: '000000',
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+                new TableCell({
+                  width: { size: 15, type: WidthType.PERCENTAGE },
+                  borders: borderNone,
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.RIGHT,
+                      spacing: { before: 100, after: 100 },
+                      children: [
+                        new TextRun({
+                          text: `(${equationCounter})`,
+                          font: fontName,
+                          size: bodySizeHalfPt,
+                          color: '000000',
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        })
+      );
+    } else if (type === 'academicFigure') {
+      figureCounter += 1;
+      const src = String(attrs.src || '');
+      const caption = String(attrs.caption || '');
+      const pngData = await dataUrlToPngBytes(src);
+      if (pngData) {
+        bodyChildren.push(
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            spacing: { before: 140, after: 60 },
+            children: [
+              new ImageRun({
+                data: pngData.bytes,
+                transformation: {
+                  width: pngData.width,
+                  height: pngData.height,
+                },
+                type: 'png',
+              }),
+            ],
+          })
+        );
+      }
+      bodyChildren.push(
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 140 },
+          children: [
+            new TextRun({
+              text: `Fig. ${figureCounter}. `,
+              bold: true,
+              font: fontName,
+              size: 16,
+              color: '000000',
+            }),
+            new TextRun({
+              text: caption,
+              font: fontName,
+              size: 16,
+              color: '000000',
+            }),
+          ],
+        })
+      );
+    } else if (type === 'academicTable') {
+      tableCounter += 1;
+      const tbl = attrs as unknown as AcademicTableData;
+      const tblLabel = isIEEE ? `TABLE ${toRoman(tableCounter)}.` : `Table ${tableCounter}.`;
+
+      bodyChildren.push(
+        new Paragraph({
+          alignment: isIEEE ? AlignmentType.CENTER : AlignmentType.LEFT,
+          keepNext: true,
+          spacing: { before: 140, after: 60 },
+          children: [
+            new TextRun({ text: `${tblLabel} `, bold: true, font: fontName, size: 17, color: '000000' }),
+            new TextRun({
+              text: isIEEE ? tbl.title.toUpperCase() : tbl.title,
+              italics: !isIEEE,
+              font: fontName,
+              size: 17,
+              color: '000000',
+            }),
+          ],
+        })
+      );
+
+      const isGrid = tbl.stylePreset === 'full-grid' || tbl.stylePreset === 'gap-matrix';
+      const thinBorder = {
+        style: BorderStyle.SINGLE,
+        size: 4,
+        color: isGrid ? '94A3B8' : 'FFFFFF',
+      };
+      const ruleBorder = { style: BorderStyle.SINGLE, size: 12, color: '0F172A' };
+
+      const cellMargins = { top: 60, bottom: 60, left: 90, right: 90 };
+      const isBooktabsStyle =
+        tbl.stylePreset === 'booktabs' || tbl.stylePreset === 'grouped-ablation';
+
+      const docxRows: TableRow[] = [];
+      (tbl.headerRows || []).forEach((hRow, rIdx) => {
+        const isLastHeader = rIdx === tbl.headerRows.length - 1;
+        docxRows.push(
+          new TableRow({
+            tableHeader: true,
+            cantSplit: true,
+            children: hRow.map(
+              (cell) =>
+                new TableCell({
+                  columnSpan: cell.colSpan,
+                  rowSpan: cell.rowSpan,
+                  margins: cellMargins,
+                  shading:
+                    tbl.stylePreset === 'full-grid'
+                      ? { fill: 'F2F2F2', type: ShadingType.CLEAR }
+                      : undefined,
+                  borders: {
+                    top: rIdx === 0 ? ruleBorder : thinBorder,
+                    bottom: isLastHeader
+                      ? { style: BorderStyle.SINGLE, size: 6, color: '0F172A' }
+                      : thinBorder,
+                    left: thinBorder,
+                    right: thinBorder,
+                  },
+                  children: [
+                    new Paragraph({
+                      alignment: AlignmentType.CENTER,
+                      children: [
+                        new TextRun({
+                          text: cell.text,
+                          bold: true,
+                          font: fontName,
+                          size: 16,
+                          color: '000000',
+                        }),
+                      ],
+                    }),
+                  ],
+                })
+            ),
+          })
+        );
+      });
+
+      (tbl.rows || []).forEach((bRow, rIdx) => {
+        const isLast = rIdx === tbl.rows.length - 1;
+        docxRows.push(
+          new TableRow({
+            cantSplit: true,
+            children: bRow.map((val, cIdx) => {
+              const trimmed = val.trim();
+              const isSymbol =
+                tbl.stylePreset === 'gap-matrix' &&
+                cIdx > 0 &&
+                (trimmed === '✓' || trimmed === '✗' || trimmed === '~');
+              const isNum =
+                cIdx > 0 && /^[+-]?[\d.,]+(\s*[±]\s*[\d.,]+)?%?$/.test(trimmed);
+              const align =
+                cIdx === 0
+                  ? AlignmentType.LEFT
+                  : isSymbol
+                    ? AlignmentType.CENTER
+                    : isBooktabsStyle || isNum
+                      ? AlignmentType.RIGHT
+                      : AlignmentType.LEFT;
+
+              return new TableCell({
+                margins: cellMargins,
+                borders: {
+                  top: thinBorder,
+                  bottom: isLast ? ruleBorder : thinBorder,
+                  left: thinBorder,
+                  right: thinBorder,
+                },
+                children: [
+                  new Paragraph({
+                    alignment: align,
+                    children: [
+                      new TextRun({
+                        text: val,
+                        bold: tbl.highlightLastRow && isLast,
+                        font: fontName,
+                        size: 16,
+                        color: '000000',
+                      }),
+                    ],
+                  }),
+                ],
+              });
+            }),
+          })
+        );
+      });
+
+      bodyChildren.push(
+        new Table({
+          width: { size: 100, type: WidthType.PERCENTAGE },
+          rows: docxRows,
+        })
+      );
+
+      if (tbl.footnote) {
+        bodyChildren.push(
+          new Paragraph({
+            spacing: { before: 40, after: 120 },
+            children: [
+              new TextRun({
+                text: tbl.footnote,
+                italics: true,
+                font: fontName,
+                size: 15,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      }
+    } else if (type === 'referencesBlock') {
+      bodyChildren.push(
+        new Paragraph({
+          alignment: isIEEE || isAPA ? AlignmentType.CENTER : AlignmentType.LEFT,
+          keepNext: true,
+          spacing: { before: 220, after: 100 },
+          children: [
+            new TextRun({
+              text: isIEEE ? 'REFERENCES' : 'References',
+              bold: !isIEEE,
+              smallCaps: isIEEE,
+              font: fontName,
+              size: isIEEE ? 20 : 24,
+              color: '000000',
+            }),
+          ],
+        })
+      );
+
+      const ordered =
+        citationStyle === 'apa'
+          ? [...references].sort((a, b) => a.authors.localeCompare(b.authors))
+          : references;
+
+      ordered.forEach((ref, idx) => {
+        bodyChildren.push(
+          new Paragraph({
+            indent: { left: 360, hanging: 360 },
+            spacing: { after: 60 },
+            children: [
+              new TextRun({
+                text: formatReferenceEntry(ref, idx, citationStyle),
+                font: fontName,
+                size: isIEEE ? 16 : 22,
+                color: '000000',
+              }),
+            ],
+          })
+        );
+      });
+    }
+  }
+
+  const sections = isIEEE
+    ? [
+        {
+          properties: {
+            page: {
+              margin: { top: 1080, bottom: 1080, left: 936, right: 936 },
+            },
+          },
+          children: headerParagraphs,
+        },
+        {
+          properties: {
+            type: SectionType.CONTINUOUS,
+            column: {
+              count: 2,
+              space: 360,
+            },
+          },
+          children: bodyChildren,
+        },
+      ]
+    : [
+        {
+          properties: {
+            page: {
+              margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 },
+            },
+          },
+          children: [...headerParagraphs, ...bodyChildren],
+        },
+      ];
+
+  const doc = new Document({
+    sections,
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const baseName = sanitizeFilenameForDownload(formatAcademicFilename(filenameMeta));
+  return { blob, fileName: `${baseName}.docx` };
+}
+
+export async function exportToDocx(docState: PaperDocumentState): Promise<void> {
+  const { blob, fileName } = await buildDocxBlob(docState);
+  triggerDownload(blob, fileName);
+}
+
+export async function saveDocxToComputer(
+  docState: PaperDocumentState
+): Promise<{ fileName: string; cancelled?: boolean }> {
+  const { blob, fileName } = await buildDocxBlob(docState);
+
+  const desktop = getDesktopBridge();
+  if (desktop) {
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    const res = await desktop.saveDocx({ bytes: buf, suggestedName: fileName });
+    if (res.cancelled) {
+      return { fileName: '', cancelled: true };
+    }
+    if (!res.error && res.fileName) {
+      return { fileName: res.fileName };
+    }
+  }
+
+  const canUsePicker =
+    typeof window !== 'undefined' &&
+    window.self === window.top &&
+    'showSaveFilePicker' in window;
+
+  if (canUsePicker) {
+    try {
+      const picker = (
+        window as unknown as {
+          showSaveFilePicker: (opts: unknown) => Promise<FileSystemFileHandle>;
+        }
+      ).showSaveFilePicker;
+      const handle = await picker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: 'Word Document (.docx)',
+            accept: {
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+                ['.docx'],
+            },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { fileName: handle.name };
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        return { fileName: '', cancelled: true };
+      }
+      // Fall back to standard browser download
+    }
+  }
+
+  triggerDownload(blob, fileName);
+  return { fileName };
+}
+
+export function exportToMarkdown(docState: PaperDocumentState): void {
+  const { templateId, citationStyle, references, editorJson, filenameMeta } = docState;
+  const content = Array.isArray(editorJson?.content)
+    ? (editorJson.content as Array<Record<string, unknown>>)
+    : [];
+
+  const lines: string[] = [];
+  let figNum = 0;
+  let tblNum = 0;
+  let eqNum = 0;
+
+  const inlineToMd = (nodes: Array<Record<string, unknown>>): string => {
+    return nodes
+      .map((n) => {
+        const type = String(n.type || '');
+        if (type === 'text') {
+          let txt = String(n.text || '');
+          const marks = Array.isArray(n.marks)
+            ? (n.marks as Array<Record<string, unknown>>)
+            : [];
+          if (marks.some((m) => m.type === 'bold')) txt = `**${txt}**`;
+          if (marks.some((m) => m.type === 'italic')) txt = `*${txt}*`;
+          return txt;
+        }
+        if (type === 'citationNode') {
+          const refIds = ((n.attrs || {}) as Record<string, unknown>).refIds as string[];
+          return formatInlineCitation(refIds, references, citationStyle);
+        }
+        if (type === 'inlineEquation') {
+          const latex = String(((n.attrs || {}) as Record<string, unknown>).latex || '');
+          return `$${latex}$`;
+        }
+        return '';
+      })
+      .join('');
+  };
+
+  const hasAbstractBlock = content.some((n) => n.type === 'abstractBlock');
+
+  for (const node of content) {
+    const type = String(node.type || '');
+    const attrs = (node.attrs || {}) as Record<string, unknown>;
+
+    if (type === 'paperHeader') {
+      const data = attrs.data as PaperHeaderData | undefined;
+      if (!data) continue;
+      lines.push(`# ${data.title}`, '');
+      lines.push(
+        data.authors
+          .map((a) => `${a.name}${a.superscript ? `^(${a.superscript})` : ''}`)
+          .join(', '),
+        ''
+      );
+      if (!hasAbstractBlock) {
+        if (templateId === 'imrad') {
+          lines.push('## Abstract');
+          lines.push(`- **Background:** ${data.structuredAbstract.background}`);
+          lines.push(`- **Methods:** ${data.structuredAbstract.methods}`);
+          lines.push(`- **Results:** ${data.structuredAbstract.results}`);
+          lines.push(`- **Conclusion:** ${data.structuredAbstract.conclusion}`, '');
+        } else if (data.abstract) {
+          lines.push(`**Abstract—** ${data.abstract}`, '');
+        }
+        if (data.keywords) {
+          lines.push(`**Keywords—** *${data.keywords}*`, '');
+        }
+      }
+    } else if (type === 'abstractBlock') {
+      const data = attrs.data as Partial<PaperHeaderData> | undefined;
+      if (!data) continue;
+      if (templateId === 'imrad' && data.structuredAbstract) {
+        lines.push('## Abstract');
+        lines.push(`- **Background:** ${data.structuredAbstract.background}`);
+        lines.push(`- **Methods:** ${data.structuredAbstract.methods}`);
+        lines.push(`- **Results:** ${data.structuredAbstract.results}`);
+        lines.push(`- **Conclusion:** ${data.structuredAbstract.conclusion}`, '');
+      } else if (data.abstract) {
+        lines.push(`**Abstract—** ${data.abstract}`, '');
+      }
+      if (data.keywords) {
+        lines.push(`**Keywords—** *${data.keywords}*`, '');
+      }
+    } else if (type === 'heading') {
+      const level = Number(attrs.level || 2);
+      const nodes = (node.content || []) as Array<Record<string, unknown>>;
+      lines.push(`${'#'.repeat(level)} ${inlineToMd(nodes)}`, '');
+    } else if (type === 'paragraph') {
+      const nodes = (node.content || []) as Array<Record<string, unknown>>;
+      lines.push(inlineToMd(nodes), '');
+    } else if (type === 'academicEquation') {
+      eqNum += 1;
+      lines.push(`$$\n${String(attrs.latex || '')} \\tag{${eqNum}}\n$$`, '');
+    } else if (type === 'academicFigure') {
+      figNum += 1;
+      lines.push(
+        `![${String(attrs.alt || 'Figure')}](${String(attrs.src || '')})`,
+        `*Fig. ${figNum}. ${String(attrs.caption || '')}*`,
+        ''
+      );
+    } else if (type === 'academicTable') {
+      tblNum += 1;
+      const tbl = attrs as unknown as AcademicTableData;
+      const label =
+        templateId === 'ieee' ? `TABLE ${toRoman(tblNum)}.` : `Table ${tblNum}.`;
+      lines.push(`**${label} ${tbl.title}**`, '');
+      const lastHeader = tbl.headerRows[tbl.headerRows.length - 1] || [];
+      lines.push(`| ${lastHeader.map((c) => c.text).join(' | ')} |`);
+      lines.push(`| ${lastHeader.map(() => '---').join(' | ')} |`);
+      tbl.rows.forEach((r) => lines.push(`| ${r.join(' | ')} |`));
+      if (tbl.footnote) lines.push(`*${tbl.footnote}*`);
+      lines.push('');
+    } else if (type === 'referencesBlock') {
+      lines.push('## References', '');
+      const ordered =
+        citationStyle === 'apa'
+          ? [...references].sort((a, b) => a.authors.localeCompare(b.authors))
+          : references;
+      ordered.forEach((ref, i) => {
+        lines.push(formatReferenceEntry(ref, i, citationStyle));
+      });
+      lines.push('');
+    }
+  }
+
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  const baseName = sanitizeFilenameForDownload(formatAcademicFilename(filenameMeta));
+  triggerDownload(blob, `${baseName}.md`);
+}
+
+export function exportToJsonBackup(docState: PaperDocumentState): void {
+  const blob = new Blob([JSON.stringify(docState, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const baseName = sanitizeFilenameForDownload(
+    formatAcademicFilename(docState.filenameMeta)
+  );
+  triggerDownload(blob, `${baseName}.scholardraft.json`);
+}

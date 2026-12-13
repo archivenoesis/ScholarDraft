@@ -1,0 +1,121 @@
+import { mergeAttributes, Node } from '@tiptap/core';
+import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
+import React from 'react';
+import { BookOpen } from 'lucide-react';
+import { usePaperEditorContext } from '../context/PaperContext';
+import { formatReferenceEntry } from '../utils/academicHelpers';
+
+const ReferencesBlockComponent: React.FC<NodeViewProps> = () => {
+  const {
+    references,
+    citationStyle,
+    templateId,
+    isViewMode,
+    setSelectedBlockId,
+    onOpenReferences,
+  } = usePaperEditorContext();
+
+  const isIEEE = templateId === 'ieee';
+  const isAPA = templateId === 'apa';
+
+  const displayedRefs =
+    citationStyle === 'apa'
+      ? [...references].sort((a, b) => a.authors.localeCompare(b.authors))
+      : references;
+
+  return (
+    <NodeViewWrapper className="mt-4 pt-1 select-text" contentEditable={false}>
+      <div
+        className="group relative"
+        onMouseDownCapture={() => {
+          if (!isViewMode) setSelectedBlockId('references-block');
+        }}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between mb-1.5">
+          <h2
+            className={`w-full ${
+              isIEEE
+                ? 'text-[10pt] font-bold text-center uppercase tracking-wide'
+                : isAPA
+                  ? 'text-[12pt] font-bold text-center'
+                  : 'text-[13pt] font-bold text-left border-b border-slate-300 pb-0.5'
+            }`}
+            style={{ fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif' }}
+          >
+            {isIEEE ? 'REFERENCES' : 'References'}
+          </h2>
+          {!isViewMode && (
+            <button
+              type="button"
+              onClick={() => onOpenReferences()}
+              className="no-print opacity-0 group-hover:opacity-100 transition-opacity absolute right-0 top-0 inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-sans font-medium bg-blue-900 text-white rounded shadow-sm"
+            >
+              <BookOpen className="w-3 h-3" /> Manage
+            </button>
+          )}
+        </div>
+
+        {displayedRefs.length === 0 ? (
+          <div className="text-[8.5pt] italic text-slate-500 py-2">
+            No references added yet. Open the References sidebar tab to add citations.
+          </div>
+        ) : (
+          <div
+            className={`space-y-1.5 ${
+              isIEEE
+                ? 'text-[8pt] leading-[1.28] text-justify'
+                : isAPA
+                  ? 'text-[12pt] leading-[2.0] text-left'
+                  : 'text-[9.5pt] leading-[1.4] text-left'
+            }`}
+            style={{ fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif' }}
+          >
+            {displayedRefs.map((ref, idx) => {
+              const formatted = formatReferenceEntry(ref, idx, citationStyle);
+              return (
+                <div
+                  key={ref.id}
+                  onClick={() => {
+                    if (!isViewMode) onOpenReferences(ref.id);
+                  }}
+                  className={`rounded px-1 -mx-1 transition-colors ${
+                    isViewMode ? '' : 'cursor-pointer hover:bg-blue-50/50'
+                  } ${
+                    citationStyle === 'apa'
+                      ? 'pl-[0.5in] -indent-[0.5in]'
+                      : 'pl-5 -indent-5'
+                  }`}
+                >
+                  {formatted}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </NodeViewWrapper>
+  );
+};
+
+export const ReferencesBlockNode = Node.create({
+  name: 'referencesBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+  draggable: false,
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="references-block"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'references-block' })];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(ReferencesBlockComponent, {
+      stopEvent: () => true,
+    });
+  },
+});
