@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "description": "WYSIWYG academic research paper editor for desktop and web",
-  "author": "ScholarDraft",
+  "author": "ScholarDraft <support@scholardraft.app>",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {

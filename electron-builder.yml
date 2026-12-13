@@ -2,12 +2,11 @@ appId: com.scholardraft.desktop
 productName: ScholarDraft
 copyright: Copyright © 2026 ScholarDraft
 directories:
-  buildResources: build
+  buildResources: electron
   output: release
 files:
   - dist/**/*
   - electron/**/*
-  - build/icon.png
   - package.json
 win:
   target:
@@ -17,7 +16,7 @@ win:
     - target: portable
       arch:
         - x64
-  icon: build/icon.png
+  icon: electron/icon.png
   artifactName: "${productName}-${version}-Windows-${arch}.${ext}"
 nsis:
   oneClick: false
@@ -37,10 +36,15 @@ mac:
       arch:
         - x64
         - arm64
-  icon: build/icon.png
+  icon: electron/icon.png
   artifactName: "${productName}-${version}-macOS-${arch}.${ext}"
 linux:
   category: Office
+  maintainer: ScholarDraft <support@scholardraft.app>
+  desktop:
+    entry:
+      Name: ScholarDraft
+      StartupWMClass: ScholarDraft
   target:
     - target: AppImage
       arch:
@@ -51,7 +55,7 @@ linux:
     - target: tar.gz
       arch:
         - x64
-  icon: build/icon.png
+  icon: electron/icon.png
   artifactName: "${productName}-${version}-Linux-${arch}.${ext}"
 publish:
   provider: github

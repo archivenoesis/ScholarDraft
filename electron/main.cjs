@@ -132,7 +132,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: 'ScholarDraft — Academic Research Paper Editor',
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
