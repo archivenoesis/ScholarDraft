@@ -1,5 +1,5 @@
 import React from 'react';
-import { Editor } from '@tiptap/react';
+import { Editor, useEditorState } from '@tiptap/react';
 import {
   Bold,
   Italic,
@@ -16,6 +16,7 @@ import {
   Redo2,
   Heading2,
   ImagePlus,
+  ChartColumn,
   Table2,
   Sigma,
   Quote,
@@ -31,6 +32,7 @@ interface RibbonToolbarProps {
   editor: Editor | null;
   templateId: TemplateId;
   onInsertFigure: () => void;
+  onInsertChart: () => void;
   onInsertTable: () => void;
   onInsertEquation: () => void;
   onOpenLatexImport: () => void;
@@ -40,28 +42,41 @@ interface RibbonToolbarProps {
 const FONT_FAMILIES = [
   { label: 'Times New Roman', value: '"Times New Roman", "Source Serif 4", Georgia, serif' },
   { label: 'Georgia', value: 'Georgia, "Source Serif 4", serif' },
+  { label: 'Cambria', value: 'Cambria, "STIX Two Text", serif' },
+  { label: 'Constantia', value: 'Constantia, Georgia, serif' },
+  { label: 'EB Garamond', value: '"EB Garamond", Garamond, serif' },
+  { label: 'Libre Baskerville', value: '"Libre Baskerville", Baskerville, serif' },
+  { label: 'Palatino Linotype', value: '"Palatino Linotype", Palatino, "Book Antiqua", serif' },
+  { label: 'STIX Two Text', value: '"STIX Two Text", "Times New Roman", serif' },
+  { label: 'Source Serif 4', value: '"Source Serif 4", Georgia, serif' },
   { label: 'Arial', value: 'Arial, "DM Sans", sans-serif' },
+  { label: 'Calibri', value: 'Calibri, Carlito, Arial, sans-serif' },
+  { label: 'Helvetica', value: 'Helvetica, Arial, sans-serif' },
 ];
 
-const FONT_SIZES = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt'];
+const FONT_SIZES = ['8pt', '9pt', '10pt', '10.5pt', '11pt', '11.5pt', '12pt', '14pt', '16pt', '18pt'];
+const DEFAULT_SIZE = { ieee: '10pt', imrad: '11.5pt', slr: '10.5pt', apa: '12pt', blank: '11pt' };
 
 export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   editor,
   templateId,
   onInsertFigure,
+  onInsertChart,
   onInsertTable,
   onInsertEquation,
   onOpenLatexImport,
   onInsertCitation,
 }) => {
+  const textStyle = useEditorState({
+    editor,
+    selector: ({ editor }) => editor?.getAttributes('textStyle'),
+  });
   if (!editor) return null;
 
   const currentFontFamily =
-    (editor.getAttributes('textStyle').fontFamily as string) ||
-    FONT_FAMILIES[0].value;
-  const currentFontSize =
-    (editor.getAttributes('textStyle').fontSize as string) ||
-    (templateId === 'ieee' ? '10pt' : templateId === 'apa' ? '12pt' : '11pt');
+    textStyle?.fontFamily ||
+    FONT_FAMILIES[templateId === 'slr' ? 1 : 0].value;
+  const currentFontSize = textStyle?.fontSize || DEFAULT_SIZE[templateId];
 
   const handleInsertSectionHeading = (subLevel: boolean) => {
     insertAutoNumberedSectionHeading(editor, templateId, subLevel);
@@ -120,7 +135,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             aria-label="Font Family"
           >
             {FONT_FAMILIES.map((f) => (
-              <option key={f.label} value={f.value}>
+              <option key={f.label} value={f.value} style={{ fontFamily: f.value }}>
                 {f.label}
               </option>
             ))}
@@ -310,6 +325,16 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         >
           <ImagePlus className="w-3.5 h-3.5 text-blue-900" />
           <span>Import Figure</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onInsertChart}
+          data-tooltip="Create a chart from spreadsheet data"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+        >
+          <ChartColumn className="w-3.5 h-3.5 text-blue-900" />
+          <span>Insert Chart</span>
         </button>
 
         <button

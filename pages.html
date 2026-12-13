@@ -26,6 +26,12 @@
   </head>
   <body class="bg-[#FAFAFA] text-slate-900 antialiased">
     <div id="root"></div>
-    <script type="module" src="/src/landing/pagesMain.tsx"></script>
+    <script type="module">
+      if (import.meta.env?.MODE) {
+        import('./src/landing/pagesMain.tsx');
+      } else {
+        import('./scripts/live-preview.js');
+      }
+    </script>
   </body>
 </html>

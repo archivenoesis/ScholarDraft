@@ -35,6 +35,7 @@ import {
   getHeaderColCount,
   isNumericCellValue,
   resolveTableVisual,
+  tableCellFormat,
 } from './tableHelpers';
 
 function resolveDocxAlignment(
@@ -60,14 +61,15 @@ function triggerDownload(blob: Blob, filename: string) {
 }
 
 async function dataUrlToPngBytes(
-  dataUrl: string
+  dataUrl: string,
+  maxPixels: number
 ): Promise<{ bytes: Uint8Array; width: number; height: number } | null> {
   if (!dataUrl) return null;
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      const targetW = Math.min(720, img.naturalWidth || 600);
+      const targetW = Math.min(maxPixels, img.naturalWidth || 600);
       const ratio = (img.naturalHeight || 400) / (img.naturalWidth || 600);
       const targetH = Math.round(targetW * ratio);
       const canvas = document.createElement('canvas');
@@ -89,8 +91,8 @@ async function dataUrlToPngBytes(
         blob.arrayBuffer().then((buf) => {
           resolve({
             bytes: new Uint8Array(buf),
-            width: Math.min(440, targetW),
-            height: Math.round(Math.min(440, targetW) * ratio),
+            width: targetW,
+            height: targetH,
           });
         });
       }, 'image/png');
@@ -98,6 +100,16 @@ async function dataUrlToPngBytes(
     img.onerror = () => resolve(null);
     img.src = dataUrl;
   });
+}
+
+function wordFont(node: Record<string, unknown>, defaultFont: string, defaultSize: number) {
+  const mark = Array.isArray(node.marks) && node.marks.find(m => m.type === 'textStyle');
+  const family = String(mark?.attrs?.fontFamily || '').split(',')[0].trim().replace(/^["']|["']$/g, '');
+  const points = /^(\d+(?:\.\d+)?)pt$/.exec(mark?.attrs?.fontSize || '');
+  return {
+    font: family || defaultFont,
+    size: points ? Math.round(Number(points[1]) * 2) : defaultSize,
+  };
 }
 
 function convertInlineNodesToRuns(
@@ -130,8 +142,8 @@ function convertInlineNodesToRuns(
           underline: underline ? {} : undefined,
           superScript: sup,
           subScript: sub,
-          font: isCode ? 'Courier New' : fontName,
-          size: isCode ? Math.max(16, fontSizeHalfPt - 2) : fontSizeHalfPt,
+          ...(isCode ? { font: 'Courier New', size: Math.max(16, fontSizeHalfPt - 2) }
+            : wordFont(child, fontName, fontSizeHalfPt)),
           color: '000000',
         })
       );
@@ -177,7 +189,7 @@ export async function buildDocxBlob(
   const isIEEE = templateId === 'ieee';
   const isAPA = templateId === 'apa';
   const fontName = templateId === 'slr' ? 'Georgia' : 'Times New Roman';
-  const bodySizeHalfPt = isIEEE ? 20 : isAPA ? 24 : 22; // half-points (20 = 10pt, 24 = 12pt)
+  const bodySizeHalfPt = { ieee: 20, imrad: 23, slr: 21, apa: 24, blank: 22 }[templateId];
   const hasAbstractBlock = content.some((n) => n.type === 'abstractBlock');
 
   const headerParagraphs: Paragraph[] = [];
@@ -502,14 +514,6 @@ export async function buildDocxBlob(
       const childrenNodes = Array.isArray(node.content)
         ? (node.content as Array<Record<string, unknown>>)
         : [];
-      const text = childrenNodes
-        .map((c) =>
-          String(
-            c.text ||
-              ((c.attrs as Record<string, unknown> | undefined)?.latex ?? '')
-          )
-        )
-        .join('');
       const headingLevel =
         level === 1
           ? HeadingLevel.HEADING_1
@@ -526,17 +530,17 @@ export async function buildDocxBlob(
           keepNext: true,
           alignment: resolveDocxAlignment(attrs.textAlign, defaultHeadingAlign),
           spacing: { before: level === 1 ? 80 : 200, after: 80 },
-          children: [
-            new TextRun({
+          children: childrenNodes.map(child => {
+            const text = String(child.text || (child.attrs as Record<string, unknown>)?.latex || '');
+            return new TextRun({
               text: isIEEE && level <= 2 ? text.toUpperCase() : text,
               bold: !isIEEE,
               smallCaps: isIEEE && level <= 2,
               italics: isIEEE && level === 3,
-              font: fontName,
-              size: level === 1 ? 32 : isIEEE ? 20 : 24,
+              ...wordFont(child, fontName, level === 1 ? 32 : isIEEE ? 20 : 24),
               color: '000000',
-            }),
-          ],
+            });
+          }),
         })
       );
     } else if (type === 'paragraph') {
@@ -731,18 +735,22 @@ export async function buildDocxBlob(
       figureCounter += 1;
       const src = String(attrs.src || '');
       const caption = String(attrs.caption || '');
-      const pngData = await dataUrlToPngBytes(src);
+      const pngData = await dataUrlToPngBytes(src, attrs.chart ? 2040 : 720);
       if (pngData) {
+        // Keep the high-resolution source, but size the drawing to the Word column.
+        const width = Math.round(Math.min(pngData.width, isIEEE ? 280 : 440) * (attrs.widthMode === '50%' ? 0.5 : 1));
         bodyChildren.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
+            keepNext: true,
             spacing: { before: 140, after: 60 },
             children: [
               new ImageRun({
                 data: pngData.bytes,
+                altText: { title: caption, description: String(attrs.alt || caption), name: `Figure ${figureCounter}` },
                 transformation: {
-                  width: pngData.width,
-                  height: pngData.height,
+                  width,
+                  height: Math.round(width * pngData.height / pngData.width),
                 },
                 type: 'png',
               }),
@@ -812,6 +820,7 @@ export async function buildDocxBlob(
         tbl.stylePreset === 'booktabs' || tbl.stylePreset === 'grouped-ablation';
 
       const bodyRows = tbl.rows || [];
+      const cellFormat = tableCellFormat(visual, bodyRows, Boolean(tbl.highlightLastRow));
       const colCount = getHeaderColCount(tbl.headerRows || [], bodyRows);
       const { anchorMap: bodyAnchorMap, ownerMap: bodyOwnerMap } = buildBodyGridMap(
         bodyRows.length,
@@ -822,12 +831,9 @@ export async function buildDocxBlob(
       const docxRows: TableRow[] = [];
       (tbl.headerRows || []).forEach((hRow, rIdx) => {
         const isLastHeader = rIdx === (tbl.headerRows || []).length - 1;
-        const hShade =
-          visual.headerShade === 'accent'
-            ? { fill: '1E3A8A', type: ShadingType.CLEAR }
-            : visual.headerShade === 'subtle'
-              ? { fill: 'F2F2F2', type: ShadingType.CLEAR }
-              : undefined;
+        const hShade = visual.headerFill
+          ? { fill: visual.headerFill.slice(1), type: ShadingType.CLEAR }
+          : undefined;
         const hTextColor = visual.headerShade === 'accent' ? 'FFFFFF' : '000000';
 
         docxRows.push(
@@ -891,7 +897,6 @@ export async function buildDocxBlob(
 
       bodyRows.forEach((bRow, rIdx) => {
         const isLast = rIdx === bodyRows.length - 1;
-        const isHighlighted = Boolean(tbl.highlightLastRow && isLast);
         const rowCells: TableCell[] = [];
 
         bRow.forEach((val, cIdx) => {
@@ -920,11 +925,10 @@ export async function buildDocxBlob(
               ? autoAlign
               : resolveDocxAlignment(visual.cellAlign, autoAlign);
 
-          const cellShading = isHighlighted
-            ? { fill: 'EFF6FF', type: ShadingType.CLEAR }
-            : visual.stripedRows && rIdx % 2 === 1
-              ? { fill: 'F8FAFC', type: ShadingType.CLEAR }
-              : undefined;
+          const format = cellFormat(rIdx, cIdx);
+          const cellShading = format.backgroundColor
+            ? { fill: format.backgroundColor.slice(1), type: ShadingType.CLEAR }
+            : undefined;
 
           rowCells.push(
             new TableCell({
@@ -961,7 +965,7 @@ export async function buildDocxBlob(
                   children: [
                     new TextRun({
                       text: val,
-                      bold: isHighlighted,
+                      bold: Boolean(format.fontWeight),
                       font: fontName,
                       size: 16,
                       color: '000000',

@@ -57,6 +57,11 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
   };
 
   const isFullSpan = widthMode === 'full';
+  const isChart = Boolean(node.attrs.chart);
+  const editFigure = () => {
+    const currentPos = getPos();
+    if (!isViewMode && typeof currentPos === 'number') onEditFigure(currentPos, { ...node.attrs });
+  };
   const imgWidthClass =
     widthMode === '50%' ? 'w-1/2' : widthMode === 'full' ? 'w-[85%]' : 'w-full';
 
@@ -72,7 +77,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
       {/* Floating Toolbar when Figure is Selected */}
       {isSelected && (
         <div
-          className="no-print absolute -top-9 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap"
+          className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+6px)] z-20 flex items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap"
           onMouseDown={(e) => e.stopPropagation()}
         >
           <button
@@ -113,7 +118,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             </span>
           </button>
           <span className="w-px h-3.5 bg-slate-700 mx-0.5" />
-          <button
+          {!isChart && <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1"
@@ -121,21 +126,16 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             data-tooltip-pos="top"
           >
             <ImageIcon className="w-3 h-3" /> Replace
-          </button>
+          </button>}
           <button
             type="button"
-            onClick={() => {
-              const pos = typeof getPos === 'function' ? getPos() : 0;
-              if (typeof pos === 'number') {
-                onEditFigure(pos, { ...node.attrs });
-              }
-            }}
+            onClick={editFigure}
             className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1"
-            data-tooltip="Edit Caption & Settings"
+            data-tooltip={isChart ? 'Edit chart data and design' : 'Edit Caption & Settings'}
             data-shortcut={getShortcutLabel('editBlock')}
             data-tooltip-pos="top"
           >
-            <Edit3 className="w-3 h-3" /> Caption
+            <Edit3 className="w-3 h-3" /> {isChart ? 'Edit Chart' : 'Caption'}
           </button>
           <button
             type="button"
@@ -160,6 +160,9 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
       />
 
       <figure
+        onDoubleClick={editFigure}
+        data-chart-type={node.attrs.chart?.kind}
+        title={isChart && !isViewMode ? 'Double-click to edit chart data' : undefined}
         className={`flex flex-col items-center p-1.5 rounded transition-colors ${
           isViewMode
             ? ''
@@ -215,6 +218,18 @@ export const AcademicFigureNode = Node.create({
       caption: { default: '' },
       widthMode: { default: '100%' },
       alt: { default: 'Research figure' },
+      chart: {
+        default: null,
+        renderHTML: attrs => attrs.chart ? { 'data-chart': JSON.stringify(attrs.chart) } : {},
+        parseHTML: element => {
+          try {
+            const chart = JSON.parse(element.getAttribute('data-chart') || 'null');
+            return typeof chart?.data === 'string' ? chart : null;
+          } catch {
+            return null;
+          }
+        },
+      },
     };
   },
 

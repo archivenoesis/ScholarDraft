@@ -15,6 +15,12 @@
   </head>
   <body class="bg-slate-100 text-slate-900 antialiased">
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module">
+      if (import.meta.env?.MODE) {
+        import('./src/main.tsx');
+      } else {
+        import('./scripts/live-preview.js');
+      }
+    </script>
   </body>
 </html>

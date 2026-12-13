@@ -21,6 +21,7 @@ export interface PaperEditorContextValue {
   setSelectedBlockId: (id: string | null) => void;
   onEditFigure: (pos: number, attrs: Record<string, unknown>) => void;
   onEditTable: (pos: number, attrs: Record<string, unknown>) => void;
+  onChartTable: (pos: number) => void;
   onEditEquation: (pos: number, latex: string, isInline: boolean) => void;
   onOpenReferences: (highlightRefId?: string) => void;
 }
@@ -51,6 +52,7 @@ export function usePaperEditorContext(): PaperEditorContextValue {
       setSelectedBlockId: () => {},
       onEditFigure: () => {},
       onEditTable: () => {},
+      onChartTable: () => {},
       onEditEquation: () => {},
       onOpenReferences: () => {},
     };

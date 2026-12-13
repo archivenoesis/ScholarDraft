@@ -9,6 +9,10 @@ export type TableStylePreset =
   | 'full-grid'
   | 'striped'
   | 'minimal'
+  | 'navy-bands'
+  | 'teal-stub'
+  | 'ledger'
+  | 'heatmap'
   | 'grouped-ablation'
   | 'gap-matrix';
 
@@ -31,6 +35,17 @@ export interface TableMergeRegion {
 }
 
 export type FigureWidthMode = '50%' | '100%' | 'full';
+
+export type ChartKind = 'bar' | 'horizontal' | 'stacked' | 'line' | 'area' | 'scatter' | 'pie' | 'doughnut';
+
+export interface ChartSpec {
+  kind: ChartKind;
+  data: string;
+  xLabel: string;
+  yLabel: string;
+  palette: 'journal' | 'contrast' | 'mono';
+  series: number; // Zero-based value column, or -1 for all series.
+}
 
 export type TableSpanMode = 'column' | 'full';
 
@@ -100,6 +115,7 @@ export interface AcademicFigureData {
   caption: string;
   widthMode: FigureWidthMode;
   alt: string;
+  chart?: ChartSpec;
 }
 
 export interface OutlineItem {

@@ -187,6 +187,8 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     mo.observe(contentEl, { childList: true, subtree: true });
 
     let cancelled = false;
+    const onFontLoad = () => schedulePaginationPass(editor, metrics);
+    document.fonts?.addEventListener('loadingdone', onFontLoad);
     if (document.fonts && typeof document.fonts.ready?.then === 'function') {
       void document.fonts.ready.then(() => {
         if (!cancelled) {
@@ -204,6 +206,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
 
     return () => {
       cancelled = true;
+      document.fonts?.removeEventListener('loadingdone', onFontLoad);
       window.clearTimeout(postMountTimer);
       contentEl.removeEventListener('load', handleMediaLoad, true);
       contentEl.removeEventListener('error', handleMediaLoad, true);

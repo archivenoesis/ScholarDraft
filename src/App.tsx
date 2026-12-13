@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useEditor } from '@tiptap/react';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
-import Underline from '@tiptap/extension-underline';
 import Superscript from '@tiptap/extension-superscript';
 import Subscript from '@tiptap/extension-subscript';
 import TextAlign from '@tiptap/extension-text-align';
@@ -58,6 +57,7 @@ import {
 
 import { buildTemplateBundle } from './data/templates';
 import {
+  AcademicFigureData,
   AcademicTableData,
   CitationStyle,
   DocumentStats,
@@ -104,6 +104,7 @@ import {
 } from './utils/crashRecovery';
 
 const STORAGE_KEY = 'scholardraft_active_doc_v4';
+const ChartModal = React.lazy(() => import('./components/modals/ChartModal'));
 const LIBRARY_CLEARED_KEY = 'scholardraft_library_cleared_v1';
 const CUSTOM_TEMPLATE_KEY = 'scholardraft_custom_template_v1';
 
@@ -258,20 +259,15 @@ export default function App() {
     Record<number, RefPaginationPlan>
   >({});
   const [isExportingDocx, setIsExportingDocx] = useState<boolean>(false);
-  const [hasCustomTemplate, setHasCustomTemplate] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem(CUSTOM_TEMPLATE_KEY));
-  });
+  const [hasCustomTemplate, setHasCustomTemplate] = useState(() => Boolean(readCustomTemplateSafe()));
 
   // Modals state
   const [figureModal, setFigureModal] = useState<{
     open: boolean;
     editPos?: number;
-    initial?: {
-      src: string;
-      caption: string;
-      widthMode: FigureWidthMode;
-      alt: string;
-    };
+    chartMode?: boolean;
+    tablePos?: number;
+    initial?: Omit<AcademicFigureData, 'id'>;
   }>({ open: false });
 
   const [tableModal, setTableModal] = useState<{
@@ -294,7 +290,6 @@ export default function App() {
           levels: [1, 2, 3],
         },
       }),
-      Underline,
       Superscript,
       Subscript,
       TextAlign.configure({
@@ -691,7 +686,9 @@ export default function App() {
       setFigureModal({
         open: true,
         editPos: pos,
+        chartMode: Boolean(attrs.chart),
         initial: {
+          chart: attrs.chart as AcademicFigureData['chart'],
           src: String(attrs.src || ''),
           caption: String(attrs.caption || ''),
           widthMode: (attrs.widthMode || '100%') as FigureWidthMode,
@@ -828,32 +825,45 @@ export default function App() {
     reader.readAsDataURL(file);
   };
 
-  // Insert or Update Figure
-  const handleConfirmFigure = (data: {
-    src: string;
-    caption: string;
-    widthMode: FigureWidthMode;
-    alt: string;
-  }) => {
+  const handleChartTable = useCallback((tablePos: number) => {
+    setFigureModal({ open: true, chartMode: true, tablePos });
+  }, []);
+
+  // On opening a paper, ProseMirror can select the entire title block.
+  // Inserting at that selection would replace it, or another selected object.
+  const insertPaperBlock = (block: { type: string; attrs: Record<string, unknown> }, afterTable?: number) => {
+    if (!editor) return;
+    const { doc, selection } = editor.state;
+    const chain = editor.chain().focus();
+    if (afterTable !== undefined) {
+      const table = doc.nodeAt(afterTable);
+      if (table?.type.name === 'academicTable') {
+        chain.insertContentAt(afterTable + table.nodeSize, block).run();
+        return;
+      }
+    }
+    if (selection instanceof NodeSelection && selection.node.isBlock) {
+      const next = doc.nodeAt(selection.to);
+      const skipAbstract = selection.node.type.name === 'paperHeader' && next?.type.name === 'abstractBlock';
+      chain.insertContentAt(selection.to + (skipAbstract ? next.nodeSize : 0), block).run();
+    } else {
+      chain.insertContent(block).run();
+    }
+  };
+
+  const handleConfirmFigure = (data: Omit<AcademicFigureData, 'id'>) => {
     if (!editor) return;
     if (typeof figureModal.editPos === 'number') {
+      const figure = editor.state.doc.nodeAt(figureModal.editPos);
+      if (figure?.type.name !== 'academicFigure') return;
       const tr = editor.state.tr.setNodeMarkup(figureModal.editPos, undefined, {
         ...data,
-        id: `fig-${Date.now()}`,
+        id: figure.attrs.id || `fig-${Date.now()}`,
       });
       editor.view.dispatch(tr);
     } else {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
-          type: 'academicFigure',
-          attrs: {
-            id: `fig-${Date.now()}`,
-            ...data,
-          },
-        })
-        .run();
+      const figure = { type: 'academicFigure', attrs: { id: `fig-${Date.now()}`, ...data } };
+      insertPaperBlock(figure, figureModal.tablePos);
     }
   };
 
@@ -867,17 +877,7 @@ export default function App() {
       });
       editor.view.dispatch(tr);
     } else {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
-          type: 'academicTable',
-          attrs: {
-            id: `tbl-${Date.now()}`,
-            ...data,
-          },
-        })
-        .run();
+      insertPaperBlock({ type: 'academicTable', attrs: { id: `tbl-${Date.now()}`, ...data } });
     }
   };
 
@@ -1880,6 +1880,7 @@ export default function App() {
       setSelectedBlockId: handleSelectBlock,
       onEditFigure: handleEditFigureFromNode,
       onEditTable: handleEditTableFromNode,
+      onChartTable: handleChartTable,
       onEditEquation: handleEditEquationFromNode,
       onOpenReferences: handleOpenReferences,
     }),
@@ -1893,6 +1894,7 @@ export default function App() {
       handleSelectBlock,
       handleEditFigureFromNode,
       handleEditTableFromNode,
+      handleChartTable,
       handleEditEquationFromNode,
       handleOpenReferences,
     ]
@@ -2148,6 +2150,7 @@ export default function App() {
                 editor={editor}
                 templateId={templateId}
                 onInsertFigure={() => setFigureModal({ open: true })}
+                onInsertChart={() => setFigureModal({ open: true, chartMode: true })}
                 onInsertTable={() => setTableModal({ open: true })}
                 onInsertEquation={() => setEquationModal({ open: true })}
                 onOpenLatexImport={() => setLatexModalOpen(true)}
@@ -2233,8 +2236,19 @@ export default function App() {
             onSaveAndExit={() => void handleSaveAndExit()}
           />
 
+          {figureModal.open && figureModal.chartMode && (
+            <React.Suspense fallback={<div className="fixed inset-0 z-50 grid place-items-center bg-white/75">Loading chart editor…</div>}>
+              <ChartModal
+                initial={figureModal.initial}
+                table={figureModal.tablePos === undefined ? undefined :
+                  editor?.state.doc.nodeAt(figureModal.tablePos)?.attrs as AcademicTableData}
+                onClose={() => setFigureModal({ open: false })}
+                onConfirm={handleConfirmFigure}
+              />
+            </React.Suspense>
+          )}
           <FigureModal
-            isOpen={figureModal.open}
+            isOpen={figureModal.open && !figureModal.chartMode}
             nextFigureNumber={analysis.figureCount + 1}
             initialData={figureModal.initial}
             isEditing={typeof figureModal.editPos === 'number'}

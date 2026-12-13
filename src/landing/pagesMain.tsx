@@ -3,5 +3,5 @@ import '../index.css';
 import { LandingPage } from './LandingPage';
 
 createRoot(document.getElementById('root')!).render(
-  <LandingPage editorHref="./editor/" />
+  <LandingPage editorHref={import.meta.env.DEV ? './' : './editor/'} />
 );

@@ -18,6 +18,8 @@ import {
   getHeaderColCount,
   isNumericCellValue,
   resolveTableVisual,
+  TABLE_STYLE_LABELS,
+  tableCellFormat,
 } from '../../utils/tableHelpers';
 import { getShortcutLabel } from '../../utils/shortcuts';
 
@@ -36,42 +38,42 @@ type HeaderMode = 'single' | 'grouped' | 'none';
 const GRID_PICKER_ROWS = 8;
 const GRID_PICKER_COLS = 10;
 
-const STYLE_PRESETS: Array<{
-  id: TableStylePreset;
-  name: string;
-  subtitle: string;
-}> = [
-  {
-    id: 'booktabs',
-    name: 'Booktabs (3-Line)',
-    subtitle: 'Classic scientific top/bottom rules with header rule.',
-  },
-  {
-    id: 'full-grid',
-    name: 'Standard Grid',
-    subtitle: 'Crisp full cell borders and soft shaded header row.',
-  },
-  {
-    id: 'striped',
-    name: 'Striped Rows',
-    subtitle: 'Horizontal rules with alternating row tinting.',
-  },
-  {
-    id: 'minimal',
-    name: 'Minimal Clean',
-    subtitle: 'Borderless rows separated by clean spacing & header line.',
-  },
-  {
-    id: 'grouped-ablation',
-    name: 'Grouped Header',
-    subtitle: 'Two-tier merged column headers spanning subheads.',
-  },
-  {
-    id: 'gap-matrix',
-    name: 'Comparison Matrix',
-    subtitle: 'Interactive ✓ / ✗ cells with optional highlighted row.',
-  },
-];
+const STYLE_HINTS: Record<TableStylePreset, string> = {
+  booktabs: 'Three horizontal rules',
+  'full-grid': 'Borders around every cell',
+  striped: 'Alternating rows',
+  minimal: 'Open rows, no grid',
+  'navy-bands': 'Blue header and bands',
+  'teal-stub': 'Emphasize row labels',
+  ledger: 'Monochrome bands',
+  heatmap: 'Darker for higher values',
+  'grouped-ablation': 'Two levels of headings',
+  'gap-matrix': 'Compare with ✓ and ✗',
+};
+
+function StyleSample({ preset }: { preset: TableStylePreset }) {
+  const visual = resolveTableVisual({ stylePreset: preset });
+  const rows = [['', '1', '2'], ['', '2', '3'], ['', '3', '1']];
+  const cell = tableCellFormat(visual, rows, preset === 'gap-matrix');
+  const grid = visual.borders === 'all';
+  const ruled = visual.borders === 'booktabs';
+  return (
+    <span aria-hidden="true" className={`w-10 shrink-0 flex flex-col bg-white rounded-sm overflow-hidden ${ruled ? 'border-y border-slate-700' : 'border border-slate-300'}`}>
+      <span className="h-1.5 border-b border-slate-400 flex" style={{ background: visual.headerFill }}>
+        {preset === 'grouped-ablation' && <span className="w-1/2 border-r border-slate-400 bg-slate-200" />}
+      </span>
+      {rows.map((row, r) => (
+        <span key={r} className={`flex ${grid || visual.borders === 'horizontal' ? 'border-b last:border-0 border-slate-300' : ''}`}>
+          {row.map((_, c) => (
+            <span key={c} className={`flex-1 p-0.5 ${grid ? 'border-r last:border-0 border-slate-300' : ''}`} style={cell(r, c)}>
+              <span className={`block h-0.5 ${cell(r, c).fontWeight ? 'bg-slate-700' : 'bg-slate-400/70'}`} />
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 function buildGeneratedStructure(params: {
   colsCount: number;
@@ -265,6 +267,7 @@ export const TableModal: React.FC<TableModalProps> = ({
     setBorderStyle('default');
     setHeaderShade('default');
     setStripedRows(undefined);
+    if (stylePreset === 'gap-matrix') setHighlightLastRow(false);
     if (presetId === 'gap-matrix') {
       setHighlightLastRow(true);
       if (!isEditing && headerMode === 'none') setHeaderMode('single');
@@ -354,12 +357,11 @@ export const TableModal: React.FC<TableModalProps> = ({
   const previewCellBorderClass =
     visual.borders === 'all' ? 'border border-slate-300' : '';
 
-  const previewHeaderRowBg =
-    visual.headerShade === 'accent'
-      ? 'bg-blue-950 text-white'
-      : visual.headerShade === 'subtle'
-        ? 'bg-slate-100 text-slate-950'
-        : 'text-slate-950';
+  const previewHeaderRowBg = visual.headerShade === 'accent' ? 'text-white' : 'text-slate-950';
+  const displayRows = previewStructure.rows.map((row, r) => row.map((val, c) =>
+    val || (isEditing ? '—' : c === 0 ? `Item ${r + 1}` : ((r + 1) * 12 + c * 3.5).toFixed(1))
+  ));
+  const cellFormat = tableCellFormat(visual, displayRows, highlightLastRow);
 
   const activeDimsLabel = hoverDims
     ? `${hoverDims.r} × ${hoverDims.c}`
@@ -536,23 +538,23 @@ export const TableModal: React.FC<TableModalProps> = ({
                   Table Style Preset
                 </label>
                 <div className="grid grid-cols-2 gap-2">
-                  {STYLE_PRESETS.map((preset) => (
+                  {(Object.keys(STYLE_HINTS) as TableStylePreset[]).map((preset) => (
                     <button
-                      key={preset.id}
+                      key={preset}
                       type="button"
-                      onClick={() => handleSelectPreset(preset.id)}
-                      className={`text-left p-2 rounded-md border transition-colors ${
-                        stylePreset === preset.id
+                      aria-pressed={stylePreset === preset}
+                      onClick={() => handleSelectPreset(preset)}
+                      className={`flex items-center gap-2 text-left p-2 rounded-md border transition-colors ${
+                        stylePreset === preset
                           ? 'border-blue-900 bg-blue-50/70 ring-1 ring-blue-900'
                           : 'border-slate-200 hover:bg-slate-50'
                       }`}
                     >
-                      <div className="text-xs font-semibold text-slate-900">
-                        {preset.name}
-                      </div>
-                      <div className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-                        {preset.subtitle}
-                      </div>
+                      <StyleSample preset={preset} />
+                      <span>
+                        <span className="block text-xs font-semibold text-slate-900">{TABLE_STYLE_LABELS[preset]}</span>
+                        <span className="block text-[11px] text-slate-600 leading-snug">{STYLE_HINTS[preset]}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -797,6 +799,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                             <tr
                               key={rIdx}
                               className={`${previewHeaderRowBg} ${rowBorder}`}
+                              style={{ backgroundColor: visual.headerFill }}
                             >
                               {hRow.map((p, idx) => {
                                 const alignClass =
@@ -847,11 +850,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                             : visual.borders === 'horizontal' && !isLast
                               ? 'border-b border-slate-200'
                               : '';
-                        const rowBgClass = isHighlighted
-                          ? 'bg-blue-50/80 font-bold border-t border-slate-300'
-                          : visual.stripedRows && rIdx % 2 === 1
-                            ? 'bg-slate-50/90'
-                            : '';
+                        const rowBgClass = isHighlighted ? 'border-t border-slate-300' : '';
 
                         return (
                           <tr key={rIdx} className={`${rowBgClass} ${rowBorderClass}`}>
@@ -862,13 +861,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                                 return null;
                               }
 
-                              const displayVal =
-                                val ||
-                                (isEditing
-                                  ? '—'
-                                  : cIdx === 0
-                                    ? `Item ${rIdx + 1}`
-                                    : `${((rIdx + 1) * 12 + cIdx * 3.5).toFixed(1)}`);
+                              const displayVal = displayRows[rIdx][cIdx];
 
                               const isStatusSymbol =
                                 val.trim() === '✓' ||
@@ -897,12 +890,13 @@ export const TableModal: React.FC<TableModalProps> = ({
                               return (
                                 <td
                                   key={cIdx}
+                                  style={cellFormat(rIdx, cIdx)}
                                   colSpan={anchor?.colSpan || 1}
                                   rowSpan={anchor?.rowSpan || 1}
                                   className={`${
                                     visual.compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
                                   } ${previewCellBorderClass} ${alignClass} ${
-                                    !val && !isEditing ? 'text-slate-400' : 'text-slate-800'
+                                    !val && !isEditing ? 'text-slate-600' : 'text-slate-800'
                                   }`}
                                 >
                                   {displayVal}

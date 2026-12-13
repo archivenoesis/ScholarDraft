@@ -449,6 +449,11 @@
   box-shadow: none !important;
 }
 
+.paper-prose table {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
 .paper-view-mode .ProseMirror,
 .paper-view-mode [contenteditable],
 .paper-view-mode input,

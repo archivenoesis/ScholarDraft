@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { unzipSync } from 'fflate';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+
+test('charts, table styles and text formatting survive editing and export', async t => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1480, height: 900 } });
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://**/*', route => route.abort());
+  await page.goto(server.resolvedUrls.local[0] + '?template=ieee');
+  const editor = page.locator('.paper-prose');
+  const dialog = page.getByRole('dialog');
+  const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
+  const types = () => editor.evaluate(el => el.editor.getJSON().content.map(node => node.type));
+  const original = await types();
+
+  await button('Insert Chart').click();
+  const input = dialog.getByLabel('Chart data');
+  const canvas = dialog.locator('canvas');
+  for (const name of ['Column', 'Bar', 'Stacked', 'Line', 'Area', 'Scatter', 'Pie', 'Doughnut']) {
+    await button(name, dialog).click();
+    assert.ok(await canvas.evaluate(c => c.width === 2040 && c.toDataURL().length > 20000), name);
+  }
+  await input.fill('Group,Score\nA,-1\nB,2');
+  assert.match(await dialog.getByRole('alert').textContent(), /nonnegative/);
+  await button('Line', dialog).click();
+  await input.fill('Group,Score\nA,\nB,2');
+  assert.equal(await button('Insert Chart', dialog).isDisabled(), true);
+  const data = 'Time\tBaseline\tStudy\n1\t10\t11\n2\t15\t19';
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'measurements.tsv', mimeType: 'text/tab-separated-values', buffer: Buffer.from(data),
+  });
+  await dialog.getByLabel('Figure caption').fill('Measured response');
+  await dialog.getByLabel('Alternative text').fill('Both groups improved');
+  await button('Insert Chart', dialog).click();
+  const figure = editor.locator('figure[data-chart-type]');
+  await figure.waitFor();
+  assert.deepEqual(await types(), [...original.slice(0, 2), 'academicFigure', ...original.slice(2)]);
+
+  // Reopen from local storage without the new-template query string.
+  await page.waitForFunction(() => localStorage.getItem('scholardraft_active_doc_v4')?.includes('Measured response'));
+  await page.goto(server.resolvedUrls.local[0]);
+  await figure.dblclick();
+  assert.equal(await input.inputValue(), data);
+  await button('Scatter', dialog).click();
+  await button('Update Chart', dialog).click();
+  assert.equal(await figure.getAttribute('data-chart-type'), 'scatter');
+  await button('Insert Table').click();
+  await page.getByRole('button', { name: /Column Heatmap/ }).click();
+  await button('Insert Table', page.locator('form')).click();
+  assert.deepEqual((await types()).slice(0, 4), ['paperHeader', 'abstractBlock', 'academicFigure', 'academicTable']);
+
+  // Supply a numeric table including a quoted label and opposite trends.
+  await editor.evaluate(el => {
+    const doc = el.editor.getJSON();
+    const table = doc.content[3].attrs;
+    table.headerRows = [['Method', 'Score', 'Time'].map(text => ({ text, colSpan: 1, rowSpan: 1 }))];
+    table.rows = [['A, B', '30', '1'], ['C', '10', '3']];
+    el.editor.commands.setContent(doc);
+  });
+  const table = editor.locator('.node-academicTable').first();
+  const fill = (row, col) => table.locator('tbody tr').nth(row).locator('td').nth(col)
+    .evaluate(cell => getComputedStyle(cell).backgroundColor);
+  assert.equal(await fill(0, 1), await fill(1, 2));
+  assert.notEqual(await fill(0, 1), await fill(1, 1));
+  await table.locator('td input').first().click();
+  const style = table.getByLabel('Switch Table Style');
+  for (const preset of ['navy-bands', 'teal-stub', 'ledger', 'heatmap']) {
+    await style.selectOption(preset);
+    assert.equal(await style.inputValue(), preset);
+  }
+  await button('Chart this table', table).click();
+  assert.match(await input.inputValue(), /"A, B",30,1/);
+  await button('Insert Chart', dialog).click();
+  assert.deepEqual((await types()).slice(2, 5), ['academicFigure', 'academicTable', 'academicFigure']);
+
+  await editor.evaluate(el => {
+    const p = el.querySelector(':scope > p');
+    const from = el.editor.view.posAtDOM(p, 0);
+    el.editor.commands.setTextSelection({ from, to: from + 4 });
+  });
+  const fonts = page.getByLabel('Font Family', { exact: true });
+  assert.equal(await fonts.locator('option').count(), 12);
+  for (const family of ['EB Garamond', 'Libre Baskerville', 'STIX Two Text']) {
+    await fonts.selectOption({ label: family });
+    const loaded = await page.evaluate(async name => (await document.fonts.load('16px "' + name + '"')).length, family);
+    assert.ok(loaded > 0, family);
+  }
+  await page.getByLabel('Font Size', { exact: true }).selectOption('14pt');
+  await page.waitForFunction(() => localStorage.getItem('scholardraft_active_doc_v4')?.includes('14pt'));
+  const encoded = await page.evaluate(async () => {
+    const { buildDocxBlob } = await import('/src/utils/exporters.ts');
+    const state = JSON.parse(localStorage.getItem('scholardraft_active_doc_v4'));
+    const { blob } = await buildDocxBlob(state);
+    const reader = new FileReader();
+    return new Promise(resolve => {
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.readAsDataURL(blob);
+    });
+  });
+  const files = unzipSync(Buffer.from(encoded, 'base64'));
+  const xml = new TextDecoder().decode(files['word/document.xml']);
+  for (const fragment of ['STIX Two Text', '<w:sz w:val="28"', 'Both groups improved', '689FDE', 'F1F6FC']) {
+    assert.ok(xml.includes(fragment), 'Word export should contain ' + fragment);
+  }
+  assert.equal(Object.keys(files).filter(path => path.startsWith('word/media/') && path.endsWith('.png')).length, 2);
+  await button('View Paper').click();
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await figure.locator('img:visible').count(), 2);
+  assert.equal(await table.locator('table').evaluate(el => getComputedStyle(el).printColorAdjust), 'exact');
+
+  // The IEEE sample includes ± measurements. A chart placed after its table
+  // starts the next column on A4, where negative top offsets can wrap back.
+  await page.emulateMedia({ media: 'screen' });
+  await button('Edit Paper').click();
+  await page.locator('[data-tooltip="Switch Academic Paper Template"]').click();
+  await page.locator('div').filter({ hasText: /^IEEE \/ Engineering Conference/ })
+    .getByText('Sample Paper', { exact: true }).click();
+  await table.locator('td input').first().click();
+  await button('Chart this table', table).click();
+  await dialog.getByLabel('Value series').selectOption({ label: 'Latency (ms)' });
+  await button('Stacked', dialog).click();
+  assert.match(await dialog.getByRole('alert').textContent(), /error bars/);
+  await button('Bar', dialog).click();
+  await button('Insert Chart', dialog).click();
+  await figure.locator('img').evaluate(img => img.decode());
+  await page.waitForFunction(() => {
+    const storage = document.querySelector('.paper-prose').editor.storage.academicPagination;
+    return storage.timerId === null && storage.rafId === null && storage.alignId === null;
+  });
+  await figure.click();
+  const chartBox = await figure.boundingBox();
+  const editBox = await button('Edit Chart').boundingBox();
+  assert.ok(Math.abs(chartBox.y - editBox.y) < 50, 'Chart controls stay with the figure');
+  await button('Edit Chart').click();
+  assert.equal(await dialog.getByLabel('Value series').inputValue(), '0');
+  assert.match(await input.inputValue(), /24\.1 ± 1\.8/);
+  assert.deepEqual(errors, []);
+});

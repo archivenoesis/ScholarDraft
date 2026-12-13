@@ -6,6 +6,8 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    // A static preview may serve dist/ inside the workspace or a subdirectory.
+    base: './',
     plugins: [
       react(),
       tailwindcss(),

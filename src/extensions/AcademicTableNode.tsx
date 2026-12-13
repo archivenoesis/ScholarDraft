@@ -11,6 +11,7 @@ import {
   SplitSquareHorizontal,
   Trash2,
   SlidersHorizontal,
+  ChartColumn,
 } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import {
@@ -36,6 +37,7 @@ import {
   mergeBodyRange,
   mergeHeaderRange,
   resolveTableVisual,
+  tableCellFormat,
   sanitizeBodyMerges,
   splitBodyRange,
   splitHeaderRange,
@@ -61,6 +63,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     isViewMode,
     setSelectedBlockId,
     onEditTable,
+    onChartTable,
   } = usePaperEditorContext();
 
   const pos = typeof getPos === 'function' ? getPos() : 0;
@@ -184,6 +187,10 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         cellAlign,
       }),
     [stylePreset, borderStyle, headerShade, stripedRows, compact, cellAlign]
+  );
+  const cellFormat = useMemo(
+    () => tableCellFormat(visual, rows, highlightLastRow),
+    [visual, rows, highlightLastRow]
   );
 
   // Compute dynamic table number
@@ -633,12 +640,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
 
   const cellPadClass = visual.compact ? 'px-1 py-0.5' : 'px-1 py-1';
 
-  const headerShadeClass =
-    visual.headerShade === 'accent'
-      ? 'bg-blue-950 text-white'
-      : visual.headerShade === 'subtle'
-        ? 'bg-[#f2f2f2] text-slate-950'
-        : 'text-slate-950';
+  const headerShadeClass = visual.headerShade === 'accent' ? 'text-white' : 'text-slate-950';
 
   return (
     <NodeViewWrapper
@@ -667,7 +669,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       >
         {/* Floating Table Toolbar */}
         {showToolbar && (
-          <div className="no-print absolute -top-9 left-0 right-0 z-20 flex flex-wrap items-center justify-center">
+          <div className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+4px)] w-max max-w-[min(480px,85vw)] z-20 flex items-center justify-center">
             <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans max-w-[95vw]">
               <button
                 type="button"
@@ -823,6 +825,18 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               </button>
               <button
                 type="button"
+                className="px-1.5 py-0.5 rounded hover:bg-slate-700 inline-flex items-center gap-1"
+                onClick={() => {
+                  const tablePos = getPos();
+                  if (typeof tablePos === 'number') onChartTable(tablePos);
+                }}
+                data-tooltip="Create a chart from a copy of this table"
+                aria-label="Chart this table"
+              >
+                <ChartColumn className="w-3 h-3" /> Chart
+              </button>
+              <button
+                type="button"
                 onClick={() => deleteNode()}
                 className="px-1.5 py-0.5 rounded hover:bg-red-600 text-red-300 hover:text-white inline-flex items-center"
                 data-tooltip="Delete Table"
@@ -906,6 +920,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                     <tr
                       key={rIdx}
                       className={`${headerShadeClass} ${rowBorderClass}`}
+                      style={{ backgroundColor: visual.headerFill }}
                     >
                       {hRow.map((p) => {
                         const isSelectedCell = isCellInSelection(
@@ -1009,11 +1024,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                   <tr
                     key={rIdx}
                     className={`${
-                      isHighlightedProposed
-                        ? 'bg-blue-50/70 font-bold border-t border-slate-400'
-                        : visual.stripedRows && rIdx % 2 === 1
-                          ? 'bg-slate-50/80'
-                          : ''
+                      isHighlightedProposed ? 'border-t border-slate-400' : ''
                     } ${rowBorderClass}`}
                   >
                     {row.map((val, cIdx) => {
@@ -1061,6 +1072,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           colSpan={colSpan}
                           rowSpan={rowSpan}
                           data-cell-section="body"
+                          style={isSelectedCell ? undefined : cellFormat(rIdx, cIdx)}
                           data-cell-row={rIdx}
                           data-cell-col={cIdx}
                           data-cell-rspan={rowSpan}

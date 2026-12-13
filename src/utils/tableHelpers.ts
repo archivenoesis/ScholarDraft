@@ -26,6 +26,8 @@ export interface HeaderPlacement {
 }
 
 export interface ResolvedTableVisual {
+  preset: TableStylePreset;
+  headerFill?: string;
   borders: Exclude<TableBorderStyle, 'default'>;
   headerShade: Exclude<TableHeaderShade, 'default'>;
   stripedRows: boolean;
@@ -38,6 +40,10 @@ export const TABLE_STYLE_LABELS: Record<TableStylePreset, string> = {
   'full-grid': 'Standard Grid',
   striped: 'Striped Rows',
   minimal: 'Minimal Borderless',
+  'navy-bands': 'Navy Bands',
+  'teal-stub': 'Teal Key Column',
+  ledger: 'Ledger',
+  heatmap: 'Column Heatmap',
   'grouped-ablation': 'Grouped Header',
   'gap-matrix': 'Comparison Matrix',
 };
@@ -55,32 +61,81 @@ export function resolveTableVisual(
   let borders: Exclude<TableBorderStyle, 'default'> = 'booktabs';
   if (opts.borderStyle && opts.borderStyle !== 'default') {
     borders = opts.borderStyle;
-  } else if (preset === 'full-grid' || preset === 'gap-matrix') {
+  } else if (preset === 'full-grid' || preset === 'gap-matrix' || preset === 'heatmap') {
     borders = 'all';
-  } else if (preset === 'striped') {
+  } else if (preset === 'striped' || preset === 'teal-stub') {
     borders = 'horizontal';
-  } else if (preset === 'minimal') {
+  } else if (preset === 'minimal' || preset === 'navy-bands') {
     borders = 'none';
   }
 
   let headerShade: Exclude<TableHeaderShade, 'default'> = 'none';
   if (opts.headerShade && opts.headerShade !== 'default') {
     headerShade = opts.headerShade;
-  } else if (preset === 'full-grid' || preset === 'gap-matrix' || preset === 'striped') {
+  } else if (preset === 'navy-bands' || preset === 'teal-stub') {
+    headerShade = 'accent';
+  } else if (['full-grid', 'gap-matrix', 'striped', 'heatmap'].includes(preset)) {
     headerShade = 'subtle';
   }
 
   const stripedRows =
     typeof opts.stripedRows === 'boolean'
       ? opts.stripedRows
-      : preset === 'striped' || preset === 'gap-matrix';
+      : ['striped', 'gap-matrix', 'navy-bands', 'ledger'].includes(preset);
 
   return {
+    preset,
+    headerFill: headerShade === 'accent'
+      ? (preset === 'teal-stub' ? '#115E59' : '#1E3A8A')
+      : headerShade === 'subtle' ? '#F2F2F2' : undefined,
     borders,
     headerShade,
     stripedRows,
     compact: Boolean(opts.compact),
     cellAlign: opts.cellAlign || 'auto',
+  };
+}
+
+// Keep measurements in the displayed units, including percentage points.
+const measurement = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?(?:\s*(?:±|\+\/-)\s*((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?)?$/i;
+
+export function parseMeasurement(text: string) {
+  const match = measurement.exec(text.trim().replaceAll('−', '-'));
+  if (!match) return null;
+  const value = Number(match[1]);
+  const error = Number(match[3] ?? 0);
+  if (!Number.isFinite(value + error) || !Number.isFinite(value - error)) return null;
+  return { value, error, percent: Boolean(match[2] || match[4]) };
+}
+
+// Use the same fills in the design preview, editable paper and Word export.
+export function tableCellFormat(visual: ResolvedTableVisual, rows: string[][], highlightLast: boolean) {
+  const { preset, stripedRows } = visual;
+  const tones = ['#F1F6FC', '#DAE9F9', '#BAD7F3', '#90BDED', '#689FDE'];
+  const heat = new Map<string, string>();
+  if (preset === 'heatmap') {
+    // The first column identifies rows. Compare values only within each other
+    // column so metrics with different units never share a scale.
+    for (let c = 1; c < (rows[0]?.length ?? 0); c++) {
+      const values = rows.map(row => parseMeasurement(row[c] || '')?.value ?? NaN);
+      const finite = values.filter(Number.isFinite);
+      const min = Math.min(...finite);
+      const max = Math.max(...finite);
+      if (!(max > min)) continue;
+      values.forEach((n, r) => {
+        if (Number.isFinite(n)) {
+          heat.set(`${r},${c}`, tones[Math.round((n - min) / (max - min) * (tones.length - 1))]);
+        }
+      });
+    }
+  }
+  return (r: number, c: number) => {
+    const last = highlightLast && r === rows.length - 1;
+    const key = c === 0 && preset === 'teal-stub';
+    const stripe = preset === 'navy-bands' ? '#EAF1FC' : preset === 'ledger' ? '#EFEFEF' : '#F8FAFC';
+    const backgroundColor = last ? '#EFF6FF' : key ? '#DBF0EB' :
+      heat.get(`${r},${c}`) ?? (stripedRows && r % 2 ? stripe : undefined);
+    return { backgroundColor, fontWeight: last || key || (c === 0 && preset === 'ledger') ? 700 : undefined };
   };
 }
 
