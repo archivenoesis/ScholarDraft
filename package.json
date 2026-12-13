@@ -1,7 +1,7 @@
 {
   "name": "scholardraft",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "WYSIWYG academic research paper editor for desktop and web",
   "author": "ScholarDraft <support@scholardraft.app>",
   "main": "electron/main.cjs",

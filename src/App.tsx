@@ -2053,7 +2053,9 @@ export default function App() {
                       {updateStatus.state === 'available' &&
                         `ScholarDraft v${updateStatus.version} is available!`}
                       {updateStatus.state === 'not-available' &&
-                        `You are on the latest version (v${updateStatus.version || desktopVersion || '1.1.0'}).`}
+                        (updateStatus.version || desktopVersion
+                          ? `You are on the latest version (v${updateStatus.version || desktopVersion}).`
+                          : 'You are on the latest version.')}
                       {updateStatus.state === 'downloading' &&
                         `Downloading update... ${updateStatus.percent ?? 0}%`}
                       {updateStatus.state === 'downloaded' &&
