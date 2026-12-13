@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 jobs:
-  build_and_release:
+  build:
     name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -31,7 +31,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
         run: npm install
@@ -41,7 +40,6 @@ jobs:
 
       - name: Package desktop installers
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
           if [ "${{ runner.os }}" = "Windows" ]; then
@@ -53,17 +51,42 @@ jobs:
           fi
         shell: bash
 
-      - name: Upload installers to GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Collect release artifacts
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: ScholarDraft ${{ github.event.inputs.tag_name || github.ref_name }}
-          generate_release_notes: true
-          files: |
+          name: installers-${{ matrix.os }}
+          path: |
             release/*.exe
             release/*.dmg
             release/*.zip
             release/*.AppImage
             release/*.deb
+            release/*.tar.gz
+          if-no-files-found: error
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all OS installers
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Upload Windows, macOS & Linux installers to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          name: ScholarDraft ${{ inputs.tag_name || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            artifacts/*.exe
+            artifacts/*.dmg
+            artifacts/*.zip
+            artifacts/*.AppImage
+            artifacts/*.deb
+            artifacts/*.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

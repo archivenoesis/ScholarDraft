@@ -56,7 +56,7 @@ function inferGithubRepo(): string {
       return `${owner}/${repo}`;
     }
   }
-  return '';
+  return 'archivenoesis/ScholarDraft';
 }
 
 function formatBytes(bytes: number): string {
@@ -92,7 +92,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     fetch(`https://api.github.com/repos/${cleanRepo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then(async (res) => {
+        if (res.ok) return res.json();
+        const listRes = await fetch(
+          `https://api.github.com/repos/${cleanRepo}/releases?per_page=1`,
+          { headers: { Accept: 'application/vnd.github+json' } }
+        );
+        if (!listRes.ok) return null;
+        const arr = await listRes.json();
+        return Array.isArray(arr) && arr[0] ? arr[0] : null;
+      })
       .then((data) => {
         if (cancelled) return;
         if (data && data.tag_name && Array.isArray(data.assets)) {
@@ -129,9 +138,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       macDmgIntel: findAsset(
         (n) => n.endsWith('.dmg') && !n.includes('arm64')
       ),
-      macZip: findAsset((n) => n.endsWith('.zip') && n.includes('mac')),
+      macZip: findAsset(
+        (n) => n.endsWith('.zip') && (n.includes('mac') || n.includes('darwin'))
+      ),
       linuxAppImage: findAsset((n) => n.endsWith('.appimage')),
       linuxDeb: findAsset((n) => n.endsWith('.deb')),
+      linuxTarGz: findAsset((n) => n.endsWith('.tar.gz')),
     };
   }, [release]);
 
