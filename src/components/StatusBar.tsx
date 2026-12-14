@@ -2,8 +2,59 @@ import React from 'react';
 import { Check, CheckCircle2, ZoomIn, ZoomOut } from 'lucide-react';
 import { DocumentStats, TemplateId } from '../types/paper';
 import { getShortcutLabel } from '../utils/shortcuts';
+import { countWords } from '../utils/academicHelpers';
+import { WordDetails } from './WordDetails';
+
+// Native selection also covers the title, abstract and read-only paper view.
+function selectedPaperText() {
+  const field = document.activeElement;
+  if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+    if (!field.closest('.paper-prose')) return '';
+    return field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0);
+  }
+  const selection = document.getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return '';
+  const node = selection.getRangeAt(0).commonAncestorContainer;
+  const container = node instanceof Element ? node : node.parentElement;
+  return container?.closest('.paper-prose') ? selection.toString() : '';
+}
+
+export function SelectedWordCount() {
+  const [words, setWords] = React.useState(0);
+  React.useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        setWords(countWords(selectedPaperText()));
+      });
+    };
+    update();
+    document.addEventListener('selectionchange', update);
+    document.addEventListener('select', update);
+    document.addEventListener('focusin', update);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('selectionchange', update);
+      document.removeEventListener('select', update);
+      document.removeEventListener('focusin', update);
+    };
+  }, []);
+
+  if (!words) return null;
+  return (
+    <span role="status" className="whitespace-nowrap rounded bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-900 tabular-nums">
+      {words.toLocaleString()} {words === 1 ? 'word' : 'words'} selected
+    </span>
+  );
+}
 
 interface StatusBarProps {
+  countedText: string;
+  paragraphCount: number;
+  fileDirty: boolean;
+  fileName: string | null;
   stats: DocumentStats;
   zoom: number;
   lastSavedAt: string;
@@ -14,6 +65,7 @@ interface StatusBarProps {
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
+  countedText, paragraphCount, fileDirty, fileName,
   stats,
   zoom,
   lastSavedAt,
@@ -39,7 +91,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <span className="text-slate-300" aria-hidden="true">
           ·
         </span>
-        <span>Words: {stats.wordCount.toLocaleString()}</span>
+        <WordDetails total={stats.wordCount} text={countedText} paragraphs={paragraphCount} selection={selectedPaperText}/>
+        <SelectedWordCount />
         <span className="text-slate-300" aria-hidden="true">
           ·
         </span>
@@ -79,12 +132,11 @@ export const StatusBar: React.FC<StatusBarProps> = ({
 
       {/* Right: Auto-Saved Status & Zoom Slider (75% - 150%) */}
       <div className="flex items-center gap-4 shrink-0">
-        <div className="hidden sm:flex items-center gap-1 text-slate-500">
+        <div className="flex items-center gap-1 text-slate-500" title={`Local draft saved at ${savedTime}. ${fileName || 'Use Save to create a project file.'}`}>
           {hasActivePaper ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Auto-Saved · {savedTime}</span>
-            </>
+            fileDirty ? <span className="inline-flex items-center gap-1.5 font-medium text-amber-800">
+              <span className="w-2 h-2 bg-amber-500 rounded-full"/>{fileName ? 'Unsaved changes' : 'Draft only'}
+            </span> : <><Check className="w-3.5 h-3.5 text-emerald-700" /><span>File saved</span></>
           ) : (
             <span>Unsaved draft · Start typing to save</span>
           )}

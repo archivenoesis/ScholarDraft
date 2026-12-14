@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import logo from '../scholardraft.svg';
-import { Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Search, Trash2 } from 'lucide-react';
+import { Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Pin, Search, Trash2 } from 'lucide-react';
 import type { SavedPaperEntry } from '../utils/localLibrary';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
 
@@ -16,11 +16,25 @@ interface HomePageProps {
 }
 
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const pinKey = 'scholardraft_pinned_projects_v1';
 
 export function HomePage(props: HomePageProps) {
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<string | null>(null);
-  const papers = [...props.savedPapers].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  const [pins, setPins] = useState<string[]>(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(pinKey) || '[]');
+      return Array.isArray(ids) ? ids : [];
+    } catch { return []; }
+  });
+  const togglePin = (id: string) => {
+    const next = pins.includes(id) ? pins.filter(p => p !== id) : [...pins, id];
+    setPins(next);
+    try { localStorage.setItem(pinKey, JSON.stringify(next)); }
+    catch { window.alert('Pins are available for this session only. Local storage is unavailable.'); }
+  };
+  const papers = [...props.savedPapers].sort((a, b) =>
+    Number(pins.includes(b.id)) - Number(pins.includes(a.id)) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     .filter(p => [p.filename, p.title, p.templateId].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
@@ -78,6 +92,12 @@ export function HomePage(props: HomePageProps) {
                   </span>
                   <time dateTime={entry.updatedAt} className="hidden sm:block text-xs text-slate-500">{updated}</time>
                 </button>
+                <button type="button" aria-label={'Pin ' + name} aria-pressed={pins.includes(entry.id)}
+                  title={pins.includes(entry.id) ? 'Unpin project' : 'Pin to top'}
+                  onClick={() => togglePin(entry.id)}
+                  className="p-2 rounded-md text-slate-400 hover:bg-blue-100 hover:text-blue-900 aria-pressed:text-blue-900 aria-pressed:bg-blue-50">
+                  <Pin size={16} fill={pins.includes(entry.id) ? 'currentColor' : 'none'}/>
+                </button>
                 <button aria-label={'More options for ' + name} aria-expanded={menu === entry.id}
                   onClick={e => { e.stopPropagation(); setMenu(menu === entry.id ? null : entry.id); }}
                   className="p-2 rounded-md text-slate-500 hover:bg-slate-200"><MoreHorizontal size={18}/></button>
@@ -85,7 +105,10 @@ export function HomePage(props: HomePageProps) {
                   <button className="flex w-full items-center gap-2 p-2.5 rounded hover:bg-slate-100" onClick={() => props.onDownloadSavedPaper(entry)}><Download size={15}/> Download project</button>
                   <button className="flex w-full items-center gap-2 p-2.5 rounded hover:bg-slate-100" onClick={() => props.onDownloadSavedDocx(entry)}><FileText size={15}/> Export Word</button>
                   <button className="flex w-full items-center gap-2 p-2.5 rounded text-red-700 hover:bg-red-50" onClick={() => {
-                    if (window.confirm('Delete the local draft “' + name + '”? Files saved separately will be kept.')) props.onDeleteSavedPaper(entry.id);
+                    if (window.confirm('Delete the local draft “' + name + '”? Files saved separately will be kept.')) {
+                      if (pins.includes(entry.id)) togglePin(entry.id);
+                      props.onDeleteSavedPaper(entry.id);
+                    }
                   }}><Trash2 size={15}/> Delete local draft</button>
                 </div>}
               </div>;

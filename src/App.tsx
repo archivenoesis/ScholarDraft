@@ -4,8 +4,10 @@ import { rememberRemovedParts, type RemovedParts } from './components/PaperParts
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { ParagraphIndent } from './extensions/ParagraphIndent';
+import { FindText } from './extensions/FindText';
+import { FindBar } from './components/FindBar';
 import { SectionNumbering } from './extensions/SectionNumbering';
-import { getProjectLink, setProjectLink } from './utils/projectLinks';
+import { fileFingerprint, getProjectLink, setProjectLink } from './utils/projectLinks';
 import Superscript from '@tiptap/extension-superscript';
 import Subscript from '@tiptap/extension-subscript';
 import TextAlign from '@tiptap/extension-text-align';
@@ -31,7 +33,7 @@ import { TopBar } from './components/TopBar';
 import { RibbonToolbar } from './components/RibbonToolbar';
 import { PaperCanvas } from './components/PaperCanvas';
 import { RightSidebar } from './components/RightSidebar';
-import { StatusBar } from './components/StatusBar';
+import { SelectedWordCount, StatusBar } from './components/StatusBar';
 import { HomePage } from './components/HomePage';
 import { LandingPage } from './landing/LandingPage';
 import { FigureModal } from './components/modals/FigureModal';
@@ -227,7 +229,12 @@ export default function App() {
     useState<FileSystemFileHandle | null>(null);
   const [linkedDesktopPath, setLinkedDesktopPath] = useState<string | null>(null);
   const [linkedFileName, setLinkedFileName] = useState<string | null>(null);
+  const [savedFingerprint, setSavedFingerprint] = useState<string | null>(null);
+  const fileDirty = useMemo(() => !savedFingerprint || savedFingerprint !== fileFingerprint({
+    templateId, paperSize, citationStyle, filenameMeta, editorJson, references,
+  }), [savedFingerprint, templateId, paperSize, citationStyle, filenameMeta, editorJson, references]);
   const [isViewMode, setIsViewMode] = useState<boolean>(false);
+  const [findRequest, setFindRequest] = useState<{ replace: boolean } | null>(null);
   const isViewModeRef = useRef<boolean>(false);
   isViewModeRef.current = isViewMode;
   const isHome = !hasActivePaper;
@@ -236,6 +243,7 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('view') === 'overview';
   });
   const [projectDialog, setProjectDialog] = useState<'new' | 'recent' | null>(null);
+  useEffect(() => { setFindRequest(null); }, [activePaperId, isViewMode, showOverviewPage]);
   const localPapersOpen = Boolean(projectDialog);
   const projectInput = useRef<HTMLInputElement>(null);
   const activeIdRef = useRef(activePaperId);
@@ -296,6 +304,7 @@ export default function App() {
   const editor = useEditor({
     extensions: [
       ParagraphIndent,
+      FindText,
       SectionNumbering.configure({ template: () => templateRef.current }),
       StarterKit.configure({
         heading: {
@@ -994,6 +1003,7 @@ export default function App() {
     desktopPath?: string | null,
     existingId?: string,
     handle?: FileSystemFileHandle,
+    previousFingerprint?: string,
   ) => {
     if (!editor || editor.isDestroyed) return;
     try {
@@ -1016,6 +1026,9 @@ export default function App() {
     }
     const id = existingId ?? `paper-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const state = { ...parsed, references: normalizeReferenceIds(parsed.references), lastSavedAt: new Date().toISOString() };
+    state.editorJson = editor.schema.nodeFromJSON(state.editorJson).toJSON();
+    const fingerprint = existingId ? previousFingerprint : fileName ? fileFingerprint(state) : undefined;
+    setSavedFingerprint(fingerprint ?? null);
     const count = analyzeDocument(state.editorJson, state.references, state.templateId).wordCount;
     const library = upsertSavedPaper(id, state, count);
     setSavedPapers(library);
@@ -1028,7 +1041,7 @@ export default function App() {
     setLinkedDesktopPath(desktopPath ?? null);
     setLinkedFileName(fileName ?? null);
     if (!existingId && fileName && (handle || desktopPath)) {
-      void setProjectLink(id, { fileName, handle, desktopPath });
+      void setProjectLink(id, { fileName, handle, desktopPath, fingerprint });
     }
     setTemplateId(state.templateId);
     setPaperSize(state.paperSize);
@@ -1142,6 +1155,10 @@ export default function App() {
       if (!await writeHandleIfLinked(stateToSave, linkedFileHandle, linkedDesktopPath)) {
         throw new Error('The linked file could not be written.');
       }
+      if (linkedFileName) void setProjectLink(activePaperId, {
+        fileName: linkedFileName, handle: linkedFileHandle, desktopPath: linkedDesktopPath,
+        fingerprint: fileFingerprint(stateToSave),
+      });
     }
     triggerSaveFlash();
   }, [
@@ -1153,6 +1170,7 @@ export default function App() {
     filenameMeta,
     linkedDesktopPath,
     linkedFileHandle,
+    linkedFileName,
     paperSize,
     references,
     templateId,
@@ -1175,9 +1193,11 @@ export default function App() {
       setLinkedFileHandle(result.handle);
       setLinkedDesktopPath(result.desktopPath ?? null);
       setLinkedFileName(result.fileName);
+      const fingerprint = fileFingerprint(state);
+      setSavedFingerprint(fingerprint);
       if (result.handle || result.desktopPath) {
         void setProjectLink(activePaperId, {
-          fileName: result.fileName, handle: result.handle, desktopPath: result.desktopPath,
+          fileName: result.fileName, handle: result.handle, desktopPath: result.desktopPath, fingerprint,
         });
       } else if (forceDialog) {
         void setProjectLink(activePaperId);
@@ -1294,7 +1314,7 @@ export default function App() {
   const handleOpenSavedPaper = async (entry: SavedPaperEntry) => {
     const link = await getProjectLink(entry.id);
     if (activeIdRef.current !== activePaperId) return;
-    loadParsedPaperState(entry.docState, link?.fileName, link?.desktopPath, entry.id, link?.handle ?? undefined);
+    loadParsedPaperState(entry.docState, link?.fileName, link?.desktopPath, entry.id, link?.handle ?? undefined, link?.fingerprint);
   };
 
   const handleDeleteSavedPaper = (id: string) => {
@@ -1410,6 +1430,20 @@ export default function App() {
         figureModal.open ||
         tableModal.open ||
         equationModal.open;
+
+      if (!anyModalOpen && !showOverviewPage && !isHome && !isViewMode && !e.altKey && !e.shiftKey &&
+        (e.ctrlKey || e.metaKey) && (e.code === 'KeyF' || e.code === 'KeyH')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setFindRequest({ replace: e.code === 'KeyH' });
+        return;
+      }
+      if (!anyModalOpen && findRequest && e.key === 'Escape') {
+        e.preventDefault();
+        setFindRequest(null);
+        editor?.view.focus();
+        return;
+      }
 
       if (e.key === 'Escape') {
         if (latexModalOpen) {
@@ -1692,6 +1726,7 @@ export default function App() {
     window.addEventListener('keydown', onGlobalKeyDown, true);
     return () => window.removeEventListener('keydown', onGlobalKeyDown, true);
   }, [
+    findRequest,
     clearAllSelections,
     editor,
     equationModal.open,
@@ -1857,6 +1892,7 @@ export default function App() {
                 {TEMPLATE_METADATA[templateId].shortName} · {stats.pageCount}{' '}
                 {stats.pageCount === 1 ? 'page' : 'pages'}
               </span>
+              <SelectedWordCount key={activePaperId} />
 
               <span className="h-4 w-px bg-slate-200 mx-0.5" />
 
@@ -2035,7 +2071,7 @@ export default function App() {
                 sidebarOpen={sidebarOpen}
                 isExportingDocx={isExportingDocx}
                 hasCustomTemplate={hasCustomTemplate}
-                saveFlash={saveFlash}
+                saveFlash={saveFlash && !fileDirty}
                 onUpdateFilenameMeta={setFilenameMeta}
                 onSwitchTemplate={handleSwitchTemplate}
                 onSaveCustomTemplate={handleSaveCustomTemplate}
@@ -2062,6 +2098,8 @@ export default function App() {
 
               {/* Zone 2: Formatting Ribbon Toolbar */}
               <RibbonToolbar
+                key={activePaperId}
+                onFind={() => setFindRequest({ replace: true })}
                 removedParts={removedParts}
                 editor={editor}
                 templateId={templateId}
@@ -2072,6 +2110,10 @@ export default function App() {
                 onOpenLatexImport={() => setLatexModalOpen(true)}
                 onInsertCitation={() => handleOpenReferences()}
               />
+              {findRequest && editor && !editor.isDestroyed && <FindBar
+                editor={editor} template={templateId} request={findRequest}
+                close={() => { setFindRequest(null); editor.view.focus(); }}
+              />}
             </>
           )}
 
@@ -2117,6 +2159,11 @@ export default function App() {
           {/* Bottom Status Bar */}
           {!isViewMode && (
             <StatusBar
+              key={activePaperId}
+              countedText={analysis.countedText}
+              paragraphCount={analysis.paragraphCount}
+              fileDirty={fileDirty}
+              fileName={linkedFileName}
               stats={stats}
               zoom={zoom}
               lastSavedAt={lastSavedAt}

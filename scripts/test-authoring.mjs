@@ -309,3 +309,37 @@ test('Tab keeps focus on later pages and H2 indents can be cancelled or disabled
   assert.equal(await summary(), 48);
   assert.deepEqual(errors, []);
 });
+
+test('selected words update separately from the total in editing and reading views', async t => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1480, height: 900 } });
+  page.setDefaultTimeout(7000);
+  await page.route('https://**/*', route => route.abort());
+  await page.goto(server.resolvedUrls.local[0] + '?template=blank');
+  const editor = page.locator('.paper-prose');
+  const count = text => page.getByText(text, { exact: true }).waitFor();
+  await editor.evaluate(el => el.editor.commands.setContent('<p>One <strong>two</strong> three.</p><p>Four five.</p>'));
+  await editor.press('Control+Home');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  await count('1 word selected');
+  await page.keyboard.press('Shift+End');
+  await count('3 words selected');
+  await page.keyboard.press('Control+Shift+End');
+  await count('5 words selected');
+  await count('Words: 5');
+  await page.keyboard.press('ArrowRight');
+  await page.getByText('5 words selected', { exact: true }).waitFor({ state: 'hidden' });
+  await count('Words: 5');
+  await page.getByRole('button', { name: 'View Paper', exact: true }).click();
+  await editor.locator('p').last().selectText();
+  await count('2 words selected');
+  await page.goto(server.resolvedUrls.local[0] + '?template=ieee');
+  await page.getByRole('textbox', { name: 'Paper Title' }).selectText();
+  await count('2 words selected');
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+  await page.getByText('2 words selected', { exact: true }).waitFor({ state: 'hidden' });
+});

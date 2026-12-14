@@ -82,6 +82,13 @@
 .paper-sheet input::selection,
 .paper-sheet textarea::selection,
 .paper-sheet [contenteditable]::selection,
+@media screen {
+  .paper-prose .find-match { background: #fef08a; }
+  .paper-prose .find-current { background: #fdba74; outline: 1px solid #ea580c; }
+  .paper-prose .find-block { outline: 2px solid #ea580c; outline-offset: 2px; }
+  .paper-prose.format-painter, .paper-prose.format-painter * { cursor: crosshair; }
+}
+
 .paper-prose ::selection {
   background-color: rgba(59, 130, 246, 0.36);
   color: #0f172a;

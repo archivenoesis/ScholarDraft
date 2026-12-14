@@ -509,6 +509,8 @@ export function analyzeDocument(
 ): {
   outline: OutlineItem[];
   wordCount: number;
+  countedText: string;
+  paragraphCount: number;
   abstractWordCount: number;
   figureCount: number;
   tableCount: number;
@@ -524,6 +526,12 @@ export function analyzeDocument(
   let tablesWithTitle = 0;
   let equationCount = 0;
   const bodyTexts: string[] = [];
+  const counted: string[] = [];
+  let paragraphCount = 0;
+  const include = (text: string) => {
+    if (text.trim()) counted.push(text.trim());
+    bodyWords += countWords(text);
+  };
   let abstractText = '';
 
   const content = Array.isArray(editorJson?.content) ? editorJson.content : [];
@@ -533,8 +541,12 @@ export function analyzeDocument(
 
   const extractNodeText = (node: Record<string, unknown>): string => {
     if (typeof node.text === 'string') return node.text;
+    if (node.type === 'hardBreak') return '\n';
     if (!Array.isArray(node.content)) return '';
-    return node.content.map((c) => extractNodeText(c as Record<string, unknown>)).join(' ');
+    const inline = node.type === 'paragraph' || node.type === 'heading' || node.type === 'codeBlock';
+    const text = node.content.map((c) => extractNodeText(c as Record<string, unknown>)).join(inline ? '' : '\n');
+    if (node.type === 'paragraph' && text.trim()) paragraphCount++;
+    return text;
   };
 
   let cursorPos = 1;
@@ -546,7 +558,7 @@ export function analyzeDocument(
     if (type === 'paperHeader') {
       const data = attrs.data as PaperHeaderData | undefined;
       if (data) {
-        bodyWords += countWords(data.title || '');
+        include(data.title || '');
         if (!hasAbstractBlock && (data.abstract || data.structuredAbstract?.background)) {
           if (templateId === 'imrad') {
             const sa = data.structuredAbstract;
@@ -557,7 +569,7 @@ export function analyzeDocument(
             abstractText = data.abstract || '';
           }
           abstractWords = countWords(abstractText);
-          bodyWords += abstractWords;
+          include(abstractText);
           bodyTexts.push(abstractText);
         }
       }
@@ -573,7 +585,7 @@ export function analyzeDocument(
           abstractText = data.abstract || '';
         }
         abstractWords = countWords(abstractText);
-        bodyWords += abstractWords;
+        include(abstractText);
         bodyTexts.push(abstractText);
       }
     } else if (type === 'heading') {
@@ -587,18 +599,18 @@ export function analyzeDocument(
           pos: cursorPos,
         });
       }
-      bodyWords += countWords(text);
+      include(text);
       bodyTexts.push(text);
     } else if (type === 'academicFigure') {
       figureCount += 1;
       const cap = String(attrs.caption || '').trim();
       if (cap.length > 0) figuresWithCaption += 1;
-      bodyWords += countWords(cap);
+      include(cap);
     } else if (type === 'academicTable') {
       tableCount += 1;
       const title = String(attrs.title || '').trim();
       if (title.length > 0) tablesWithTitle += 1;
-      bodyWords += countWords(title);
+      include(title);
     } else if (type === 'academicEquation') {
       equationCount += 1;
     } else if (type === 'referencesBlock') {
@@ -611,7 +623,7 @@ export function analyzeDocument(
       });
     } else {
       const text = extractNodeText(node);
-      bodyWords += countWords(text);
+      include(text);
       bodyTexts.push(text);
     }
     cursorPos += 1;
@@ -678,6 +690,8 @@ export function analyzeDocument(
     return {
       outline,
       wordCount: bodyWords,
+      countedText: counted.join('\n'),
+      paragraphCount,
       abstractWordCount: abstractWords,
       figureCount,
       tableCount,
@@ -746,6 +760,8 @@ export function analyzeDocument(
   return {
     outline,
     wordCount: bodyWords,
+    countedText: counted.join('\n'),
+    paragraphCount,
     abstractWordCount: abstractWords,
     figureCount,
     tableCount,

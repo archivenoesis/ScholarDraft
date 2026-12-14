@@ -1,5 +1,6 @@
 import React from 'react';
 import { PaperPartsMenu, type RemovedParts } from './PaperPartsMenu';
+import { SelectionTools } from './SelectionTools';
 import { Editor, useEditorState } from '@tiptap/react';
 import {
   Bold,
@@ -31,6 +32,7 @@ import {
 } from '../utils/shortcuts';
 
 interface RibbonToolbarProps {
+  onFind: () => void;
   removedParts: RemovedParts;
   editor: Editor | null;
   templateId: TemplateId;
@@ -61,6 +63,7 @@ const FONT_SIZES = ['8pt', '9pt', '10pt', '10.5pt', '11pt', '11.5pt', '12pt', '1
 const DEFAULT_SIZE = { ieee: '10pt', imrad: '11.5pt', slr: '10.5pt', apa: '12pt', blank: '11pt' };
 
 export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
+  onFind,
   removedParts,
   editor,
   templateId,
@@ -129,6 +132,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
+          <SelectionTools editor={editor} onFind={onFind} onCite={onInsertCitation} />
         </div>
 
         {/* Font Family & Size */}
