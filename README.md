@@ -52,4 +52,4 @@ Use `npm run desktop:dev` for a live desktop preview. Run `npm run desktop:build
 | macOS Intel and Apple silicon | `npm run desktop:mac` | DMG and ZIP for each architecture |
 | Linux x64 | `npm run desktop:linux` | AppImage, DEB and tar.gz |
 
-Pushing `main` deploys the overview and web editor. Pushing `v1.4.0` builds all three desktop versions and publishes the installers through GitHub Actions. See the [release guide](RELEASE_GUIDE.md) for the preflight checks and commands. The optional [Deep model](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) has its own release.
+Pushing `main` deploys the overview and web editor. Pushing an app tag starts independent Windows, macOS and Linux releases. Each platform publishes its installers and update feed when ready. The [downloads page](https://archivenoesis.github.io/ScholarDraft/#downloads) shows the available version for each platform. See the [release guide](RELEASE_GUIDE.md) for checks and per-platform retries. The optional [Deep model](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) has its own release.

@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require('e
 const fs = require('fs');
 const path = require('path');
 const { enableSpelling } = require('./spelling.cjs');
+const platforms = require('./desktop-assets.json');
 
 const RELEASES_URL = 'https://github.com/archivenoesis/ScholarDraft/releases/latest';
 
@@ -69,7 +70,11 @@ function getAutoUpdater() {
         if (res.ok) {
           const data = await res.json();
           const tag = String(data?.tag_name || '').replace(/^v/i, '');
-          if (!data?.prerelease && /^\d+\.\d+\.\d+$/.test(tag) && compareSemver(tag, app.getVersion()) > 0) {
+          const platform = platforms[{ win32: 'windows', darwin: 'macos', linux: 'linux' }[process.platform]];
+          const uploaded = new Set(data.assets?.filter(a => a.state === 'uploaded' && a.size > 0).map(a => a.name));
+          // A newer tag may only have installers for other operating systems.
+          const ready = platform && Object.values(platform.files).every(names => names.some(n => uploaded.has(n)));
+          if (ready && !data.prerelease && /^\d+\.\d+\.\d+$/.test(tag) && compareSemver(tag, app.getVersion()) > 0) {
             sendUpdateStatus({
               state: 'error',
               message: `ScholarDraft v${tag} is released on GitHub (updater feed lists v${app.getVersion()}). Click Releases to download directly.`,

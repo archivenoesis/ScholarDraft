@@ -1,0 +1,26 @@
+{
+  "windows": {
+    "feed": "latest.yml",
+    "files": {
+      "winInstaller": ["ScholarDraft-Windows-x64.exe"],
+      "winPortable": ["ScholarDraft-Windows-Portable-x64.exe"]
+    }
+  },
+  "macos": {
+    "feed": "latest-mac.yml",
+    "files": {
+      "macDmgArm": ["ScholarDraft-macOS-arm64.dmg"],
+      "macDmgIntel": ["ScholarDraft-macOS-x64.dmg"],
+      "macZipArm": ["ScholarDraft-macOS-arm64.zip"],
+      "macZipIntel": ["ScholarDraft-macOS-x64.zip"]
+    }
+  },
+  "linux": {
+    "feed": "latest-linux.yml",
+    "files": {
+      "linuxAppImage": ["ScholarDraft-Linux-x86_64.AppImage", "ScholarDraft-Linux-x64.AppImage"],
+      "linuxDeb": ["ScholarDraft-Linux-amd64.deb", "ScholarDraft-Linux-x64.deb"],
+      "linuxTarGz": ["ScholarDraft-Linux-x64.tar.gz"]
+    }
+  }
+}

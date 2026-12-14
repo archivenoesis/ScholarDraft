@@ -1,0 +1,22 @@
+name: Release Linux
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Existing app tag to build
+        required: true
+        default: v1.4.0
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ inputs.tag_name || github.ref_name }}
+      platform: linux
+      runner: ubuntu-latest

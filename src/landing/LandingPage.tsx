@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { desktopDownloads, type Release } from './releases';
 import logo from '../scholardraft.svg';
 import {
   ArrowRight,
@@ -14,17 +15,6 @@ import { TemplateId } from '../types/paper';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
 
 type DetectedOS = 'windows' | 'macos' | 'linux';
-
-interface ReleaseAsset {
-  name: string;
-  browser_download_url: string;
-  size: number;
-}
-
-interface GithubReleaseInfo {
-  tag_name: string;
-  assets: ReleaseAsset[];
-}
 
 interface LandingPageProps {
   onOpenEditor?: (templateId?: TemplateId) => void;
@@ -69,78 +59,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [previewTemplate, setPreviewTemplate] = useState<TemplateId>('ieee');
   const [previewTab, setPreviewTab] = useState<'paper' | 'storage'>('paper');
   const repoSlug = useMemo(() => inferGithubRepo(), []);
-  const [release, setRelease] = useState<GithubReleaseInfo | null>(null);
+  const [releases, setReleases] = useState<Release[]>([]);
 
   useEffect(() => {
-    const cleanRepo = repoSlug.trim();
-    if (!cleanRepo || !cleanRepo.includes('/')) {
-      setRelease(null);
-      return;
-    }
-
-    let cancelled = false;
-    const isAppRelease = (entry: { tag_name?: string; prerelease?: boolean; draft?: boolean }) =>
-      !entry?.draft && !entry?.prerelease && /^v?\d+\.\d+\.\d+$/.test(entry?.tag_name ?? '');
-    fetch(`https://api.github.com/repos/${cleanRepo}/releases/latest`, {
+    const controller = new AbortController();
+    fetch(`https://api.github.com/repos/${repoSlug}/releases?per_page=30`, {
       headers: { Accept: 'application/vnd.github+json' },
+      signal: controller.signal,
     })
-      .then(async (res) => {
-        if (res.ok) {
-          const latest = await res.json();
-          if (isAppRelease(latest)) return latest;
-        }
-        const listRes = await fetch(
-          `https://api.github.com/repos/${cleanRepo}/releases?per_page=30`,
-          { headers: { Accept: 'application/vnd.github+json' } }
-        );
-        if (!listRes.ok) return null;
-        const arr = await listRes.json();
-        return Array.isArray(arr) ? arr.find(isAppRelease) ?? null : null;
-      })
-      .then((data) => {
-        if (cancelled) return;
-        if (data && data.tag_name && Array.isArray(data.assets)) {
-          setRelease(data as GithubReleaseInfo);
-        } else {
-          setRelease(null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRelease(null);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .then(res => res.ok ? res.json() : [])
+      .then(data => { if (Array.isArray(data)) setReleases(data); })
+      .catch(() => { /* The releases page remains available if the API is offline. */ });
+    return () => controller.abort();
   }, [repoSlug]);
 
-  const resolvedAssets = useMemo(() => {
-    const assets = release?.assets || [];
-    const findAsset = (pred: (name: string) => boolean) =>
-      assets.find((a) => pred(a.name.toLowerCase()));
-
-    return {
-      winInstaller: findAsset(
-        (n) => n.endsWith('.exe') && !n.includes('portable')
-      ),
-      winPortable: findAsset((n) => n.endsWith('.exe') && n.includes('portable')),
-      macDmgArm: findAsset((n) => n.endsWith('.dmg') && n.includes('arm64')),
-      macDmgIntel: findAsset(
-        (n) => n.endsWith('.dmg') && !n.includes('arm64')
-      ),
-      macZip: findAsset(
-        (n) => n.endsWith('.zip') && (n.includes('mac') || n.includes('darwin'))
-      ),
-      linuxAppImage: findAsset((n) => n.endsWith('.appimage')),
-      linuxDeb: findAsset((n) => n.endsWith('.deb')),
-      linuxTarGz: findAsset((n) => n.endsWith('.tar.gz')),
-    };
-  }, [release]);
+  const { files: resolvedAssets, versions } = useMemo(() => desktopDownloads(releases), [releases]);
 
   const releasesBaseUrl = repoSlug.trim()
-    ? `https://github.com/${repoSlug.trim()}/releases/latest`
+    ? `https://github.com/${repoSlug.trim()}/releases`
     : '#downloads';
 
   const primaryDownload = useMemo(() => {
@@ -149,8 +85,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return {
         label: 'Download for macOS (.dmg)',
         sub: asset
-          ? `${asset.name} · ${formatBytes(asset.size)}`
-          : 'Universal DMG · Apple Silicon & Intel',
+          ? `${versions[visitorOS]} · ${asset.name} · ${formatBytes(asset.size)}`
+          : 'Apple Silicon & Intel downloads',
         url: asset?.browser_download_url || releasesBaseUrl,
       };
     }
@@ -159,7 +95,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       return {
         label: 'Download for Linux (.AppImage)',
         sub: asset
-          ? `${asset.name} · ${formatBytes(asset.size)}`
+          ? `${versions[visitorOS]} · ${asset.name} · ${formatBytes(asset.size)}`
           : 'x64 AppImage & .deb packages',
         url: asset?.browser_download_url || releasesBaseUrl,
       };
@@ -168,11 +104,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     return {
       label: 'Download for Windows (.exe)',
       sub: asset
-        ? `${asset.name} · ${formatBytes(asset.size)}`
+        ? `${versions[visitorOS]} · ${asset.name} · ${formatBytes(asset.size)}`
         : 'Windows 10 & 11 x64 Installer & Portable',
       url: asset?.browser_download_url || releasesBaseUrl,
     };
-  }, [visitorOS, resolvedAssets, releasesBaseUrl]);
+  }, [visitorOS, resolvedAssets, releasesBaseUrl, versions]);
 
   const handleLaunchEditor = (tpl?: TemplateId) => {
     if (onOpenEditor) {
@@ -839,7 +775,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Download ScholarDraft Desktop
             </h2>
             <p className="text-xs text-slate-500 mt-1.5">
-              Desktop installers for Windows, macOS, and Linux — or open the web workspace directly.
+              Each platform shows its latest available version. You can also open the web editor.
             </p>
           </div>
 
@@ -860,6 +796,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </span>
                 </div>
                 <h3 className="text-lg font-bold text-slate-950">Windows</h3>
+                {versions.windows && <p className="text-xs font-semibold text-blue-900">Available for Windows · {versions.windows}</p>}
                 <p className="text-xs text-slate-600 leading-relaxed">
                   Includes desktop shortcut, Start Menu entry, and direct{' '}
                   <span className="font-mono-tabular">.scholardraft.json</span> file
@@ -909,6 +846,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </span>
                 </div>
                 <h3 className="text-lg font-bold text-slate-950">macOS</h3>
+                {versions.macos && <p className="text-xs font-semibold text-blue-900">Available for macOS · {versions.macos}</p>}
                 <p className="text-xs text-slate-600 leading-relaxed">
                   Native builds for both M-series (arm64) and Intel (x64) Macs with
                   Finder integration.
@@ -918,7 +856,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <a
                   href={
                     resolvedAssets.macDmgArm?.browser_download_url ||
-                    resolvedAssets.macDmgIntel?.browser_download_url ||
                     releasesBaseUrl
                   }
                   target={releasesBaseUrl.startsWith('http') ? '_blank' : undefined}
@@ -931,7 +868,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 <a
                   href={
                     resolvedAssets.macDmgIntel?.browser_download_url ||
-                    resolvedAssets.macZip?.browser_download_url ||
                     releasesBaseUrl
                   }
                   target={releasesBaseUrl.startsWith('http') ? '_blank' : undefined}
@@ -959,6 +895,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </span>
                 </div>
                 <h3 className="text-lg font-bold text-slate-950">Linux</h3>
+                {versions.linux && <p className="text-xs font-semibold text-blue-900">Available for Linux · {versions.linux}</p>}
                 <p className="text-xs text-slate-600 leading-relaxed">
                   Universal AppImage (runs on any distro without root) plus native
                   Debian/Ubuntu package.

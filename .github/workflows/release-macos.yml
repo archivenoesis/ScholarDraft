@@ -1,0 +1,26 @@
+name: Release macOS
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Existing app tag to build
+        required: true
+        default: v1.4.0
+      runner:
+        description: Mac host for both CPU architectures
+        type: choice
+        options: [macos-26-intel, macos-15-intel, macos-latest]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ inputs.tag_name || github.ref_name }}
+      platform: macos
+      runner: ${{ inputs.runner || 'macos-26-intel' }}
