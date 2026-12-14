@@ -19,13 +19,13 @@ export const ResearchHighlights=Extension.create({
   },
 });
 
-export function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:{signal:Signal}|null}[]) {
+export function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:{signal:Signal}|null}[],focus?:Section['ranges']) {
   if(editor.isDestroyed)return;
   const {doc,tr}=editor.state;
   const decorations:Decoration[]=[];
   for(const {result,ranges} of rows){
-    if(!result)continue;
-    const attrs={class:'research-'+result.signal};
+    if(!result&&ranges!==focus)continue;
+    const attrs={class:[result?'research-'+result.signal:'',ranges===focus?'research-focus':''].join(' ').trim()};
     for(const {from,to,block} of ranges){
       if(from>=to||to>doc.content.size)continue;
       decorations.push(block?Decoration.node(from,to,attrs):Decoration.inline(from,to,attrs));

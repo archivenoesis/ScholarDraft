@@ -1,22 +1,17 @@
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
-import {ArrowUpRight, Download, Highlighter} from 'lucide-react';
+import {ArrowUpRight, Download, FileDown, Highlighter} from 'lucide-react';
 import {unparse} from 'papaparse';
 import spec from '../research/deep-manifest.json';
 import type {Section} from '../research/sections';
 import {deepVersion,displayScore,signalFor,summarize, type Mode, type Measurement} from '../research/metrics';
 import {markSections} from '../extensions/ResearchHighlights';
-import {reviewBand,type Signals} from '../research/review';
+import {patterns,reviewBand,type Signals} from '../research/review';
+import {saveCheckReport} from '../research/reportPdf';
 import {version as comparisonVersion} from '../research/review-calibration.json';
 
 export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string; excerpt?:string};
-export type Review = {selected:boolean; pdf:boolean; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string};
-const patterns = {
-  direct:'Generated drafts',
-  edited:'AI-edited human writing',
-  rewritten:'Rewritten AI drafts',
-  ambiguous:'Overlapping patterns',
-};
+export type Review = {selected:boolean; pdf:boolean; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string};
 
 function PatternComparison({comparison}:{comparison:Signals}){
   const {match,family}=comparison;
@@ -63,6 +58,8 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
     'Coverage (%)':summary.coverage.toFixed(1),
+    'Checked words matching generated drafts (%)':summary.directShare.toFixed(1),
+    'Checked words matching rewritten AI drafts (%)':summary.rewrittenShare.toFixed(1),
     'Checked words in flagged sections (%)':summary.flaggedShare.toFixed(1),
     'Section agreement (%)':mode==='hybrid'?summary.agreement.toFixed(1):'',
     'Unit number':index+1,
@@ -161,9 +158,13 @@ function Details({result:r}:{result:Measurement}) {
 
 export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   const [mark,setMark]=useState(false);
+  const [focus,setFocus]=useState<Section['ranges']>();
   const [higherOnly,setHigherOnly]=useState(false);
   const [strict,setStrict]=useState(false);
   const [pattern,setPattern]=useState('');
+  const [includeText,setIncludeText]=useState(false);
+  const [exporting,setExporting]=useState(false);
+  const [exportError,setExportError]=useState('');
   const {mode,selected,pdf,paragraphs}=review;
   const unit=!paragraphs?'section':review.findings.some(f=>f.endParagraph)?'passage':'paragraph';
   const findings=React.useMemo(()=>review.findings.map(row=>{
@@ -174,6 +175,17 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   }),[review,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
   const summary=rows.length?summarize(rows,review.words):null;
+  const exportReport=async()=>{
+    setExportError('');
+    setExporting(true);
+    try{
+      await saveCheckReport({...review,findings},strict,includeText);
+    }catch{
+      setExportError('Could not save the report. Try a smaller selection or choose a different save location.');
+    }finally{
+      setExporting(false);
+    }
+  };
   const mixed=rows.filter(mixedEvidence).length;
   const filtered=findings.filter(({result})=>(!higherOnly||result?.signal==='higher')&&
     (!pattern||(pattern==='mixed'?result&&mixedEvidence(result):result?.comparison.match===pattern)));
@@ -181,17 +193,18 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
     id,label,n:rows.filter(r=>r.comparison.match===id).length,
   }));
   useEffect(()=>{
-    if(!mark||pdf)return;
-    markSections(editor,findings);
+    if(pdf||(!mark&&!focus))return;
+    markSections(editor,mark?findings:findings.filter(f=>f.ranges===focus),focus);
     return ()=>markSections(editor,[]);
-  },[editor,mark,findings,pdf]);
-  const jump=(pos:number)=>{
+  },[editor,mark,findings,pdf,focus]);
+  const jump=(pos:number,ranges:Section['ranges'])=>{
     if(editor.isDestroyed)return;
+    setFocus(focus===ranges?undefined:ranges);
+    if(focus===ranges)return;
     const element=editor.view.nodeDOM(pos);
     if(!(element instanceof HTMLElement))return;
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     element.scrollIntoView({behavior:reduced?'instant':'smooth',block:'center'});
-    if(!reduced)element.animate?.([{backgroundColor:'#fde68a'},{backgroundColor:'transparent'}],{duration:1400});
   };
   return <div className="space-y-2.5 tabular-nums">
     <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
@@ -213,6 +226,14 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         <div><dt className="text-blue-200">Prose coverage</dt><dd className="font-semibold">{percent(summary.coverage)}</dd></div>
         <div><dt className="text-blue-200">In flagged {unit}s</dt><dd className="font-semibold">{percent(summary.flaggedShare)}</dd></div>
       </dl>
+      <div className="mt-2 border-t border-white/20 pt-2 text-[11px]">
+        <p className="font-semibold">Writing patterns by checked word count</p>
+        <dl className="mt-1 space-y-1">
+          <div className="flex justify-between"><dt>AI-generated style</dt><dd>{percent(summary.directShare)}</dd></div>
+          <div className="flex justify-between"><dt>Paraphrased AI style</dt><dd>{percent(summary.rewrittenShare)}</dd></div>
+        </dl>
+        <p className="mt-1 text-blue-100">These shares count words in matching passages. They cannot establish the probability of AI use.</p>
+      </div>
       <p className="mt-2 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked. Scores measure similarity and cannot prove authorship.</p>
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
@@ -235,29 +256,44 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         <p>These comparisons can differ from the score. Wording alone cannot identify the author, model or editing history.</p>
       </div>
       <div className="flex gap-1.5 items-center text-[11px]">
-        {!pdf&&<button type="button" aria-pressed={mark} onClick={()=>setMark(!mark)}
+        {!pdf&&<button type="button" aria-pressed={mark} onClick={()=>{setFocus(undefined);setMark(!mark);}}
           className="flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 aria-pressed:bg-sky-100">
           <Highlighter size={12}/> Highlight {unit}s
         </button>}
         {summary.flagged>0&&<button type="button" aria-pressed={higherOnly} onClick={()=>{setPattern('');setHigherOnly(!higherOnly);}}
           className="rounded-md px-2 py-1.5 border border-slate-200 aria-pressed:bg-amber-100">Flagged only</button>}
       </div>
-      <button type="button" className="flex items-center gap-1 text-[11px] font-semibold text-blue-900 hover:underline"
+      {(pattern||higherOnly)&&<p className="text-[11px]">Showing {filtered.length} of {findings.length}. Totals, highlights and exports include all {unit}s.</p>}
+    </>}
+    <div className="space-y-2 rounded-lg border border-slate-200 px-2.5 py-2 text-[11px]">
+      <button type="button" disabled={exporting} onClick={exportReport}
+        className="w-full flex justify-center items-center gap-1.5 bg-blue-950 text-white font-semibold py-2 rounded-md disabled:opacity-60">
+        <FileDown size={14}/>{exporting?'Preparing PDF…':'Export detailed PDF'}
+      </button>
+      <label className="flex items-center gap-2 font-medium text-slate-900">
+        <input type="checkbox" checked={includeText} disabled={exporting}
+          onChange={event=>setIncludeText(event.target.checked)}/>Include headings and excerpts in PDF
+      </label>
+      <p>{includeText?'This PDF will include manuscript text and wording examples.':'The report includes all results and omits manuscript text.'}</p>
+      {exportError&&<p role="alert" className="text-amber-900">{exportError}</p>}
+      {summary&&<button type="button" className="flex items-center gap-1 font-semibold text-blue-900 hover:underline"
         title="All scores and writing metrics, without manuscript text" onClick={()=>exportScores({...review,findings},summary,strict)}>
         <Download size={12}/> Export scores (.csv)
-      </button>
-      {(pattern||higherOnly)&&<p className="text-[11px]">Showing {filtered.length} of {findings.length}. Totals, highlights and CSV include all {unit}s.</p>}
-    </>}
-    {filtered.map(({title,kind,pos,result,reason,paragraph,endParagraph,page,excerpt})=>{
+      </button>}
+    </div>
+    {focus&&<button type="button" className="font-semibold text-blue-900" onClick={()=>setFocus(undefined)}>Clear passage highlight</button>}
+    {filtered.map(({title,kind,pos,ranges,result,reason,paragraph,endParagraph,page,excerpt})=>{
       const [label,tone]=labels[result?.signal??'skipped'];
       const name=title+(paragraph?' · ¶'+paragraph:'')+(endParagraph?'–'+endParagraph:'');
+      const included=[...new Set(ranges.map(r=>r.subsection).filter(Boolean))];
       return <div className="border border-slate-200 rounded-lg p-2.5" key={pos+'-'+paragraph}>
-        <button type="button" disabled={pdf} aria-label={pdf?undefined:'Jump to '+name} className="block w-full text-left space-y-1.5 group disabled:cursor-default" onClick={()=>jump(pos)}>
+        <button type="button" disabled={pdf} aria-pressed={pdf?undefined:focus===ranges} aria-label={pdf?undefined:'Jump to '+name} className="block w-full text-left space-y-1.5 group disabled:cursor-default" onClick={()=>jump(pos,ranges)}>
           <span className="flex gap-1 items-center text-slate-900 font-semibold">
             <span className={'break-words min-w-0 '+(pdf?'':'group-hover:underline')}>{name}</span>{!pdf&&<ArrowUpRight size={12} className="shrink-0"/>}
             {result&&<span className="ml-auto whitespace-nowrap text-blue-950">{displayScore(result.value)}<span className="text-[10px] text-slate-500">/100</span></span>}
           </span>
           {page&&<span className="block text-[10px]">Starts on page {page}</span>}
+          {included.length>0&&<span className="block break-words text-[11px]">Includes {included.join(' · ')}</span>}
           {endParagraph&&<span className="block text-[11px]">These paragraphs share one score.</span>}
           <span className="flex items-center gap-1.5 text-[11px]">
             <span className={'rounded px-1.5 py-0.5 font-medium '+tone}>{label}</span>
@@ -265,7 +301,7 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
           </span>
           {result&&kind==='body'&&<span className="block text-[10px]">Exploratory · General prose</span>}
         </button>
-        {excerpt&&<details className="mt-1.5 text-[11px]">
+        {pdf&&excerpt&&<details className="mt-1.5 text-[11px]">
           <summary className="cursor-pointer text-blue-900 font-semibold">Read PDF {unit}</summary>
           <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>
         </details>}

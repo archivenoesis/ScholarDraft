@@ -631,18 +631,20 @@ ipcMain.handle(
 
 ipcMain.handle(
   'scholardraft:export-pdf',
-  async (_event, { suggestedName, pageSize }) => {
+  async (_event, { suggestedName, pageSize, reportBytes }) => {
     try {
       const docsDir = getScholarDocsDir();
+      const report = reportBytes == null ? null : Buffer.from(reportBytes);
+      if (report && report.subarray(0, 5).toString() !== '%PDF-') throw Error('Invalid report PDF');
       const result = await dialog.showSaveDialog(mainWindow, {
-        title: 'Export Manuscript PDF',
+        title: report ? 'Save AI Check Report' : 'Export Manuscript PDF',
         defaultPath: path.join(docsDir, suggestedName || 'Academic_Paper.pdf'),
         filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
       });
       if (result.canceled || !result.filePath) {
         return { cancelled: true };
       }
-      const pdfData = await mainWindow.webContents.printToPDF({
+      const pdfData = report ?? await mainWindow.webContents.printToPDF({
         printBackground: true,
         preferCSSPageSize: true,
         pageSize: pageSize === 'letter' ? 'Letter' : 'A4',

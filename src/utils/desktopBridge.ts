@@ -61,6 +61,7 @@ export interface ScholarDesktopAPI {
   exportPdf: (payload: {
     suggestedName: string;
     pageSize: 'a4' | 'letter';
+    reportBytes?: Uint8Array;
   }) => Promise<DesktopSaveResult>;
   openDocsFolder: () => Promise<string>;
   saveRecovery?: (payload: DesktopRecoverySnapshot) => Promise<{ ok: boolean; error?: string }>;

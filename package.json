@@ -1,7 +1,7 @@
 {
   "name": "scholardraft",
   "private": true,
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "WYSIWYG academic research paper editor for desktop and web",
   "author": "ScholarDraft <support@scholardraft.app>",
   "main": "electron/main.cjs",
@@ -39,6 +39,7 @@
     "research:adapt": "node --max-old-space-size=4000 --import tsx scripts/research/adapter-train.mjs",
     "research:prose": "node --max-old-space-size=4000 --import tsx scripts/research/prose-train.mjs",
     "research:review": "node --max-old-space-size=4096 --import tsx scripts/research/review-train.mjs",
+    "research:accuracy": "node --import tsx scripts/research/accuracy.mjs",
     "research:evaluate-deep": "node --import tsx scripts/research/adapter-report.mjs",
     "clean": "rm -rf dist dist-pages release server.js",
     "lint": "tsc --noEmit"
@@ -67,6 +68,7 @@
     "@types/katex": "^0.16.8",
     "@types/node": "^22.14.0",
     "@types/papaparse": "^5.5.2",
+    "@types/pdfmake": "0.3.6",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.1",
@@ -88,6 +90,7 @@
     "onnxruntime-web": "1.31.1",
     "papaparse": "^5.7.1",
     "pdfjs-dist": "5.7.284",
+    "pdfmake": "0.3.16",
     "playwright-core": "^1.66.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",

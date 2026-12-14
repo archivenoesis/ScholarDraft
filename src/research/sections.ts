@@ -11,7 +11,7 @@ export interface Section {
   paragraphPages?: number[];
   paragraph?: number;
   endParagraph?: number;
-  ranges: {from:number;to:number;block?:boolean}[];
+  ranges: {from:number;to:number;block?:boolean;list?:number;subsection?:string}[];
 }
 
 function combineShort(parts:Section[]):Section[] {
@@ -38,7 +38,8 @@ function combineShort(parts:Section[]):Section[] {
     const count=groupableWords(part.text);
     const before=parts[i-1]?.ranges[0], current=part.ranges[0];
     // A gap in editor positions can contain a heading or an excluded block.
-    if(!count || (before && current && current.from!==before.to+2)){
+    const siblings=before?.list!=null && before.list===current?.list && current.from===before.to+4;
+    if(!count || (before && current && current.from!==before.to+2 && !siblings)){
       flush();
       lastGroup=undefined;
     }
@@ -83,9 +84,8 @@ function kindFor(name: string): Kind {
   return 'body';
 }
 
-// Use document positions, not the paginated DOM. Include only top-level prose
-// and the visible abstract fields. Never read the header's duplicate abstract.
-export function sectionsOf(doc: Node, template: TemplateId, range?: { from: number; to: number }) {
+// Follow prose and list containers only. Tables, quotes and embedded blocks stay excluded.
+export function sectionsOf(doc: Node, template: TemplateId, range?: { from: number; to: number }, splitSubsections=false) {
   const sections: Section[] = [];
   const apa = template === 'apa';
   let kind: Kind = apa ? 'introduction' : 'body';
@@ -93,8 +93,20 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
   let paperTitle = '';
   let excluded = false;
   let current: Section | undefined;
-  doc.forEach((node, pos) => {
+  let parentTitle=title;
+  let subsection:string|undefined;
+  function visit(node:Node,pos:number,list?:number) {
     const type = node.type.name;
+    if(type==='orderedList'||type==='bulletList'){
+      node.forEach((item,offset)=>{
+        if(item.type.name!=='listItem')return;
+        item.forEach((child,inner)=>{
+          if(['paragraph','orderedList','bulletList'].includes(child.type.name))
+            visit(child,pos+2+offset+inner,pos);
+        });
+      });
+      return;
+    }
     if (type === 'paperHeader') {
       paperTitle = String(node.attrs.data?.title ?? '').trim().toLowerCase();
       return;
@@ -123,14 +135,21 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
     text = text.trim();
     if (!text) return;
     const name = headingName(text);
-    if (type === 'heading' || (text.length < 64 && standalone.test(name))) {
-      // Subsections contribute prose to the parent, even when short.
-      if (type === 'heading' && node.attrs.level > 2 && !backMatter.test(name)) return;
+    if (type === 'heading' || (list==null && text.length < 64 && standalone.test(name))) {
+      if (type === 'heading' && node.attrs.level > 2 && !backMatter.test(name)) {
+        if(splitSubsections){
+          current=undefined;
+          title=parentTitle+' / '+text;
+        }else subsection=text;
+        return;
+      }
+      subsection=undefined;
       current = undefined;
       excluded = backMatter.test(name);
       const repeatedTitle = apa && (text.toLowerCase() === paperTitle || text === 'Full Title of the Manuscript in Title Case');
       kind = repeatedTitle ? 'introduction' : kindFor(name);
       title = repeatedTitle ? 'Introduction' : name || text;
+      parentTitle=title;
       return;
     }
     if (excluded || /^(?:key\s*words|index terms)\s*[:—-]/i.test(text)) return;
@@ -150,7 +169,8 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
       current = { kind, title, text, pos, ranges:[] };
       sections.push(current);
     } else current.text += '\n' + text;
-    current.ranges.push({from:Math.max(pos+1,range?.from??0),to:Math.min(pos+node.nodeSize-1,range?.to??Infinity)});
-  });
+    current.ranges.push({from:Math.max(pos+1,range?.from??0),to:Math.min(pos+node.nodeSize-1,range?.to??Infinity),list,subsection});
+  }
+  doc.forEach((node,pos)=>visit(node,pos));
   return sections;
 }

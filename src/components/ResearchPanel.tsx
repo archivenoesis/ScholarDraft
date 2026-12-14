@@ -16,6 +16,14 @@ import { ResearchResults, type Review, type Finding } from './ResearchResults';
 import { validation, reserved, audit } from '../../docs/research/prose-evaluation.json';
 import { groups as reviewGroups } from '../../docs/research/review-evaluation.json';
 import { groups as externalGroups } from '../../docs/research/review-audit.json';
+import { academic, articles } from '../../docs/research/accuracy.json';
+
+const testGroups = [
+  ['AI research',academic.generated],
+  ['Human research',academic.human],
+  ['AI articles',articles.generated],
+  ['Human articles',articles.human],
+] as const;
 
 const comparisons = [
   ['Generated abstracts',validation.groups.generated],
@@ -56,6 +64,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
   const pdfFile = useRef<HTMLInputElement>(null);
   const [pdf,setPdf] = useState<PdfInput>();
   const [paragraphs,setParagraphs] = useState(false);
+  const [splitSubsections,setSplitSubsections] = useState(false);
   const [groupShort,setGroupShort] = useState(true);
   const checkingPdf = useRef(false);
   const lifetime = useRef(new AbortController());
@@ -220,7 +229,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
     try {
       const findings:Finding[]=[];
       let words=0;
-      const source=pdf?.sections??sectionsOf(doc,template,selected?selection:undefined);
+      const source=pdf?.sections??sectionsOf(doc,template,selected?selection:undefined,splitSubsections);
       const sections=paragraphs?paragraphsOf(source,groupShort):source;
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
@@ -244,10 +253,10 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
         const result=measure(text,section.kind,mode==='deep'?undefined:model,neural);
-        findings.push({...section,result,excerpt:pdf?text:undefined});
+        findings.push({...section,result,excerpt:pdf?text:text.slice(0,320)});
         await new Promise(resolve=>setTimeout(resolve,0));
       }
-      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,pdf:!!pdf,paragraphs,
+      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,pdf:!!pdf,paragraphs,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:previous?'v1':'v2'});
     }catch(e){
       if(!signal.aborted)setError(e instanceof Error ? e.message : 'Check failed. Try a smaller selection.');
@@ -301,6 +310,11 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
             className="rounded py-1 font-medium aria-pressed:bg-white aria-pressed:text-blue-950 aria-pressed:shadow-xs"
             aria-pressed={paragraphs===!!i} onClick={()=>{clearResults();setParagraphs(!!i);}}>{label}</button>)}
         </div>
+        {!pdf&&<label className="flex items-center gap-2 text-[11px] font-medium text-slate-900">
+          <input type="checkbox" disabled={!!busy} checked={splitSubsections}
+            onChange={e=>{clearResults();setSplitSubsections(e.target.checked);}}/>Show subsections separately
+        </label>}
+        {!pdf&&!paragraphs&&<p className="text-[11px]">Numbered and bulleted items count as prose. {splitSubsections?'Each subsection needs 80 words for its own score.':'Subsections share their parent score.'}</p>}
         {paragraphs&&<div className="text-[11px]">
           <label className="flex items-center gap-2 font-medium text-slate-900">
             <input type="checkbox" disabled={!!busy} checked={groupShort}
@@ -383,6 +397,17 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
       </details>
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Tests on published research</summary>
+        <h4 className="font-semibold text-slate-900">How often did each mode flag a passage?</h4>
+        <table className="w-full text-left tabular-nums">
+          <thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
+          <tbody>{testGroups.map(([label,group])=><tr key={label} className="border-t border-slate-100">
+            <th className="py-1 pr-1 font-normal">{label} ({group.n.toLocaleString()})</th>
+            {(['standard','deep','hybrid'] as const).map(key=><td key={key} className="pr-1">{(100*group[key].higher/group.n).toFixed(1)}%</td>)}
+          </tr>)}</tbody>
+        </table>
+        <p>These are higher-signal rates with stricter flags off. A flag on a human sample is a false alarm. Uncertain results stay in the sample count. These rates cannot tell you the chance that a particular paper was AI-written.</p>
+        <p>Research results pool three development sets of English passages. A separate TELL test used 200 articles, including humanized and paraphrased examples. Results can change sharply with a different writing style.</p>
+        <h4 className="font-semibold text-slate-900">Research by section</h4>
         <p>Higher signals with Standard v2 and Deep {deepVersion}. More flags on generated samples and fewer on originals are better.</p>
         <table className="w-full text-left tabular-nums"><thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
           <tbody>{comparisons.map(([label,t])=>
