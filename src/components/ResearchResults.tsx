@@ -4,11 +4,31 @@ import {ArrowUpRight, Download, Highlighter} from 'lucide-react';
 import {unparse} from 'papaparse';
 import spec from '../research/deep-manifest.json';
 import type {Section} from '../research/sections';
-import {deepVersion,displayScore, summarize, type Mode, type Measurement} from '../research/metrics';
+import {deepVersion,displayScore,signalFor,summarize, type Mode, type Measurement} from '../research/metrics';
 import {markSections} from '../extensions/ResearchHighlights';
+import {reviewBand,type Signals} from '../research/review';
+import {version as comparisonVersion} from '../research/review-calibration.json';
 
-export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string};
-export type Review = {selected:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string};
+export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string; excerpt?:string};
+export type Review = {selected:boolean; pdf:boolean; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string};
+const patterns = {
+  direct:'Generated drafts',
+  edited:'AI-edited human writing',
+  rewritten:'Rewritten AI drafts',
+  ambiguous:'Overlapping patterns',
+};
+
+function PatternComparison({comparison}:{comparison:Signals}){
+  const {match,family}=comparison;
+  return <div className="mt-2 rounded-md bg-slate-50 px-2 py-1.5 text-[11px]">
+    <h5 className="font-medium text-slate-500">Writing patterns · Experimental</h5>
+    <p className="font-semibold text-slate-900">{match?patterns[match]:'No clear match'}</p>
+    {family&&<p className="mt-1">Closest abstract examples · <strong>{family}</strong>. Other models can write similarly.</p>}
+    {match==='rewritten'&&<p>Similar to AI drafts rephrased by another model or a “humanizer”. Ordinary revisions can also match.</p>}
+    {match==='edited'&&<p>Similar to human text polished by AI. Editing history cannot be recovered from wording alone.</p>}
+    {match==='ambiguous'&&<p>Several comparisons were strong. There is no clear distinction.</p>}
+  </div>;
+}
 const labels = {
   higher: ['Higher signal','bg-amber-100 text-amber-900'],
   uncertain: ['Uncertain','bg-violet-100 text-violet-900'],
@@ -17,13 +37,22 @@ const labels = {
 };
 const percent=(x:number)=>x.toFixed(1)+'%';
 const signed=(n:number)=>(n>0?'+':'')+n.toFixed(1);
+const mixedEvidence=(r:Measurement)=>r.signal==='uncertain'&&signalFor(r.value)==='lower';
 
 // Only export fixed labels, model versions and measurements. Section titles,
 // evidence, filenames and repeated phrases can all contain manuscript text.
-function exportScores(review:Review, summary:ReturnType<typeof summarize>) {
+function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict:boolean) {
   const {mode,selected,findings,standardVersion}=review;
-  const rows=findings.map(({kind,result},index)=>({
-    Scope:selected?'Selection':'Paper',
+  const rows=findings.map(({kind,result,paragraph,endParagraph,page},index)=>({
+    Scope:review.pdf?'PDF':selected?'Selection':'Paper',
+    Unit:endParagraph?'Paragraph group':review.paragraphs?'Paragraph':'Section',
+    Paragraph:paragraph??'',
+    'Last paragraph':endParagraph??paragraph??'',
+    'Start page':page??'',
+    'Comparison version':comparisonVersion,
+    'Writing pattern comparison':result?.comparison.match?patterns[result.comparison.match]:'',
+    'Closest abstract examples':result?.comparison.family??'',
+    'Stricter flags':strict?'Yes':'No',
     Mode:mode,
     'Standard version':standardVersion??'',
     'Deep version':mode==='standard'?'':spec.version,
@@ -36,8 +65,10 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>) {
     'Coverage (%)':summary.coverage.toFixed(1),
     'Checked words in flagged sections (%)':summary.flaggedShare.toFixed(1),
     'Section agreement (%)':mode==='hybrid'?summary.agreement.toFixed(1):'',
-    Section:index+1,
+    'Unit number':index+1,
+    Section:review.paragraphs?'':index+1,
     Type:kind,
+    'Score band':result?signalFor(result.value):'skipped',
     Band:result?.signal??'skipped',
     'Checked words':result?.words??0,
     'Section signal (0-100)':result?displayScore(result.value):'',
@@ -131,15 +162,29 @@ function Details({result:r}:{result:Measurement}) {
 export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   const [mark,setMark]=useState(false);
   const [higherOnly,setHigherOnly]=useState(false);
-  const {findings,mode,selected}=review;
+  const [strict,setStrict]=useState(false);
+  const [pattern,setPattern]=useState('');
+  const {mode,selected,pdf,paragraphs}=review;
+  const unit=!paragraphs?'section':review.findings.some(f=>f.endParagraph)?'passage':'paragraph';
+  const findings=React.useMemo(()=>review.findings.map(row=>{
+    const result=row.result;
+    if(!result)return row;
+    const signal=reviewBand(result.signal,result.comparison,strict);
+    return signal===result.signal?row:{...row,result:{...result,signal}};
+  }),[review,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
   const summary=rows.length?summarize(rows,review.words):null;
-  const filtered=higherOnly?findings.filter(f=>f.result?.signal==='higher'):findings;
+  const mixed=rows.filter(mixedEvidence).length;
+  const filtered=findings.filter(({result})=>(!higherOnly||result?.signal==='higher')&&
+    (!pattern||(pattern==='mixed'?result&&mixedEvidence(result):result?.comparison.match===pattern)));
+  const counts=Object.entries(patterns).map(([id,label])=>({
+    id,label,n:rows.filter(r=>r.comparison.match===id).length,
+  }));
   useEffect(()=>{
-    if(!mark)return;
+    if(!mark||pdf)return;
     markSections(editor,findings);
     return ()=>markSections(editor,[]);
-  },[editor,mark,findings]);
+  },[editor,mark,findings,pdf]);
   const jump=(pos:number)=>{
     if(editor.isDestroyed)return;
     const element=editor.view.nodeDOM(pos);
@@ -151,7 +196,7 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   return <div className="space-y-2.5 tabular-nums">
     <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
       <div className="flex justify-between items-center">
-        <h4 className="font-semibold">{selected?'Selection':'Paper'} results</h4>
+        <h4 className="font-semibold">{pdf?'PDF':selected?'Selection':'Paper'} results</h4>
         <span className="text-blue-200 capitalize">{mode}</span>
       </div>
       {summary?<><div className="mt-2 flex items-baseline gap-1">
@@ -163,43 +208,72 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         {mode==='hybrid'&&<>
           <div><dt className="text-blue-200">Standard</dt><dd className="font-semibold">{displayScore(summary.standard)}/100</dd></div>
           <div><dt className="text-blue-200">Deep</dt><dd className="font-semibold">{displayScore(summary.deep)}/100</dd></div>
-          <div className="col-span-2 flex justify-between"><dt className="text-blue-200">Section agreement</dt><dd>{percent(summary.agreement)}</dd></div>
+          <div className="col-span-2 flex justify-between"><dt className="text-blue-200">{unit[0].toUpperCase()+unit.slice(1)} agreement</dt><dd>{percent(summary.agreement)}</dd></div>
         </>}
         <div><dt className="text-blue-200">Prose coverage</dt><dd className="font-semibold">{percent(summary.coverage)}</dd></div>
-        <div><dt className="text-blue-200">In flagged sections</dt><dd className="font-semibold">{percent(summary.flaggedShare)}</dd></div>
+        <div><dt className="text-blue-200">In flagged {unit}s</dt><dd className="font-semibold">{percent(summary.flaggedShare)}</dd></div>
       </dl>
       <p className="mt-2 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked. Scores measure similarity and cannot prove authorship.</p>
-      </>:<p className="mt-2">No eligible sections. Each needs at least 80 words of English prose.</p>}
+      </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
-      <p>{summary.flagged} of {rows.length} checked sections with higher signal. {summary.uncertain} uncertain · {findings.length-rows.length} skipped.</p>
+      <p>{summary.flagged} of {rows.length} checked {unit}s with higher signal. {summary.uncertain} uncertain · {findings.length-rows.length} skipped.</p>
+      <div className="rounded-md border border-slate-200 px-2.5 py-2 text-[11px]">
+        <label className="flex items-center gap-2 font-semibold text-slate-900">
+          <input type="checkbox" checked={strict} onChange={e=>{setStrict(e.target.checked);setHigherOnly(false);}}/>Stricter flags
+        </label>
+        <p className="mt-1">Treat high scores with weak supporting patterns as uncertain. Scores stay the same. This can miss generated text.</p>
+      </div>
+      <div className="space-y-1 text-[11px]">
+        <label className="block font-semibold text-slate-900" htmlFor="pattern-filter">Compare writing patterns</label>
+        <select className="w-full rounded-md border border-slate-200 bg-white p-1.5 text-slate-800" id="pattern-filter"
+          value={pattern} onChange={e=>{setPattern(e.target.value);setHigherOnly(false);}}>
+          <option value="">All {unit}s ({findings.length})</option>
+          {mixed>0&&<option value="mixed">Mixed evidence ({mixed})</option>}
+          {counts.map(({id,label,n})=><option key={id} value={id} disabled={!n}>{label} ({n})</option>)}
+        </select>
+        <p>These comparisons can differ from the score. Wording alone cannot identify the author, model or editing history.</p>
+      </div>
       <div className="flex gap-1.5 items-center text-[11px]">
-        <button type="button" aria-pressed={mark} onClick={()=>setMark(!mark)}
+        {!pdf&&<button type="button" aria-pressed={mark} onClick={()=>setMark(!mark)}
           className="flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 aria-pressed:bg-sky-100">
-          <Highlighter size={12}/> Highlight sections
-        </button>
-        {summary.flagged>0&&<button type="button" aria-pressed={higherOnly} onClick={()=>setHigherOnly(!higherOnly)}
+          <Highlighter size={12}/> Highlight {unit}s
+        </button>}
+        {summary.flagged>0&&<button type="button" aria-pressed={higherOnly} onClick={()=>{setPattern('');setHigherOnly(!higherOnly);}}
           className="rounded-md px-2 py-1.5 border border-slate-200 aria-pressed:bg-amber-100">Flagged only</button>}
       </div>
       <button type="button" className="flex items-center gap-1 text-[11px] font-semibold text-blue-900 hover:underline"
-        title="All section scores and writing metrics, without manuscript text" onClick={()=>exportScores(review,summary)}>
+        title="All scores and writing metrics, without manuscript text" onClick={()=>exportScores({...review,findings},summary,strict)}>
         <Download size={12}/> Export scores (.csv)
       </button>
+      {(pattern||higherOnly)&&<p className="text-[11px]">Showing {filtered.length} of {findings.length}. Totals, highlights and CSV include all {unit}s.</p>}
     </>}
-    {filtered.map(({title,kind,pos,result,reason})=>{
+    {filtered.map(({title,kind,pos,result,reason,paragraph,endParagraph,page,excerpt})=>{
       const [label,tone]=labels[result?.signal??'skipped'];
-      return <div className="border border-slate-200 rounded-lg p-2.5" key={pos}>
-        <button type="button" aria-label={'Jump to '+title} className="block w-full text-left space-y-1.5 group" onClick={()=>jump(pos)}>
+      const name=title+(paragraph?' · ¶'+paragraph:'')+(endParagraph?'–'+endParagraph:'');
+      return <div className="border border-slate-200 rounded-lg p-2.5" key={pos+'-'+paragraph}>
+        <button type="button" disabled={pdf} aria-label={pdf?undefined:'Jump to '+name} className="block w-full text-left space-y-1.5 group disabled:cursor-default" onClick={()=>jump(pos)}>
           <span className="flex gap-1 items-center text-slate-900 font-semibold">
-            <span className="break-words min-w-0 group-hover:underline">{title}</span><ArrowUpRight size={12} className="shrink-0"/>
+            <span className={'break-words min-w-0 '+(pdf?'':'group-hover:underline')}>{name}</span>{!pdf&&<ArrowUpRight size={12} className="shrink-0"/>}
             {result&&<span className="ml-auto whitespace-nowrap text-blue-950">{displayScore(result.value)}<span className="text-[10px] text-slate-500">/100</span></span>}
           </span>
+          {page&&<span className="block text-[10px]">Starts on page {page}</span>}
+          {endParagraph&&<span className="block text-[11px]">These paragraphs share one score.</span>}
           <span className="flex items-center gap-1.5 text-[11px]">
             <span className={'rounded px-1.5 py-0.5 font-medium '+tone}>{label}</span>
             {result?result.words+' words':reason}
           </span>
           {result&&kind==='body'&&<span className="block text-[10px]">Exploratory · General prose</span>}
         </button>
+        {excerpt&&<details className="mt-1.5 text-[11px]">
+          <summary className="cursor-pointer text-blue-900 font-semibold">Read PDF {unit}</summary>
+          <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>
+        </details>}
+        {strict&&result&&result.value>=75&&!result.comparison.support&&<p className="text-[11px]">Stricter flags · weak supporting patterns</p>}
+        {result&&mixedEvidence(result)&&<p className="mt-2 text-[11px] text-violet-900">
+          <strong>Mixed evidence.</strong> The score is low, but the wording closely resembles {result.comparison.match==='direct'?'generated drafts':'rewritten AI drafts'}. This passage is marked uncertain.
+        </p>}
+        {result&&<PatternComparison comparison={result.comparison}/>}
         {result&&<Details result={result}/>}
       </div>;
     })}

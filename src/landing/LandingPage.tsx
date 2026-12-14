@@ -819,10 +819,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Review English writing on your device
             </h3>
             <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
-              Check your paper or a selection with Standard, Deep, or Hybrid. See how
-              wording and passage patterns affect each score, then export the numbers
-              without including manuscript text. Models install separately and scans
-              run locally. Scores can be wrong and cannot establish authorship.
+              Check a paper, a selection or a searchable PDF by section or paragraph.
+              Compare wording with generated, AI-edited and rewritten examples.
+              Models install separately and scans run locally. Scores can be wrong
+              and cannot establish authorship or identify which tools a writer used.
             </p>
           </div>
         </div>

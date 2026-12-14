@@ -24,7 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # Build both Mac targets on Intel to avoid the Apple silicon runner queue.
+        os: [windows-latest, macos-15-intel, ubuntu-latest]
 
     steps:
       - name: Checkout repository

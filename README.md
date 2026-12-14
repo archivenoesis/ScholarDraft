@@ -25,6 +25,10 @@ Open **AI Check** in the editor's right sidebar. Models are optional. Choose a m
 
 Choose **Check paper** or select body text and choose **Check selection**. Expand **Why this score?** for wording consistency, repeated phrases and other measurements. Jump to a section, highlight results temporarily, or **Export scores (.csv)** without including manuscript text. **Remove model** and **Remove Deep** delete the respective local copies.
 
+**Import PDF** reads selectable text locally without replacing your paper. Review **Preview extracted text** for column order and spacing, then choose **Check PDF**. Scanned pages need OCR first. **Remove PDF** or close the panel to discard the text. Switch between **Sections** and **Paragraphs** for any source. Adjacent short paragraphs in the same section can share one score to reach 80 English words.
+
+Experimental comparisons show similarities to generated drafts, AI-polished human writing and rewritten AI text. Some abstracts also show the closest generator examples. A low score with a strong match to generated or rewritten drafts appears as uncertain under **Mixed evidence**. Turn on **Stricter flags** to also treat unsupported high scores as uncertain. Neither rule changes the numbers. See [comparison results and limitations](docs/research/review.md). These signals cannot recover a passage’s editing history.
+
 This experimental English checker runs locally on demand. Its 0–100 score measures similarity to generated examples. Human writing can trigger high scores, and generated writing can go undetected. See [mode comparison and offline setup](docs/research/deep.md) and [Standard results with original article links](docs/research/comparison.md). AI Check is available starting with ScholarDraft 1.4.0.
 
 ## Charts, tables and fonts

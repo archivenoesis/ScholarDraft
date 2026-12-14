@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { Download, FileUp, LockKeyhole, ScanText, Trash2 } from 'lucide-react';
+import { Download, FileText, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
 import type { TemplateId } from '../types/paper';
 import { getModelBytes, modelStorage, verifyModel, MODEL_BYTES, MODEL_FILE } from '../research/install';
 import { MIN_WORDS, featuresFor, tokenCount, skippedReason, type Model } from '../research/scoring';
-import { sectionsOf } from '../research/sections';
+import { paragraphsOf, sectionsOf } from '../research/sections';
+import type { PdfInput } from '../research/pdfText';
 import { totals } from '../../docs/research/comparison.json';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
@@ -13,6 +14,8 @@ import spec from '../research/deep-manifest.json';
 import { deepVersion, measure, type Mode } from '../research/metrics';
 import { ResearchResults, type Review, type Finding } from './ResearchResults';
 import { validation, reserved, audit } from '../../docs/research/prose-evaluation.json';
+import { groups as reviewGroups } from '../../docs/research/review-evaluation.json';
+import { groups as externalGroups } from '../../docs/research/review-audit.json';
 
 const comparisons = [
   ['Generated abstracts',validation.groups.generated],
@@ -50,6 +53,11 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
   const [stale, setStale] = useState(false);
   const [hasSelection, setHasSelection] = useState(bodySelected(editor));
   const file = useRef<HTMLInputElement>(null);
+  const pdfFile = useRef<HTMLInputElement>(null);
+  const [pdf,setPdf] = useState<PdfInput>();
+  const [paragraphs,setParagraphs] = useState(false);
+  const [groupShort,setGroupShort] = useState(true);
+  const checkingPdf = useRef(false);
   const lifetime = useRef(new AbortController());
   const scan = useRef(0);
 
@@ -61,7 +69,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
       .catch(()=>{if(!signal.aborted)setDeepError('Enable local storage to use Deep Check.');});
     const updateSelection = () => setHasSelection(bodySelected(editor));
     const invalidate = ({ transaction }: { transaction: { docChanged: boolean } }) => {
-      if (!transaction.docChanged || scan.current === 0) return;
+      if (!transaction.docChanged || scan.current === 0 || checkingPdf.current) return;
       job.current?.abort();
       scan.current++;
       setReview(undefined);
@@ -133,12 +141,35 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
     }
   };
 
-  const changeMode=(value:Mode)=>{
+  const clearResults=()=>{
     scan.current=0;
     setStale(false);
     setError('');
-    setMode(value);
     setReview(undefined);
+  };
+
+  const changeMode=(value:Mode)=>{
+    clearResults();
+    setMode(value);
+  };
+
+  const importPdf=async(input:File)=>{
+    if(busy)return;
+    const controller=new AbortController();
+    job.current=controller;
+    clearResults();
+    setWorking(true);
+    setBusy('Opening PDF on this device…');
+    try {
+      const {readPdf}=await import('../research/pdf');
+      controller.signal.throwIfAborted();
+      const document=await readPdf(input,controller.signal,setBusy);
+      if(!controller.signal.aborted)setPdf(document);
+    } catch(e) {
+      if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Could not open this PDF.');
+    } finally {
+      if(job.current===controller){job.current=null;setBusy('');setWorking(false);}
+    }
   };
 
   const manageDeep=async (action:'download'|'remove'|File)=>{
@@ -178,6 +209,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
     job.current=controller;
     const {signal}=controller;
     const id=++scan.current;
+    checkingPdf.current=!!pdf;
     const {doc,selection}=editor.state;
     setWorking(true);
     setBusy('Preparing sections…');
@@ -188,7 +220,8 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
     try {
       const findings:Finding[]=[];
       let words=0;
-      const sections=sectionsOf(doc,template,selected?selection:undefined);
+      const source=pdf?.sections??sectionsOf(doc,template,selected?selection:undefined);
+      const sections=paragraphs?paragraphsOf(source,groupShort):source;
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
         const sample=featuresFor(text);
@@ -206,15 +239,15 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
           }
           engine=await startDeep(bytes,signal);
         }
-        const status='Section '+(i+1)+' of '+sections.length;
+        const status=(paragraphs?'Passage ':'Section ')+(i+1)+' of '+sections.length;
         setBusy(status);
         const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
         const result=measure(text,section.kind,mode==='deep'?undefined:model,neural);
-        findings.push({...section,result});
+        findings.push({...section,result,excerpt:pdf?text:undefined});
         await new Promise(resolve=>setTimeout(resolve,0));
       }
-      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,
+      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,pdf:!!pdf,paragraphs,
         standardVersion:mode==='deep'?undefined:previous?'v1':'v2'});
     }catch(e){
       if(!signal.aborted)setError(e instanceof Error ? e.message : 'Check failed. Try a smaller selection.');
@@ -236,6 +269,47 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         {!review && <p>Compare English prose with patterns learned from human and AI-generated research writing.</p>}
       </div>
 
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+        <input hidden type="file" ref={pdfFile} accept=".pdf,application/pdf" aria-label="PDF to check"
+          onChange={event=>{
+            const input=event.target.files?.[0];
+            event.target.value='';
+            if(input)void importPdf(input);
+          }}/>
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-semibold text-slate-900">{pdf?'Imported PDF':'Editor text'}</span>
+          {pdf?<button type="button" disabled={!!busy} className="flex items-center gap-1 text-blue-900 disabled:opacity-50"
+            onClick={()=>{clearResults();setPdf(undefined);}}><X size={13}/>Remove PDF</button>:
+            <button type="button" disabled={!!busy} className="flex items-center gap-1 font-semibold text-blue-900 disabled:opacity-50"
+              onClick={()=>pdfFile.current?.click()}><FileText size={14}/>Import PDF</button>}
+        </div>
+        {pdf&&<div className="space-y-1.5 text-[11px]">
+          <p className="break-all font-medium text-slate-800">{pdf.name}</p>
+          <p>{pdf.pages} {pdf.pages===1?'page':'pages'} · {pdf.words.toLocaleString()} words extracted</p>
+          {pdf.empty>0&&<p className="text-amber-900">{pdf.empty} pages without text. Run OCR to include scanned pages.</p>}
+          <details>
+            <summary className="cursor-pointer text-blue-900 font-semibold">Preview extracted text</summary>
+            <div className="mt-1 max-h-48 overflow-auto bg-white border rounded p-2 space-y-2">
+              {pdf.sections.map(s=><div key={s.pos}><strong>p. {s.page} · {s.title}</strong>
+                <p className="whitespace-pre-wrap break-words">{s.text}</p></div>)}
+            </div>
+          </details>
+          <p>Check column order and spacing. Your open paper stays unchanged.</p>
+        </div>}
+        <div role="group" aria-label="Check by" className="grid grid-cols-2 rounded-md border border-slate-200 p-0.5 gap-1 text-[11px]">
+          {['Sections','Paragraphs'].map((label,i)=><button type="button" key={label} disabled={!!busy}
+            className="rounded py-1 font-medium aria-pressed:bg-white aria-pressed:text-blue-950 aria-pressed:shadow-xs"
+            aria-pressed={paragraphs===!!i} onClick={()=>{clearResults();setParagraphs(!!i);}}>{label}</button>)}
+        </div>
+        {paragraphs&&<div className="text-[11px]">
+          <label className="flex items-center gap-2 font-medium text-slate-900">
+            <input type="checkbox" disabled={!!busy} checked={groupShort}
+              onChange={e=>{clearResults();setGroupShort(e.target.checked);}}/>Combine adjacent short paragraphs
+          </label>
+          <p className="mt-1">{groupShort?'Short paragraphs in the same section can share one score. Each passage':'Each paragraph'} needs at least {MIN_WORDS} English words.</p>
+        </div>}
+      </div>
+
       <div className="grid grid-cols-3 rounded-lg bg-slate-100 p-1 gap-0.5 text-[11px] font-semibold">
         {(['standard','deep','hybrid'] as const).map(item=>
           <button type="button" key={item} onClick={()=>changeMode(item)} aria-pressed={mode===item} disabled={!!busy}
@@ -248,7 +322,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         <p>{mode==='standard'?'Fast statistical check using wording and sentence patterns.':
           mode==='deep'?'Checks short passages with a neural model and weighs wording across the section. Uses your CPU and may take longer.':
           'Combines Standard and Deep equally. Compare both scores and see where they agree.'}</p>
-        <p className="text-[11px] mt-1">Your paper stays on this device. Editing or leaving this panel clears results.</p>
+        <p className="text-[11px] mt-1">Checks stay on this device. Closing this panel clears results and imported text.</p>
       </div>}
 
       {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}
@@ -279,8 +353,8 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
           <p className="text-[11px]">Optional English model. You can also save the <a href={deepURL} target="_blank" rel="noreferrer" className="underline text-blue-900">GitHub release ZIP</a> and import it without extracting.</p>
         </div>}
         {ready&&<div className="space-y-2">
-          <button type="button" className={primary} onClick={()=>check(false)}>Check paper</button>
-          {hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
+          <button type="button" className={primary} onClick={()=>check(false)}>{pdf?'Check PDF':'Check paper'}</button>
+          {!pdf&&hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
           {stale&&<p>Text changed. Run a new check for current results.</p>}
         </div>}
       </>}
@@ -299,10 +373,12 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
 
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
-        <p>The 0–100 index measures similarity to generated examples. Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The paper score is a word-weighted average of checked sections.</p>
-        <p>Coverage counts checked words among extracted prose. The flagged share counts checked words in higher-signal sections. Agreement counts sections where both models chose the same band.</p>
-        <p>Highlights show section scores. Amber means higher, lilac uncertain and blue lower. Individual sentences may differ.</p>
-        <p>Each section needs at least {MIN_WORDS} English word tokens. Titles, author fields, citation nodes, tables, figures, equations and reference blocks are excluded. Select body text for a partial check.</p>
+        <p>Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The overall score is a word-weighted average.</p>
+        <p>A low score with a strong match to generated or rewritten drafts appears as uncertain. Stricter flags also marks a high score uncertain if all three comparisons find weak evidence. Both rules leave the scores unchanged.</p>
+        <p>Coverage counts checked words among extracted prose. The flagged share counts words in higher-signal passages. Agreement counts where both models chose the same band. Amber highlights mean higher, lilac uncertain and blue lower.</p>
+        <p>Each passage needs {MIN_WORDS} English word tokens. The editor checks a structured abstract as one block and skips metadata, citations, tables, figures, equations and reference blocks. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
+        <p>Comparisons look for patterns in generated drafts, AI-polished human writing and AI drafts rewritten by paraphrasers or humanizers. Style, subject and translation can produce similar patterns. A weak match cannot rule out editing.</p>
+        <p>Only some abstracts show a closest group among GPT, Claude, Gemini, DeepSeek, Qwen and Gemma. A different model or a person could write similarly.</p>
         <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Conclusions and body text need a high combined score and strong wording evidence for Deep to flag them. Open “Why this score?” for scores and examples.</p>
       </details>
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
@@ -316,6 +392,11 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         </table>
         <p>Tests used separate examples from DetectRL, TUM and SES, plus published journal articles. The wording classifiers trained on other examples from those datasets. Results vary with writing style and generator.</p>
         <p>In the body text test, Standard flagged {audit.groups['TUM excerpt generated'].standard} of 50 generated introduction excerpts without headings. Deep flagged {audit.groups['TUM excerpt generated'].deep}. Use section headings to give the checker context.</p>
+        <h4 className="font-semibold text-slate-900">Experimental writing comparisons</h4>
+        <p>The rewritten pattern matched {reviewGroups.ood_phi4_humanized_2026.rewritten} of {reviewGroups.ood_phi4_humanized_2026.n} eligible humanized Phi-4 samples across several genres. It also matched {reviewGroups['TOEFL real'].rewritten} of {reviewGroups['TOEFL real'].n} distinct human TOEFL essays.</p>
+        <p>In a separate article test, that same pattern matched {externalGroups['humanized_o1-pro'].rewritten} of {externalGroups['humanized_o1-pro'].n} humanized o1-pro articles and {externalGroups['paraphrased_gpt-4o'].rewritten} of {externalGroups['paraphrased_gpt-4o'].n} paraphrased GPT-4o articles. No match can rule out AI use.</p>
+        <p>The edited pattern matched {reviewGroups['DetectRL polished human'].edited} of {reviewGroups['DetectRL polished human'].n} polished abstracts but {reviewGroups['arXiv edited grammar'].edited} of {reviewGroups['arXiv edited grammar'].n} grammar edits. Light edits are easy to miss.</p>
+        <p>On {reviewGroups['arXiv human'].n} original arXiv abstracts, stricter flags reduced Standard highs from {reviewGroups['arXiv human'].standard} to {reviewGroups['arXiv human'].supported}. On {reviewGroups['TUM excerpt generated'].n} generated introduction excerpts they reduced highs from {reviewGroups['TUM excerpt generated'].standard} to {reviewGroups['TUM excerpt generated'].supported}. These development results may differ on your text.</p>
         <h4 className="font-semibold text-slate-900">Additional Standard tests</h4>
         <p>Across six journals, {flagCount('PMC/papers')} open-access papers published before 2020 had a flag in at least one sampled section.</p>
         <table className="w-full text-left tabular-nums">

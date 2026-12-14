@@ -1,13 +1,71 @@
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
-import type { Kind } from './scoring';
+import { groupableWords, MIN_WORDS, type Kind } from './scoring';
 
 export interface Section {
   title: string;
   kind: Kind;
   pos: number;
   text: string;
+  page?: number;
+  paragraphPages?: number[];
+  paragraph?: number;
+  endParagraph?: number;
   ranges: {from:number;to:number;block?:boolean}[];
+}
+
+function combineShort(parts:Section[]):Section[] {
+  const output:Section[]=[];
+  let pending:Section[]=[];
+  let words=0;
+  let lastGroup:Section|undefined;
+  const flush=()=>{
+    // A final short tail may join a group, never a full-length paragraph.
+    if(words>=MIN_WORDS || (lastGroup && pending.length)){
+      const group=words>=MIN_WORDS ? {...pending[0],text:'',ranges:[]} : lastGroup!;
+      if(group!==lastGroup)output.push(group);
+      for(const part of pending){
+        group.text+=(group.text?'\n':'')+part.text;
+        group.ranges.push(...part.ranges);
+        group.endParagraph=part.paragraph;
+      }
+      lastGroup=group;
+    }else output.push(...pending);
+    pending=[];
+    words=0;
+  };
+  for(const [i,part] of parts.entries()){
+    const count=groupableWords(part.text);
+    const before=parts[i-1]?.ranges[0], current=part.ranges[0];
+    // A gap in editor positions can contain a heading or an excluded block.
+    if(!count || (before && current && current.from!==before.to+2)){
+      flush();
+      lastGroup=undefined;
+    }
+    if(!count){output.push(part);continue;}
+    pending.push(part);
+    words+=count;
+    if(words>=MIN_WORDS)flush();
+  }
+  flush();
+  return output;
+}
+
+export function paragraphsOf(sections: Section[], groupShort=false): Section[] {
+  return sections.flatMap(section => {
+    const parts = section.text.split('\n');
+    // A structured abstract has a single shared highlight and jump target.
+    if(section.ranges[0]?.block)return [{...section,paragraph:1}];
+    const paragraphs=parts.flatMap((part, i) => {
+      const text = part.trim();
+      if (!text) return [];
+      // Never fabricate editor positions for PDF paragraphs or hard breaks.
+      const ranges = section.ranges.length === parts.length ? [section.ranges[i]] : section.ranges;
+      const pos = i && ranges[0] && !ranges[0].block ? ranges[0].from - 1 : section.pos;
+      return [{ ...section, text, pos, ranges, paragraph: i + 1, page: section.paragraphPages?.[i] ?? section.page }];
+    });
+    return groupShort ? combineShort(paragraphs) : paragraphs;
+  });
 }
 
 function headingName(raw: string) {
