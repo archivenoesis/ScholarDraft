@@ -322,6 +322,7 @@ export default function App() {
     editorProps: {
       attributes: {
         class: 'paper-prose focus:outline-none',
+        spellcheck: 'true',
       },
     },
     onUpdate: ({ editor: ed, transaction }) => {

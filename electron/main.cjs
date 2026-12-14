@@ -1,6 +1,7 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { enableSpelling } = require('./spelling.cjs');
 
 const RELEASES_URL = 'https://github.com/archivenoesis/ScholarDraft/releases/latest';
 
@@ -470,6 +471,7 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      spellcheck: true,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
@@ -477,6 +479,7 @@ function createWindow() {
   });
 
   createApplicationMenu(mainWindow);
+  enableSpelling(mainWindow);
 
   mainWindow.on('close', () => {
     try {

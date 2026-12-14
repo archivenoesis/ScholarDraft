@@ -126,6 +126,7 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
     <span
       ref={spanRef}
       contentEditable
+      spellCheck
       suppressContentEditableWarning
       data-placeholder={placeholder}
       onFocus={() => {

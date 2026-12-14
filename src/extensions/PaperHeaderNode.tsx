@@ -324,6 +324,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
           <div
             ref={titleEditableRef}
             contentEditable
+            spellCheck
             suppressContentEditableWarning
             role="textbox"
             aria-label="Paper Title"
