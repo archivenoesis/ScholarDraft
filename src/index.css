@@ -170,7 +170,19 @@
   widows: 2;
 }
 
-.paper-template-ieee .paper-prose h2 + p,
+.paper-prose {
+  --indent-step: 0.5in;
+}
+
+.paper-template-ieee .paper-prose {
+  --indent-step: 1em;
+}
+
+.paper-prose > p.section-indent:not([data-indent]) {
+  text-indent: var(--indent-step);
+}
+
+.paper-prose > p.section-flush:not([data-indent]),
 .paper-template-ieee .paper-prose h3 + p {
   text-indent: 0;
 }

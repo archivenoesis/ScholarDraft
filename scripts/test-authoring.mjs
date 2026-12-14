@@ -76,6 +76,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   // Reopen from local storage without the new-template query string.
   await page.waitForFunction(() => localStorage.getItem('scholardraft_active_doc_v4')?.includes('Measured response'));
   await page.goto(server.resolvedUrls.local[0]);
+  await page.locator('[data-recent-project]').first().click();
   await figure.dblclick();
   assert.equal(await input.inputValue(), data);
   await selected('Midnight');
@@ -232,6 +233,7 @@ test('each trash click removes exactly one reference even when saved IDs collide
     return ids;
   }
   await page.goto(url);
+  await page.locator('[data-recent-project]').first().click();
   await page.getByText('References (8)', { exact: true }).click();
   let ids = await checkRows();
   assert.equal(ids[0], 'ref-card-a');
@@ -244,7 +246,66 @@ test('each trash click removes exactly one reference even when saved IDs collide
   }
   assert.equal(await page.locator('.node-citationNode').innerText(), '[1, 2]');
   await page.reload();
+  await page.locator('[data-recent-project]').first().click();
   await page.getByText('References (4)', { exact: true }).click();
   assert.deepEqual(await checkRows(), ids);
+  assert.deepEqual(errors, []);
+});
+
+test('Tab keeps focus on later pages and H2 indents can be cancelled or disabled', async t => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1480, height: 900 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://**/*', route => route.abort());
+  await page.goto(server.resolvedUrls.local[0] + '?template=blank');
+  const editor = page.locator('.paper-prose');
+  const toggle = page.getByRole('button', { name: 'Auto-indent after H2' });
+  await editor.evaluate(el => {
+    const paragraph = { type: 'paragraph', content: [{ type: 'text', text: 'Body' }] };
+    el.editor.commands.setContent({ type: 'doc', content: [
+      ...Array(85).fill(paragraph),
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Results' }] },
+    ] });
+  });
+  // StarterKit already inserts a trailing paragraph after the final heading.
+  await editor.press('Control+End');
+  const last = editor.locator(':scope > p').last();
+  const indent = () => last.evaluate(el => parseFloat(getComputedStyle(el).textIndent));
+  assert.equal(await indent(), 48);
+  await page.keyboard.press('Backspace');
+  assert.equal(await indent(), 0);
+  await page.keyboard.type('Data');
+  const caret = () => editor.evaluate(el => [document.activeElement === el, el.editor.state.selection.from]);
+  const before = await caret();
+  assert.ok(before[0]);
+  await page.keyboard.press('Tab');
+  assert.deepEqual(await caret(), before);
+  assert.equal(await indent(), 48);
+  const bounds = await last.boundingBox();
+  assert.ok(bounds.y >= 0 && bounds.y < 900, JSON.stringify(bounds));
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await indent(), 0);
+  await editor.press('Control+End');
+  await page.keyboard.press('Enter');
+  await editor.evaluate(el => el.editor.commands.setHeading({ level: 2 }));
+  await page.keyboard.type('Summary');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Conclusion');
+  const summary = () => editor.getByText('Conclusion', { exact: true })
+    .evaluate(el => parseFloat(getComputedStyle(el).textIndent));
+  assert.equal(await summary(), 48);
+  await toggle.click();
+  assert.equal(await summary(), 0);
+  await page.reload();
+  await page.locator('[data-recent-project]').first().click();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(await summary(), 0);
+  await toggle.click();
+  assert.equal(await summary(), 48);
   assert.deepEqual(errors, []);
 });

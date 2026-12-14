@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  FileText,
   Printer,
   FileDown,
   FileCode2,
@@ -13,7 +12,7 @@ import {
   Eye,
   Save,
   FolderOpen,
-  LogOut,
+  House,
   FilePlus2, Files, CopyPlus, SaveAll,
   MonitorDown,
   RefreshCw,
@@ -137,7 +136,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { label: 'Save', Icon: Save, run: onSaveToComputer, shortcut: getShortcutLabel('saveLocal'), divider: true },
     { label: 'Save As…', Icon: SaveAll, run: onSaveAs, shortcut: getShortcutLabel('saveProjectFile') },
     { label: 'Duplicate Project', Icon: CopyPlus, run: onDuplicate },
-    { label: 'Save & Exit', Icon: LogOut, run: onSaveAndExit, divider: true, shortcut: getShortcutLabel('saveAndExit') },
+    { label: 'Save & Exit', Icon: House, run: onSaveAndExit, divider: true, shortcut: getShortcutLabel('saveAndExit') },
     ...(isDesktopApp() && onCheckForUpdates ? [{ label: 'Check for Updates', Icon: RefreshCw, run: onCheckForUpdates, shortcut: desktopVersion || '' }] : []),
     { label: 'Desktop App & Releases', Icon: MonitorDown, run: onOpenDownloadsOverview },
   ];
@@ -149,14 +148,15 @@ export const TopBar: React.FC<TopBarProps> = ({
     >
       {/* Left: Brand & Document Title / Academic Filename Convention */}
       <div className="flex items-center gap-2 min-w-0">
-        <div className="flex items-center gap-1.5 shrink-0">
+        <button type="button" aria-label="Home" data-tooltip="Save draft and return Home" onClick={onSaveAndExit}
+          className="flex items-center gap-1.5 shrink-0 rounded-md hover:bg-blue-100 px-1 py-0.5">
           <div className="w-7 h-7 rounded bg-blue-900 text-white flex items-center justify-center shadow-xs">
-            <FileText className="w-4 h-4" />
+            <House className="w-4 h-4" />
           </div>
           <span className="hidden md:inline font-display font-bold text-sm tracking-tight text-slate-900 whitespace-nowrap">
             ScholarDraft
           </span>
-        </div>
+        </button>
 
         <span className="h-5 w-px bg-slate-200 shrink-0" />
 

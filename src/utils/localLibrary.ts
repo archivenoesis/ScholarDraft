@@ -96,17 +96,15 @@ export function mergeSavedPapers(
   return merged;
 }
 
-export function upsertSavedPaper(
+export function makeSavedPaperEntry(
   paperId: string,
   docState: PaperDocumentState,
   wordCount: number,
-  requireWrite = false
-): SavedPaperEntry[] {
-  const existing = loadSavedPapers();
+  now = docState.lastSavedAt
+): SavedPaperEntry {
   const filename = formatAcademicFilename(docState.filenameMeta);
   const title = extractPaperTitle(docState.editorJson, filename);
-  const now = new Date().toISOString();
-  const entry: SavedPaperEntry = {
+  return {
     id: paperId,
     title,
     filename,
@@ -119,7 +117,16 @@ export function upsertSavedPaper(
     },
   };
 
-  const withoutCurrent = existing.filter((e) => e.id !== paperId);
+}
+
+export function upsertSavedPaper(
+  paperId: string,
+  docState: PaperDocumentState,
+  wordCount: number,
+  requireWrite = false
+): SavedPaperEntry[] {
+  const entry = makeSavedPaperEntry(paperId, docState, wordCount, new Date().toISOString());
+  const withoutCurrent = loadSavedPapers().filter((e) => e.id !== paperId);
   const next = [entry, ...withoutCurrent];
   if (requireWrite) localStorage.setItem(LOCAL_LIBRARY_KEY, JSON.stringify(next));
   else persistSavedPapers(next);

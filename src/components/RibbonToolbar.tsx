@@ -16,6 +16,7 @@ import {
   Undo2,
   Redo2,
   Heading2,
+  IndentIncrease,
   ImagePlus,
   ChartColumn,
   Table2,
@@ -73,6 +74,10 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   const textStyle = useEditorState({
     editor,
     selector: ({ editor }) => editor?.getAttributes('textStyle'),
+  });
+  const autoIndent = useEditorState({
+    editor,
+    selector: ({ editor }) => editor?.state.doc.attrs.autoIndentH2,
   });
   if (!editor) return null;
 
@@ -317,6 +322,12 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             data-shortcut={getShortcutLabel('insertSubsection')}
           >
             + Sub
+          </button>
+          <button type="button" aria-label="Auto-indent after H2" aria-pressed={!!autoIndent}
+            data-tooltip="Auto-indent after H2. Shift+Tab removes one indent."
+            onClick={() => editor.view.dispatch(editor.state.tr.setDocAttribute('autoIndentH2', !autoIndent))}
+            className="inline-flex items-center gap-1 border-l border-slate-200 px-2 text-[11px] font-medium text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-100 aria-pressed:text-blue-900">
+            <IndentIncrease size={14} /> H2 indent {autoIndent ? 'on' : 'off'}
           </button>
         </div>
 

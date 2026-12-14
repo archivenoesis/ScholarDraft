@@ -554,7 +554,11 @@ export async function buildDocxBlob(
         fontName,
         bodySizeHalfPt
       );
-      const isAfterHeading = prevType === 'heading';
+      const afterH2 = prevType === 'heading' &&
+        (content[nodeIdx - 1].attrs as { level?: number })?.level === 2;
+      const autoIndent = (editorJson.attrs as { autoIndentH2?: boolean })?.autoIndentH2 !== false;
+      const defaultIndent = afterH2 ? autoIndent : isAPA || (isIEEE && prevType !== 'heading');
+      const indentLevel = Number(attrs.firstLineIndent ?? (defaultIndent ? 1 : 0));
       const isBlank = templateId === 'blank';
       const defaultParagraphAlign =
         isAPA || isBlank ? AlignmentType.LEFT : AlignmentType.JUSTIFIED;
@@ -568,11 +572,7 @@ export async function buildDocxBlob(
             after: isAPA ? 0 : 100,
             line: isAPA ? 480 : 276,
           },
-          indent: isAPA
-            ? { firstLine: 720 }
-            : isIEEE && !isAfterHeading
-              ? { firstLine: 240 }
-              : undefined,
+          indent: indentLevel > 0 ? { firstLine: (isIEEE ? 200 : 720) * indentLevel } : undefined,
           children: runs,
         })
       );

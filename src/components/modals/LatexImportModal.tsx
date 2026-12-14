@@ -17,7 +17,7 @@ interface LatexImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   onImportBlankPaper: (parsed: ParsedLatexDocument) => void;
-  onInsertIntoCurrent: (parsed: ParsedLatexDocument) => void;
+  onInsertIntoCurrent?: (parsed: ParsedLatexDocument) => void;
 }
 
 const SAMPLE_LATEX_SNIPPET = `\\documentclass[10pt]{article}
@@ -247,7 +247,7 @@ export const LatexImportModal: React.FC<LatexImportModalProps> = ({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
+            {onInsertIntoCurrent && <button
               type="button"
               disabled={!preview}
               onClick={() => {
@@ -259,7 +259,7 @@ export const LatexImportModal: React.FC<LatexImportModalProps> = ({
             >
               <CornerDownLeft className="w-3.5 h-3.5 text-slate-600" />
               Insert into Current Paper
-            </button>
+            </button>}
 
             <button
               type="button"

@@ -3,6 +3,7 @@ import { useEditor } from '@tiptap/react';
 import { rememberRemovedParts, type RemovedParts } from './components/PaperPartsMenu';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
+import { ParagraphIndent } from './extensions/ParagraphIndent';
 import Superscript from '@tiptap/extension-superscript';
 import Subscript from '@tiptap/extension-subscript';
 import TextAlign from '@tiptap/extension-text-align';
@@ -29,7 +30,7 @@ import { RibbonToolbar } from './components/RibbonToolbar';
 import { PaperCanvas } from './components/PaperCanvas';
 import { RightSidebar } from './components/RightSidebar';
 import { StatusBar } from './components/StatusBar';
-import { ExitedPaperScreen } from './components/ExitedPaperScreen';
+import { HomePage } from './components/HomePage';
 import { LandingPage } from './landing/LandingPage';
 import { FigureModal } from './components/modals/FigureModal';
 import { TableModal } from './components/modals/TableModal';
@@ -93,6 +94,7 @@ import {
   extractPaperTitle,
   loadSavedPapers,
   mergeSavedPapers,
+  makeSavedPaperEntry,
   SavedPaperEntry,
   savePaperToDisk,
   upsertSavedPaper,
@@ -163,26 +165,7 @@ function loadInitialState(): {
       };
     }
   }
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as PaperDocumentState;
-      if (parsed && parsed.editorJson && parsed.templateId) {
-        return { docState: parsed, hasActivePaper: true };
-      }
-    }
-  } catch {
-    // Fallback below
-  }
-
-  let wasCleared = false;
-  try {
-    wasCleared = localStorage.getItem(LIBRARY_CLEARED_KEY) === '1';
-  } catch {
-    // Ignore
-  }
-
-  const starterTpl: TemplateId = wasCleared ? 'blank' : 'ieee';
+  const starterTpl: TemplateId = 'blank';
   const starter = buildTemplateBundle(starterTpl, 'blank');
   return {
     hasActivePaper: false,
@@ -202,14 +185,14 @@ function loadInitialState(): {
 export default function App() {
   const [initialBoot] = useState(() => loadInitialState());
   const initialState = initialBoot.docState;
-  const startedFromTemplate = useRef(new URLSearchParams(window.location.search).get('template') === initialState.templateId);
+
 
   const [hasActivePaper, setHasActivePaper] = useState<boolean>(
     initialBoot.hasActivePaper
   );
   const hasActivePaperRef = useRef<boolean>(initialBoot.hasActivePaper);
   hasActivePaperRef.current = hasActivePaper;
-  const suppressNextUpdateRef = useRef<boolean>(false);
+
 
   const [templateId, setTemplateId] = useState<TemplateId>(initialState.templateId);
   const [paperSize, setPaperSize] = useState<PaperSize>(initialState.paperSize);
@@ -231,7 +214,7 @@ export default function App() {
   const [lastSavedAt, setLastSavedAt] = useState<string>(initialState.lastSavedAt);
 
   const [activePaperId, setActivePaperId] = useState<string>(() =>
-    loadInitialPaperId()
+    initialBoot.hasActivePaper ? loadInitialPaperId() : ''
   );
   const [savedPapers, setSavedPapers] = useState<SavedPaperEntry[]>(() =>
     loadSavedPapers()
@@ -243,7 +226,7 @@ export default function App() {
   const [isViewMode, setIsViewMode] = useState<boolean>(false);
   const isViewModeRef = useRef<boolean>(false);
   isViewModeRef.current = isViewMode;
-  const [isExitedScreen, setIsExitedScreen] = useState<boolean>(false);
+  const isHome = !hasActivePaper;
   const [showOverviewPage, setShowOverviewPage] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('view') === 'overview';
@@ -254,10 +237,10 @@ export default function App() {
   const activeIdRef = useRef(activePaperId);
   activeIdRef.current = activePaperId;
   const bootId = useRef<string | null>(activePaperId);
-  // A template link starts a new project once. Reloads should resume the draft.
+  // Explicit template links start a project once. A refresh returns Home.
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get('template') === initialState.templateId) {
+    if (initialBoot.hasActivePaper && url.searchParams.get('template') === initialState.templateId) {
       url.searchParams.delete('template');
       window.history.replaceState(window.history.state, '', url);
     }
@@ -308,6 +291,7 @@ export default function App() {
 
   const editor = useEditor({
     extensions: [
+      ParagraphIndent,
       StarterKit.configure({
         heading: {
           levels: [1, 2, 3],
@@ -341,20 +325,8 @@ export default function App() {
       },
     },
     onUpdate: ({ editor: ed, transaction }) => {
-      if (!suppressNextUpdateRef.current && transaction.docChanged) {
-        rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
-      }
-      if (suppressNextUpdateRef.current) {
-        suppressNextUpdateRef.current = false;
-      } else if (!hasActivePaperRef.current) {
-        hasActivePaperRef.current = true;
-        setHasActivePaper(true);
-        try {
-          localStorage.removeItem(LIBRARY_CLEARED_KEY);
-        } catch {
-          // Ignore
-        }
-      }
+      if (!hasActivePaperRef.current) return;
+      if (transaction.docChanged) rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
       setEditorJson(ed.getJSON() as Record<string, unknown>);
     },
     onSelectionUpdate: ({ editor: ed }) => {
@@ -483,8 +455,8 @@ export default function App() {
 
   // Keep browser document.title and @page print dimensions synced for clean PDF export
   useEffect(() => {
-    document.title = `${formatAcademicFilename(filenameMeta)} — ScholarDraft`;
-  }, [filenameMeta]);
+    document.title = isHome ? 'Home — ScholarDraft' : `${formatAcademicFilename(filenameMeta)} — ScholarDraft`;
+  }, [filenameMeta, isHome]);
 
   useEffect(() => {
     const pageMargin =
@@ -622,6 +594,25 @@ export default function App() {
     if (!editor || editor.isDestroyed) return;
     let cancelled = false;
     if (activePaperId !== bootId.current) return;
+    // A crash may leave the fast autosave newer than the debounced library.
+    const recoverDraft = (id: string, doc: PaperDocumentState, time: string) => {
+      const words = analyzeDocument(doc.editorJson, doc.references, doc.templateId).wordCount;
+      return makeSavedPaperEntry(id, doc, words, time);
+    };
+    if (!initialBoot.hasActivePaper) {
+      try {
+        const previous = validatePaperDocumentState(JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null'));
+        if (previous) {
+          const id = loadInitialPaperId();
+          const entries = loadSavedPapers();
+          const match = entries.find(entry => entry.id === id);
+          if (!match || Date.parse(previous.lastSavedAt) > Date.parse(match.updatedAt)) {
+            setSavedPapers(mergeSavedPapers(entries, [recoverDraft(id, previous, previous.lastSavedAt)]));
+            localStorage.setItem(ACTIVE_PAPER_ID_KEY, id);
+          }
+        }
+      } catch { /* The library and IndexedDB may still contain valid drafts. */ }
+    }
     void loadLatestCrashRecovery().then((recovery) => {
       if (cancelled || !recovery || activeIdRef.current !== bootId.current) return;
       let cleared = false;
@@ -634,11 +625,11 @@ export default function App() {
       }
       if (cleared) return;
 
-      if (recovery.savedPapers.length > 0) {
-        const currentLocal = loadSavedPapers();
-        const merged = mergeSavedPapers(currentLocal, recovery.savedPapers);
-        setSavedPapers(merged);
+      const recovered = [...recovery.savedPapers];
+      if (recovery.activeDoc && recovery.activePaperId) {
+        recovered.push(recoverDraft(recovery.activePaperId, recovery.activeDoc, recovery.updatedAt));
       }
+      if (recovered.length) setSavedPapers(mergeSavedPapers(loadSavedPapers(), recovered));
 
       if (recovery.customTemplate && !readCustomTemplateSafe()) {
         try {
@@ -652,36 +643,6 @@ export default function App() {
         }
       }
 
-      const recoveryTime = new Date(recovery.updatedAt).getTime();
-      const localTime = new Date(initialState.lastSavedAt).getTime();
-      const missingLocal =
-        !hasActivePaperRef.current || !localStorage.getItem(STORAGE_KEY);
-
-      if (
-        !startedFromTemplate.current &&
-        recovery.activeDoc &&
-        (missingLocal || recoveryTime > localTime + 500)
-      ) {
-        suppressNextUpdateRef.current = true;
-        setHasActivePaper(true);
-        hasActivePaperRef.current = true;
-        setActivePaperId(recovery.activePaperId);
-        setTemplateId(recovery.activeDoc.templateId);
-        setPaperSize(recovery.activeDoc.paperSize);
-        setCitationStyle(recovery.activeDoc.citationStyle);
-        setFilenameMeta(recovery.activeDoc.filenameMeta);
-        setReferences(recovery.activeDoc.references);
-        setEditorJson(recovery.activeDoc.editorJson);
-        setLastSavedAt(recovery.updatedAt);
-        try {
-          localStorage.removeItem(LIBRARY_CLEARED_KEY);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(recovery.activeDoc));
-          localStorage.setItem(ACTIVE_PAPER_ID_KEY, recovery.activePaperId);
-        } catch {
-          // Ignore quota
-        }
-        editor.commands.setContent(recovery.activeDoc.editorJson);
-      }
     });
     return () => {
       cancelled = true;
@@ -1036,7 +997,6 @@ export default function App() {
       return;
     }
     if (activePaperId === existingId) {
-      setIsExitedScreen(false);
       setProjectDialog(null);
       return;
     }
@@ -1074,7 +1034,7 @@ export default function App() {
     setSaveFlash(false);
     setProjectDialog(null);
     setIsViewMode(false);
-    setIsExitedScreen(false);
+
     setShowOverviewPage(false);
     setFigureModal({ open: false });
     setTableModal({ open: false });
@@ -1231,7 +1191,7 @@ export default function App() {
     const unsubs = [
       ...(['new', 'recent'] as const).map(mode =>
         desktop.onMenuCommand(mode === 'new' ? 'scholardraft:menu-new' : 'scholardraft:menu-recent', () => {
-          setIsExitedScreen(false);
+
           setShowOverviewPage(false);
           setIsViewMode(false);
           setProjectDialog(mode);
@@ -1240,15 +1200,19 @@ export default function App() {
         void handleOpenFile();
       }),
       desktop.onMenuCommand('scholardraft:menu-save', () => {
+        if (!hasActivePaperRef.current) return;
         void handleSaveToComputer(false);
       }),
       desktop.onMenuCommand('scholardraft:menu-save-as', () => {
+        if (!hasActivePaperRef.current) return;
         void handleSaveToComputer(true);
       }),
       desktop.onMenuCommand('scholardraft:menu-export-docx', () => {
+        if (!hasActivePaperRef.current) return;
         void handleSaveAsDocx();
       }),
       desktop.onMenuCommand('scholardraft:menu-export-pdf', () => {
+        if (!hasActivePaperRef.current) return;
         void handleExportPdf();
       }),
       desktop.onMenuCommand('scholardraft:menu-zoom-in', () => {
@@ -1261,6 +1225,7 @@ export default function App() {
         setZoom(100);
       }),
       desktop.onMenuCommand('scholardraft:menu-view-mode', () => {
+        if (!hasActivePaperRef.current) return;
         setIsViewMode((prev) => {
           if (!prev) clearAllSelections();
           return !prev;
@@ -1320,6 +1285,12 @@ export default function App() {
     const next = deleteSavedPaper(id);
     setSavedPapers(next);
 
+    try {
+      if (localStorage.getItem(ACTIVE_PAPER_ID_KEY) === id) {
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(ACTIVE_PAPER_ID_KEY);
+      }
+    } catch { /* Storage unavailable */ }
     if (id === activePaperId || next.length === 0) {
       setHasActivePaper(false);
       hasActivePaperRef.current = false;
@@ -1357,7 +1328,7 @@ export default function App() {
       setFilenameMeta(blankBundle.filenameMeta);
       setReferences(blankBundle.references);
       setEditorJson(blankBundle.editorJson);
-      suppressNextUpdateRef.current = false;
+
     } else {
       void saveCrashRecoverySnapshot({
         activePaperId,
@@ -1385,7 +1356,7 @@ export default function App() {
 
   const handleEnterViewMode = useCallback(() => {
     clearAllSelections();
-    setIsExitedScreen(false);
+
     setIsViewMode(true);
   }, [clearAllSelections]);
 
@@ -1400,7 +1371,15 @@ export default function App() {
     if (activeIdRef.current !== activePaperId) return;
     setIsViewMode(false);
     setProjectDialog(null);
-    setIsExitedScreen(true);
+    bootId.current = null;
+    hasActivePaperRef.current = false;
+    setHasActivePaper(false);
+    setActivePaperId('');
+    setLinkedFileHandle(null);
+    setLinkedDesktopPath(null);
+    setLinkedFileName(null);
+    setEditorJson({ type: 'doc', content: [{ type: 'paragraph' }] });
+    setReferences([]);
   }, [activePaperId, clearAllSelections, handleQuickSaveLocal]);
 
   // Unified OS-aware keyboard shortcuts (Mac vs Windows/Linux)
@@ -1453,7 +1432,7 @@ export default function App() {
         void handleOpenFile();
         return;
       }
-      if (anyModalOpen || showOverviewPage || isExitedScreen) {
+      if (anyModalOpen || showOverviewPage || isHome) {
         return;
       }
 
@@ -1709,7 +1688,7 @@ export default function App() {
     handleOpenFile,
     handleSaveAndExit,
     handleSaveToComputer,
-    isExitedScreen,
+    isHome,
     isViewMode,
     latexModalOpen,
     localPapersOpen,
@@ -1774,7 +1753,7 @@ export default function App() {
     if (editor && nodesToInsert.length > 0) {
       editor.chain().focus().insertContent(nodesToInsert).run();
     }
-    setIsExitedScreen(false);
+
   };
 
   const handleCheckForUpdates = () => {
@@ -1835,20 +1814,9 @@ export default function App() {
             setShowOverviewPage(false);
           }}
         />
-      ) : isExitedScreen ? (
-        <ExitedPaperScreen
-          lastSavedTitle={currentTitle}
-          lastSavedFilename={currentFilename}
-          lastSavedAt={lastSavedAt}
-          wordCount={analysis.wordCount}
-          hasResumablePaper={
-            hasActivePaper && savedPapers.some((e) => e.id === activePaperId)
-          }
+      ) : isHome ? (
+        <HomePage
           savedPapers={savedPapers}
-          onResumeEditing={() => setIsExitedScreen(false)}
-          onViewPaper={handleEnterViewMode}
-          onDownloadCurrentDocx={() => void handleSaveAsDocx()}
-          onDownloadCurrentFile={() => downloadPaperFile(currentDocState)}
           onOpenFile={() => void handleOpenFile()}
           onOpenSavedPaper={handleOpenSavedPaper}
           onDownloadSavedDocx={(entry) => void exportToDocx(entry.docState)}
@@ -2201,7 +2169,7 @@ export default function App() {
         isOpen={latexModalOpen}
         onClose={() => setLatexModalOpen(false)}
         onImportBlankPaper={handleImportLatexBlankPaper}
-        onInsertIntoCurrent={handleInsertLatexIntoCurrent}
+        onInsertIntoCurrent={isHome ? undefined : handleInsertLatexIntoCurrent}
       />
 
       <ShortcutTooltipLayer />
