@@ -5,6 +5,7 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { ParagraphIndent } from './extensions/ParagraphIndent';
 import { FindText } from './extensions/FindText';
+import { ResearchHighlights } from './extensions/ResearchHighlights';
 import { FindBar } from './components/FindBar';
 import { SectionNumbering } from './extensions/SectionNumbering';
 import { fileFingerprint, getProjectLink, setProjectLink } from './utils/projectLinks';
@@ -32,7 +33,7 @@ import { PaginationExtension } from './extensions/PaginationExtension';
 import { TopBar } from './components/TopBar';
 import { RibbonToolbar } from './components/RibbonToolbar';
 import { PaperCanvas } from './components/PaperCanvas';
-import { RightSidebar } from './components/RightSidebar';
+import { RightSidebar, type SidebarTab } from './components/RightSidebar';
 import { SelectedWordCount, StatusBar } from './components/StatusBar';
 import { HomePage } from './components/HomePage';
 import { LandingPage } from './landing/LandingPage';
@@ -114,6 +115,7 @@ import {
 
 const STORAGE_KEY = 'scholardraft_active_doc_v4';
 const ChartModal = React.lazy(() => import('./components/modals/ChartModal'));
+const ResearchPanel = React.lazy(() => import('./components/ResearchPanel'));
 const LIBRARY_CLEARED_KEY = 'scholardraft_library_cleared_v1';
 const CUSTOM_TEMPLATE_KEY = 'scholardraft_custom_template_v1';
 
@@ -268,7 +270,7 @@ export default function App() {
   const [zoom, setZoom] = useState<number>(100);
   const [pageCount, setPageCount] = useState<number>(1);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
-  const [sidebarTab, setSidebarTab] = useState<'outline' | 'references'>('outline');
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('outline');
   const [highlightedRefId, setHighlightedRefId] = useState<string | null>(null);
   const [highlightTick, setHighlightTick] = useState<number>(0);
   const highlightTimerRef = useRef<number | null>(null);
@@ -305,6 +307,7 @@ export default function App() {
     extensions: [
       ParagraphIndent,
       FindText,
+      ResearchHighlights,
       SectionNumbering.configure({ template: () => templateRef.current }),
       StarterKit.configure({
         heading: {
@@ -2138,6 +2141,11 @@ export default function App() {
                 isOpen={sidebarOpen}
                 activeTab={sidebarTab}
                 onChangeTab={setSidebarTab}
+                researchPanel={editor && (
+                  <React.Suspense fallback={<p className="p-4 text-xs">Loading AI Check…</p>}>
+                    <ResearchPanel key={activePaperId + templateId} editor={editor} template={templateId} />
+                  </React.Suspense>
+                )}
                 outline={analysis.outline}
                 readinessChecks={analysis.readinessChecks}
                 references={references}

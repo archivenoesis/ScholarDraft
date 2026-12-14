@@ -1,0 +1,337 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/core';
+import { TextSelection } from '@tiptap/pm/state';
+import { Download, FileUp, LockKeyhole, ScanText, Trash2 } from 'lucide-react';
+import type { TemplateId } from '../types/paper';
+import { getModelBytes, modelStorage, verifyModel, MODEL_BYTES, MODEL_FILE } from '../research/install';
+import { MIN_WORDS, featuresFor, tokenCount, skippedReason, type Model } from '../research/scoring';
+import { sectionsOf } from '../research/sections';
+import { totals } from '../../docs/research/comparison.json';
+
+import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
+import spec from '../research/deep-manifest.json';
+import { deepVersion, measure, type Mode } from '../research/metrics';
+import { ResearchResults, type Review, type Finding } from './ResearchResults';
+import { validation, reserved, audit } from '../../docs/research/prose-evaluation.json';
+
+const comparisons = [
+  ['Generated abstracts',validation.groups.generated],
+  ['Original abstracts',validation.groups['DetectRL human']],
+  ['Generated conclusions',reserved.groups['conclusion generated']],
+  ['Original conclusions',reserved.groups['conclusion human']],
+  ['Generated body text',audit.groups.generated],
+  ['Original body text',audit.groups.human],
+] as const;
+
+function bodySelected(editor: Editor) {
+  const selection=editor.state.selection;
+  return selection instanceof TextSelection && !selection.empty;
+}
+
+const primary = 'w-full flex items-center justify-center gap-2 rounded-lg bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 disabled:opacity-60';
+const secondary = 'w-full flex items-center justify-center gap-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-800 font-medium py-2';
+
+export default function ResearchPanel({ editor, template }: { editor: Editor; template: TemplateId }) {
+  const [mode,setMode] = useState<Mode>('standard');
+  const [installed,setInstalled] = useState(false);
+  const [deepError,setDeepError] = useState('');
+  const [working,setWorking] = useState(false);
+  const deepFile = useRef<HTMLInputElement>(null);
+  const job = useRef<AbortController | null>(null);
+  const [model, setModel] = useState<Model>();
+  const previous = model?.format === 'scholardraft-ensemble-v1';
+  const flagCount = (key: keyof typeof totals) => {
+    const { before, higher, n } = totals[key];
+    return (previous ? before : higher) + ' of ' + n;
+  };
+  const [busy, setBusy] = useState('Checking local storage…');
+  const [error, setError] = useState('');
+  const [review, setReview] = useState<Review>();
+  const [stale, setStale] = useState(false);
+  const [hasSelection, setHasSelection] = useState(bodySelected(editor));
+  const file = useRef<HTMLInputElement>(null);
+  const lifetime = useRef(new AbortController());
+  const scan = useRef(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const { signal } = controller;
+    void deepStore('has').then(found=>{if(!signal.aborted)setInstalled(!!found);})
+      .catch(()=>{if(!signal.aborted)setDeepError('Enable local storage to use Deep Check.');});
+    const updateSelection = () => setHasSelection(bodySelected(editor));
+    const invalidate = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+      if (!transaction.docChanged || scan.current === 0) return;
+      job.current?.abort();
+      scan.current++;
+      setReview(undefined);
+      setStale(true);
+    };
+    editor.on('transaction', invalidate);
+    editor.on('selectionUpdate', updateSelection);
+    void (async () => {
+      try {
+        const bytes = await modelStorage('read');
+        if (bytes) {
+          const installed = await verifyModel(bytes, true);
+          if (!signal.aborted) setModel(installed);
+        }
+      } catch {
+        if (!signal.aborted) setError('Cannot load the local model. Check browser storage or reinstall the file.');
+      } finally {
+        if (!signal.aborted) setBusy('');
+      }
+    })();
+    return () => {
+      controller.abort();
+      job.current?.abort();
+      editor.off('transaction', invalidate);
+      editor.off('selectionUpdate', updateSelection);
+    };
+  }, [editor]);
+
+  const install = async (local?: File) => {
+    const { signal } = lifetime.current;
+    setBusy(local ? 'Verifying model…' : 'Downloading and verifying…');
+    setError('');
+    try {
+      const bytes = await getModelBytes(local, signal);
+      const verified = await verifyModel(bytes);
+      if (signal.aborted) return;
+      try {
+        await modelStorage(bytes);
+      } catch {
+        setError('Local storage is unavailable. The model will be available until you close this panel.');
+      }
+      if (!signal.aborted) {
+        setReview(undefined);
+        setStale(false);
+        scan.current = 0;
+        setModel(verified);
+      }
+    } catch (e) {
+      if (!signal.aborted) setError(e instanceof Error && !(e instanceof TypeError)
+        ? e.message : 'Download unavailable. Try again or import the model file.');
+    } finally {
+      if (!signal.aborted) setBusy('');
+    }
+  };
+
+  const remove = async () => {
+    setBusy('Removing model…');
+    setError('');
+    try {
+      await modelStorage('remove');
+      scan.current = 0;
+      setModel(undefined);
+      setReview(undefined);
+      setStale(false);
+    } catch {
+      setError('Could not remove the saved file. Check local storage permissions and try again.');
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const changeMode=(value:Mode)=>{
+    scan.current=0;
+    setStale(false);
+    setError('');
+    setMode(value);
+    setReview(undefined);
+  };
+
+  const manageDeep=async (action:'download'|'remove'|File)=>{
+    const controller=new AbortController();
+    job.current=controller;
+    scan.current=0;
+    setReview(undefined);
+    setStale(false);
+    setWorking(true);
+    setDeepError('');
+    setBusy(action==='remove'?'Removing model…':'Preparing Deep Check…');
+    try {
+      if(action==='remove'){
+        await deepStore('remove');
+        setInstalled(false);
+      }else{
+        const bytes=await downloadDeep(action==='download'?undefined:action,controller.signal,
+          percent=>setBusy('Downloading Deep · '+percent+'%'));
+        setBusy('Verifying '+(spec.bytes/1000000).toFixed(1)+' MB package…');
+        await verifyDeep(bytes);
+        controller.signal.throwIfAborted();
+        await deepStore(bytes);
+        setInstalled(true);
+      }
+    } catch(e) {
+      if(!controller.signal.aborted)setDeepError(e instanceof TypeError
+        ? 'Download unavailable. Save the ZIP from GitHub and import it below.'
+        : e instanceof Error ? e.message : 'Deep model installation failed.');
+    } finally {
+      if(job.current===controller){job.current=null;setBusy('');setWorking(false);}
+    }
+  };
+
+  const check = async (selected:boolean) => {
+    if(editor.isDestroyed||busy)return;
+    const controller=new AbortController();
+    job.current=controller;
+    const {signal}=controller;
+    const id=++scan.current;
+    const {doc,selection}=editor.state;
+    setWorking(true);
+    setBusy('Preparing sections…');
+    setStale(false);
+    setReview(undefined);
+    setError('');
+    let engine:Awaited<ReturnType<typeof startDeep>>|undefined;
+    try {
+      const findings:Finding[]=[];
+      let words=0;
+      const sections=sectionsOf(doc,template,selected?selection:undefined);
+      for (const [i,{text,...section}] of sections.entries()){
+        signal.throwIfAborted();
+        const sample=featuresFor(text);
+        words+=sample?.words??tokenCount(text);
+        if(!sample){
+          findings.push({...section,result:null,reason:skippedReason(text)});
+          continue;
+        }
+        if(mode!=='standard'&&!engine){
+          setBusy('Loading Deep on this device…');
+          const bytes=await deepStore('read');
+          if(!(bytes instanceof ArrayBuffer)){
+            setInstalled(false);
+            throw Error('Reinstall the Deep package to continue.');
+          }
+          engine=await startDeep(bytes,signal);
+        }
+        const status='Section '+(i+1)+' of '+sections.length;
+        setBusy(status);
+        const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
+        signal.throwIfAborted();
+        const result=measure(text,section.kind,mode==='deep'?undefined:model,neural);
+        findings.push({...section,result});
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,
+        standardVersion:mode==='deep'?undefined:previous?'v1':'v2'});
+    }catch(e){
+      if(!signal.aborted)setError(e instanceof Error ? e.message : 'Check failed. Try a smaller selection.');
+    }finally{
+      engine?.close();
+      if(job.current===controller){job.current=null;setBusy('');setWorking(false);}
+    }
+  };
+
+  const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
+  return (
+    <section aria-label="Research AI Check" className="flex-1 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-slate-600 space-y-4">
+      <div>
+        <div className="flex items-center gap-2 mb-1">
+          <ScanText size={17} className="text-blue-950" />
+          <h3 className="font-display font-semibold text-sm text-slate-950">Research AI Check</h3>
+          <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider text-slate-500">Beta</span>
+        </div>
+        {!review && <p>Compare English prose with patterns learned from human and AI-generated research writing.</p>}
+      </div>
+
+      <div className="grid grid-cols-3 rounded-lg bg-slate-100 p-1 gap-0.5 text-[11px] font-semibold">
+        {(['standard','deep','hybrid'] as const).map(item=>
+          <button type="button" key={item} onClick={()=>changeMode(item)} aria-pressed={mode===item} disabled={!!busy}
+            className="rounded-md py-1.5 aria-pressed:bg-white aria-pressed:text-blue-950 aria-pressed:shadow-sm">
+            {item[0].toUpperCase()+item.slice(1)}
+          </button>)}
+      </div>
+      {!review&&<div>
+        <p className="flex items-center gap-1 text-slate-800 font-semibold mb-1"><LockKeyhole size={13}/>Private · On device</p>
+        <p>{mode==='standard'?'Fast statistical check using wording and sentence patterns.':
+          mode==='deep'?'Checks short passages with a neural model and weighs wording across the section. Uses your CPU and may take longer.':
+          'Combines Standard and Deep equally. Compare both scores and see where they agree.'}</p>
+        <p className="text-[11px] mt-1">Your paper stays on this device. Editing or leaving this panel clears results.</p>
+      </div>}
+
+      {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}
+      {mode!=='standard'&&deepError&&<p role="alert" className="text-amber-900 break-words">{deepError}</p>}
+
+      {busy?<div className="flex items-center justify-between gap-1 p-2.5 bg-blue-50 rounded-lg">
+        <p role="status">{busy}</p>
+        {working&&<button type="button" className="text-blue-950 font-semibold" onClick={()=>job.current?.abort()}>Cancel</button>}
+      </div>:<>
+        {mode!=='deep'&&(!model||previous)&&<div className="space-y-2">
+          <button type="button" className={previous?secondary:primary} onClick={()=>install()}>
+            <Download size={14}/>{previous?'Update to English v2':'Download model'} · {(MODEL_BYTES/1000000).toFixed(2)} MB
+          </button>
+          <input hidden type="file" accept=".json" ref={file} aria-label="Local model file" onChange={e=>{
+            const selected=e.target.files?.[0];e.target.value='';if(selected)void install(selected);
+          }}/>
+          <button type="button" className={secondary} onClick={()=>file.current?.click()}><FileUp size={14}/>Import model file</button>
+          <p className="text-[11px]">Standard · {MODEL_FILE}</p>
+        </div>}
+        {mode!=='standard'&&!installed&&<div className="space-y-2">
+          <button type="button" className={primary} onClick={()=>manageDeep('download')}>
+            <Download size={14}/> Download Deep · {(spec.bytes/1000000).toFixed(1)} MB
+          </button>
+          <input hidden type="file" accept=".zip" ref={deepFile} aria-label="Deep model ZIP" onChange={e=>{
+            const selected=e.target.files?.[0];e.target.value='';if(selected)void manageDeep(selected);
+          }}/>
+          <button type="button" className={secondary} onClick={()=>deepFile.current?.click()}><FileUp size={14}/>Import Deep ZIP</button>
+          <p className="text-[11px]">Optional English model. You can also save the <a href={deepURL} target="_blank" rel="noreferrer" className="underline text-blue-900">GitHub release ZIP</a> and import it without extracting.</p>
+        </div>}
+        {ready&&<div className="space-y-2">
+          <button type="button" className={primary} onClick={()=>check(false)}>Check paper</button>
+          {hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
+          {stale&&<p>Text changed. Run a new check for current results.</p>}
+        </div>}
+      </>}
+
+      {review&&<ResearchResults review={review} editor={editor}/>}
+      {!busy&&((mode!=='deep'&&model)||(mode!=='standard'&&installed))&&
+        <div className="space-y-1 text-[11px] text-slate-500">
+          {mode!=='deep'&&model&&<div className="flex justify-between items-center"><span>{previous?'English v1 · On device':'English v2 · On device'}</span>
+            <button type="button" className="flex items-center gap-1 hover:underline" onClick={remove}><Trash2 size={11}/>Remove model</button></div>}
+          {mode!=='standard'&&installed&&<div className="flex justify-between items-center"><span>Deep {deepVersion} · Model {spec.version}</span>
+            <button type="button" className="flex items-center gap-1 hover:underline" onClick={()=>manageDeep('remove')}><Trash2 size={11}/>Remove Deep</button></div>}
+        </div>}
+      <div className="border-l-2 border-amber-400 pl-2.5 text-[11px] leading-relaxed">
+        <strong className="text-slate-800">A score is not a percentage of AI authorship.</strong> Human writing can trigger high scores. Never use a result as evidence of misconduct.
+      </div>
+
+      <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
+        <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
+        <p>The 0–100 index measures similarity to generated examples. Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The paper score is a word-weighted average of checked sections.</p>
+        <p>Coverage counts checked words among extracted prose. The flagged share counts checked words in higher-signal sections. Agreement counts sections where both models chose the same band.</p>
+        <p>Highlights show section scores. Amber means higher, lilac uncertain and blue lower. Individual sentences may differ.</p>
+        <p>Each section needs at least {MIN_WORDS} English word tokens. Titles, author fields, citation nodes, tables, figures, equations and reference blocks are excluded. Select body text for a partial check.</p>
+        <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Conclusions and body text need a high combined score and strong wording evidence for Deep to flag them. Open “Why this score?” for scores and examples.</p>
+      </details>
+      <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
+        <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Tests on published research</summary>
+        <p>Higher signals with Standard v2 and Deep {deepVersion}. More flags on generated samples and fewer on originals are better.</p>
+        <table className="w-full text-left tabular-nums"><thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
+          <tbody>{comparisons.map(([label,t])=>
+            <tr key={label} className="border-t border-slate-100"><td className="py-1 pr-1">{label} ({t.n})</td>
+              <td>{t.standard}</td><td className="font-semibold text-blue-950">{t.deep}</td><td>{t.hybrid}</td></tr>
+          )}</tbody>
+        </table>
+        <p>Tests used separate examples from DetectRL, TUM and SES, plus published journal articles. The wording classifiers trained on other examples from those datasets. Results vary with writing style and generator.</p>
+        <p>In the body text test, Standard flagged {audit.groups['TUM excerpt generated'].standard} of 50 generated introduction excerpts without headings. Deep flagged {audit.groups['TUM excerpt generated'].deep}. Use section headings to give the checker context.</p>
+        <h4 className="font-semibold text-slate-900">Additional Standard tests</h4>
+        <p>Across six journals, {flagCount('PMC/papers')} open-access papers published before 2020 had a flag in at least one sampled section.</p>
+        <table className="w-full text-left tabular-nums">
+          <caption className="text-left pb-1">Higher signals in older papers</caption>
+          <tbody>
+            {(['abstract','introduction','methods','results','discussion','conclusion'] as const).map(part =>
+              <tr key={part} className="border-t border-slate-100">
+                <th className="py-1 font-medium capitalize">{part}</th>
+                <td className="text-right">{flagCount(`PMC/${part}` as const)}</td>
+              </tr>)}
+          </tbody>
+        </table>
+        <p>On DetectRL abstracts, the checker flagged {flagCount('DetectRL/generated')} generated examples and {flagCount('DetectRL/human')} originals.</p>
+        <p>Performance varies widely. It flagged {flagCount('SciHRA/abstract/generated')} GPT-4o abstracts on SciHRA and {flagCount('TUM-GPT3/abstract/generated')} GPT-3 abstracts on TUM. Counts exclude skipped text.</p>
+        <p>The checker also flagged {flagCount('ScaleXI/abstract/human')} recent published abstracts labeled human by ScaleXI. Actual AI use in that set is unknown.</p>
+      </details>
+    </section>
+  );
+}

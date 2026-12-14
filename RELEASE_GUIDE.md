@@ -1,59 +1,62 @@
-# ScholarDraft — GitHub Pages & Multi-OS Release Guide
+# Releasing ScholarDraft 1.4.0
 
-ScholarDraft includes:
-1. **Desktop App (Electron)** for **Windows** (`.exe` installer + portable), **macOS** (Universal `.dmg` Apple Silicon + Intel), and **Linux** (`.AppImage` + `.deb`) with direct access to your device storage (`~/Documents/ScholarDraft`, native Save/Open dialogs, direct `Ctrl+S` overwrite on disk, and native PDF printing).
-2. **GitHub Pages Site** featuring an **Overview**, **Interactive Template Preview**, **Windows/macOS/Linux Download buttons** wired to GitHub Releases, plus a live browser editor at `/editor/`.
+The app version is `1.4.0` and the Git tag is `v1.4.0`. Read the [release notes](.github/releases/v1.4.0.md) before tagging.
 
----
+## Check the build
 
-## Fastest Way to Release (Automated via GitHub Actions)
+Use Node.js 22.12+ or 24 with npm and Chrome. Run the following from the project root. The mirror command downloads the verified 101.3 MB ZIP used by the offline Deep test. If that file is already in `release/models/`, you can skip the download.
 
-You **do not** need a Mac or Linux PC to build installers for all three operating systems. Pushing a version tag triggers `.github/workflows/release.yml` in the cloud to compile Windows, macOS, and Linux installers and publish them to **GitHub Releases** automatically.
-
-### Step 1 — Push code to GitHub & open in VS Code
-```bash
-git init
-git add .
-git commit -m "Initial ScholarDraft desktop and GitHub Pages setup"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
-git push -u origin main
+```sh
+npm ci --legacy-peer-deps
+npm run lint
+npm run test:research
+npm run research:mirror
+npm run build:electron
+npm run test:release -- --desktop
+npm run build:pages
+npx vite build --base=./ --outDir dist-pages/editor
+npm run test:release -- --pages
+npm run build
+npm run test:deep
+npm run test:writing
+npm run test:projects
+npm run test:authoring
+npm run test:pagination
 ```
 
-### Step 2 — One-Time GitHub Repository Settings
-1. Open your repository on GitHub → **Settings → Pages**:
-   - Under **Build and deployment → Source**, select **GitHub Actions**.
-2. Go to **Settings → Actions → General**:
-   - Under **Workflow permissions**, select **Read and write permissions** and click **Save**.
+The final web build keeps `dist/` available to VS Code Live Server. To test the Windows installer locally, run `npm run desktop:win`. If a sync client locks the packaging directory, run the following in PowerShell to use a fresh temporary folder. Both commands keep publishing disabled.
 
-Once enabled, `.github/workflows/pages.yml` automatically deploys your GitHub Pages site (`https://YOUR_USERNAME.github.io/YOUR_REPO/`).
-
-### Step 3 — Publish a Multi-OS Release from VS Code Terminal
-Whenever you are ready to release a new version (update `"version"` in `package.json` if desired):
-```bash
-git tag v1.0.0
-git push origin v1.0.0
+```powershell
+$output = Join-Path $env:TEMP ("ScholarDraft-" + [guid]::NewGuid())
+npm run desktop:win -- "--config.directories.output=$output"
 ```
-Wait ~3–5 minutes in the **Actions** tab on GitHub. It will create a GitHub Release containing:
-- `ScholarDraft-1.0.0-Windows-x64.exe` & `Portable.exe`
-- `ScholarDraft-1.0.0-macOS-arm64.dmg` & `x64.dmg`
-- `ScholarDraft-1.0.0-Linux-x64.AppImage` & `.deb`
 
-Your GitHub Pages download buttons automatically detect the latest release and link to these files!
+## Publish the app
 
----
+Review the current branch and outstanding changes. The following commands assume the release is on `main` and all changes in the named paths belong to this release. Exclude unrelated changes. Keep generated folders, local datasets, build logs and the model ZIP out of Git.
 
-## Running & Building Locally in VS Code
-
-```bash
-# Install dependencies (including Electron & electron-builder)
-npm install
-
-# Run the Electron Desktop App locally with live Vite dev server
-npm run desktop:dev
-
-# Package an installer for your current OS locally (outputs to release/)
-npm run desktop:win    # Windows (.exe)
-npm run desktop:mac    # macOS (.dmg)
-npm run desktop:linux  # Linux (.AppImage / .deb)
+```sh
+git status --short --branch
+git add -- .gitattributes .github README.md RELEASE_GUIDE.md electron-builder.yml electron package.json package-lock.json models docs/research scripts/research scripts/test-research.mjs scripts/test-deep.mjs scripts/test-release.mjs src tsconfig.json vite.config.ts
+git diff --cached --stat
+git diff --cached --check
 ```
+
+After reviewing, commit the changes, create the app tag on that commit and push both refs together.
+
+```sh
+git commit -m "Release ScholarDraft v1.4.0"
+git tag -a v1.4.0 -m "ScholarDraft v1.4.0"
+git push --atomic origin main v1.4.0
+```
+
+Follow both runs in [GitHub Actions](https://github.com/archivenoesis/ScholarDraft/actions).
+
+- **Deploy GitHub Pages** publishes the [overview](https://archivenoesis.github.io/ScholarDraft/) and [web editor](https://archivenoesis.github.io/ScholarDraft/editor/). It serves Standard v2 on demand and tries to mirror the verified Deep ZIP. If the mirror is unavailable, the editor still supports manual ZIP import.
+- **Build & Release Desktop App** builds Windows x64 installer and portable EXEs, macOS Intel and Apple silicon DMG and ZIP files, and Linux x64 AppImage, DEB and tar.gz files. After all three jobs pass, the workflow publishes the installers, update metadata and release notes to [v1.4.0](https://github.com/archivenoesis/ScholarDraft/releases/tag/v1.4.0).
+
+Confirm the release is marked latest, the overview links to it and the editor opens. Check model installation after Pages deployment because the desktop Standard download uses the published web asset. If a job fails, fix the cause or rerun the failed job before announcing the release.
+
+## Model versioning
+
+Deep 1.2 uses the existing [model-deep-en-1.0.0](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) package. The scoring changes ship in the app. No model upload or model tag is needed for 1.4.0. The separate model workflow is for a future change to the ZIP itself.

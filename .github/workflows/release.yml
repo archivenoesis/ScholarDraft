@@ -9,7 +9,10 @@ on:
       tag_name:
         description: 'Release tag version (including the v prefix)'
         required: true
-        default: 'v1.3.8'
+        default: 'v1.4.0'
+
+env:
+  RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
 
 permissions:
   contents: write
@@ -33,19 +36,19 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --legacy-peer-deps
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
 
-      - name: Sync package.json version from release tag
-        run: |
-          RAW_TAG="${{ inputs.tag_name || github.ref_name }}"
-          CLEAN_VER="${RAW_TAG#v}"
-          if [ -n "$CLEAN_VER" ]; then
-            npm version "$CLEAN_VER" --no-git-tag-version --allow-same-version
-          fi
+      - name: Sync app and lockfile versions from the release tag
         shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || exit 1
+          npm version "${RELEASE_TAG#v}" --no-git-tag-version --allow-same-version
 
       - name: Build web bundle for Electron
         run: npm run build:electron
+
+      - name: Verify app version, scoring files and desktop bundle
+        run: npm run test:release -- --desktop
 
       - name: Package desktop installers
         env:
@@ -71,7 +74,7 @@ jobs:
             release/*.AppImage
             release/*.deb
             release/*.tar.gz
-            release/*.yml
+            release/latest*.yml
             release/*.blockmap
           if-no-files-found: error
 
@@ -80,6 +83,16 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Find release notes for this version
+        id: notes
+        run: |
+          notes=".github/releases/$RELEASE_TAG.md"
+          if [ -f "$notes" ]; then
+            echo "path=$notes" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Download all OS installers
         uses: actions/download-artifact@v4
         with:
@@ -90,7 +103,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag_name || github.ref_name }}
-          name: ScholarDraft
+          target_commitish: ${{ github.sha }}
+          name: ScholarDraft ${{ env.RELEASE_TAG }}
+          body_path: ${{ steps.notes.outputs.path }}
           generate_release_notes: true
           files: |
             artifacts/*.exe
@@ -99,7 +114,7 @@ jobs:
             artifacts/*.AppImage
             artifacts/*.deb
             artifacts/*.tar.gz
-            artifacts/*.yml
+            artifacts/latest*.yml
             artifacts/*.blockmap
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

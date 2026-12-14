@@ -6,6 +6,7 @@ const { enableSpelling } = require('./spelling.cjs');
 const RELEASES_URL = 'https://github.com/archivenoesis/ScholarDraft/releases/latest';
 
 let mainWindow = null;
+require('./deep-model.cjs').enableModelDownload(ipcMain, () => mainWindow);
 let pendingOpenFilePath = null;
 let autoUpdaterInstance = null;
 let manualUpdateCheck = false;
@@ -34,6 +35,8 @@ function getAutoUpdater() {
   try {
     const { autoUpdater } = require('electron-updater');
     autoUpdater.autoDownload = false;
+    // Optional model assets are published as non-app prereleases.
+    autoUpdater.allowPrerelease = false;
     autoUpdater.autoInstallOnAppQuit = true;
 
     autoUpdater.on('checking-for-update', () => {
@@ -66,7 +69,7 @@ function getAutoUpdater() {
         if (res.ok) {
           const data = await res.json();
           const tag = String(data?.tag_name || '').replace(/^v/i, '');
-          if (tag && compareSemver(tag, app.getVersion()) > 0) {
+          if (!data?.prerelease && /^\d+\.\d+\.\d+$/.test(tag) && compareSemver(tag, app.getVersion()) > 0) {
             sendUpdateStatus({
               state: 'error',
               message: `ScholarDraft v${tag} is released on GitHub (updater feed lists v${app.getVersion()}). Click Releases to download directly.`,

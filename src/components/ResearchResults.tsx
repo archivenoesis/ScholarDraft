@@ -1,0 +1,207 @@
+import React, {useEffect, useState} from 'react';
+import type {Editor} from '@tiptap/core';
+import {ArrowUpRight, Download, Highlighter} from 'lucide-react';
+import {unparse} from 'papaparse';
+import spec from '../research/deep-manifest.json';
+import type {Section} from '../research/sections';
+import {deepVersion,displayScore, summarize, type Mode, type Measurement} from '../research/metrics';
+import {markSections} from '../extensions/ResearchHighlights';
+
+export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string};
+export type Review = {selected:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string};
+const labels = {
+  higher: ['Higher signal','bg-amber-100 text-amber-900'],
+  uncertain: ['Uncertain','bg-violet-100 text-violet-900'],
+  lower: ['Lower signal','bg-sky-100 text-sky-900'],
+  skipped: ['Skipped','bg-slate-100 text-slate-500'],
+};
+const percent=(x:number)=>x.toFixed(1)+'%';
+const signed=(n:number)=>(n>0?'+':'')+n.toFixed(1);
+
+// Only export fixed labels, model versions and measurements. Section titles,
+// evidence, filenames and repeated phrases can all contain manuscript text.
+function exportScores(review:Review, summary:ReturnType<typeof summarize>) {
+  const {mode,selected,findings,standardVersion}=review;
+  const rows=findings.map(({kind,result},index)=>({
+    Scope:selected?'Selection':'Paper',
+    Mode:mode,
+    'Standard version':standardVersion??'',
+    'Deep version':mode==='standard'?'':spec.version,
+    'Deep scoring version':mode==='standard'?'':deepVersion,
+    'Deep neural weight (%)':result?.neuralWeight==null?'':Math.round(result.neuralWeight*100),
+    'Section classifier share of wording (%)':result?.support?Math.round(result.support.share*100):'',
+    'Combined Deep signal before wording check':result?.support?displayScore(result.support.joint):'',
+    'Independent wording signal':result?.support?displayScore(result.support.wording):'',
+    'Overall signal (0-100)':displayScore(summary.score),
+    'Coverage (%)':summary.coverage.toFixed(1),
+    'Checked words in flagged sections (%)':summary.flaggedShare.toFixed(1),
+    'Section agreement (%)':mode==='hybrid'?summary.agreement.toFixed(1):'',
+    Section:index+1,
+    Type:kind,
+    Band:result?.signal??'skipped',
+    'Checked words':result?.words??0,
+    'Section signal (0-100)':result?displayScore(result.value):'',
+    'Standard (0-100)':result?.standard==null?'':displayScore(result.standard),
+    'Deep (0-100)':result?.deep==null?'':displayScore(result.deep),
+    Sentences:result?.style.sentences??'',
+    ...Object.fromEntries((result?.style.metrics??[]).map(([name,x])=>[name+' (%)',x?.toFixed(1)??''])),
+    Interpretation:'Similarity score only. Cannot establish authorship.',
+  }));
+  const fields=Array.from(new Set(rows.flatMap(row=>Object.keys(row))));
+  const blob=new Blob([unparse({fields,data:rows})],{type:'text/csv;charset=utf-8'});
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download='scholardraft-'+mode+'-scores.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+}
+
+function WordingEffects({name,rows}:{name:string;rows:Measurement['influences']}) {
+  return <div>
+    <h5 className="font-semibold text-slate-900">Wording effects on {name}</h5>
+    <p>Point change from including each term while holding the other inputs fixed. Effects can overlap.</p>
+    {rows.length===0&&<p>No individual term shifted the score by 0.05 points.</p>}
+    {rows.map(row=><div key={row.phrase} className="flex justify-between gap-2 mt-1">
+      <span className="break-words min-w-0">“{row.phrase}”</span>
+      <strong className={row.delta>0?'text-amber-800':'text-sky-800'}>{signed(row.delta)}</strong>
+    </div>)}
+  </div>;
+}
+
+function Details({result:r}:{result:Measurement}) {
+  return <details className="mt-2 border-t border-slate-100 pt-1.5 text-[11px]">
+    <summary className="cursor-pointer font-semibold text-blue-900">Why this score?</summary>
+    <div className="space-y-2.5 pt-2">
+      {r.standard!=null && r.deep!=null && <p>Standard {displayScore(r.standard)} · Deep {displayScore(r.deep)}. Hybrid averages the two scores equally.</p>}
+      {r.neuralWeight!=null && <div className="rounded-md bg-slate-50 p-2">
+        <h5 className="font-semibold text-slate-900">Deep {deepVersion} · Scoring weights</h5>
+        <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-teal-600" aria-hidden="true">
+          <div className="bg-blue-800" style={{width:percent(r.neuralWeight*100)}}/>
+        </div>
+        <div className="mt-1 flex justify-between font-semibold">
+          <span className="text-blue-800">Neural {Math.round(r.neuralWeight*100)}%</span>
+          <span className="text-teal-800">Wording {Math.round((1-r.neuralWeight)*100)}%</span>
+        </div>
+        <p className="mt-1">Deep combines the two signals before converting the result to points. Weights depend on the section type.</p>
+        {r.support&&<div className="mt-2 pt-2 border-t border-slate-200">
+          <h5 className="font-semibold text-slate-900">{r.support.kind==='body'?'Body text':'Conclusion'} check</h5>
+          <dl className="my-1.5 grid grid-cols-2 gap-2">
+            <div><dt>Combined</dt><dd className="text-sm font-semibold text-blue-950">{displayScore(r.support.joint)} / 100</dd></div>
+            <div><dt>Wording alone</dt><dd className="text-sm font-semibold text-teal-800">{displayScore(r.support.wording)} / 100</dd></div>
+          </dl>
+          <p>A section-specific classifier supplies {Math.round(r.support.share*100)}% of the wording signal. Both checks must reach 75 for a high Deep score.</p>
+          {r.support.joint>=75&&r.support.wording<75&&<p className="mt-1 font-semibold text-violet-800">
+            Deep marked this section uncertain because the wording check did not support the high combined score.
+          </p>}
+        </div>}
+      </div>}
+      {r.windows>0 && <div className="space-y-2">
+        <h5 className="font-semibold text-slate-900">Strongest neural passages</h5>
+        <p>Showing {r.evidence.length} of {r.windows} passages. Each score uses just that neural passage with the section’s wording score held fixed. The signed change shows its effect on the full Deep score.</p>
+        {r.evidence.map((p,i)=><div key={i} className="p-2 bg-slate-50 rounded">
+          <div className="flex justify-between text-blue-950 font-semibold">
+            <span>{displayScore(p.points)} / 100</span>
+            <span>{p.delta==null?'Only passage':signed(p.delta)+' pts'}</span>
+          </div>
+          {p.text.length>230?<details className="group break-words">
+            <summary className="cursor-pointer">
+              <span className="group-open:hidden">{p.text.slice(0,230)}…</span>
+              <span className="hidden group-open:inline">Collapse passage</span>
+            </summary>
+            <p>{p.text}</p>
+          </details>:<p className="break-words">{p.text}</p>}
+        </div>)}
+      </div>}
+      {r.deep!=null && <WordingEffects name="Deep" rows={r.deepInfluences}/>}
+      {r.standard!=null && <WordingEffects name="Standard" rows={r.influences}/>}
+      <div>
+        <h5 className="font-semibold text-slate-900">Writing patterns · {r.style.sentences} sentences</h5>
+        <p>These describe the writing. They do not establish who wrote it. Expand a metric for its calculation.</p>
+        {r.style.metrics.map(([name,value,note])=><details key={name} className="border-b border-slate-100 py-1">
+          <summary className="cursor-pointer"><strong className="float-right text-slate-900">{value==null?'—':percent(value)}</strong>{name}</summary>
+          <p className="text-slate-500">{value==null?'Too few examples to compare. ':''}{note}</p>
+        </details>)}
+      </div>
+      {r.style.phrases.length>0&&<div><h5 className="font-semibold text-slate-900">Repeated phrases</h5>
+        {r.style.phrases.map(([words,n])=><p className="break-words" key={words}>{n}× “{words}”</p>)}</div>}
+    </div>
+  </details>;
+}
+
+export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
+  const [mark,setMark]=useState(false);
+  const [higherOnly,setHigherOnly]=useState(false);
+  const {findings,mode,selected}=review;
+  const rows=findings.flatMap(x=>x.result?[x.result]:[]);
+  const summary=rows.length?summarize(rows,review.words):null;
+  const filtered=higherOnly?findings.filter(f=>f.result?.signal==='higher'):findings;
+  useEffect(()=>{
+    if(!mark)return;
+    markSections(editor,findings);
+    return ()=>markSections(editor,[]);
+  },[editor,mark,findings]);
+  const jump=(pos:number)=>{
+    if(editor.isDestroyed)return;
+    const element=editor.view.nodeDOM(pos);
+    if(!(element instanceof HTMLElement))return;
+    const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    element.scrollIntoView({behavior:reduced?'instant':'smooth',block:'center'});
+    if(!reduced)element.animate?.([{backgroundColor:'#fde68a'},{backgroundColor:'transparent'}],{duration:1400});
+  };
+  return <div className="space-y-2.5 tabular-nums">
+    <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
+      <div className="flex justify-between items-center">
+        <h4 className="font-semibold">{selected?'Selection':'Paper'} results</h4>
+        <span className="text-blue-200 capitalize">{mode}</span>
+      </div>
+      {summary?<><div className="mt-2 flex items-baseline gap-1">
+        <strong className="text-[32px] tracking-tight leading-none">{displayScore(summary.score)}</strong>
+        <span className="text-blue-200">/ 100</span><span className="ml-auto text-[11px]">AI signal</span>
+      </div>
+      <div className="my-3 rounded-full h-1.5 bg-white/20 overflow-hidden"><div className="h-full rounded-full bg-cyan-300" style={{width:summary.score+'%'}} /></div>
+      <dl className="text-[11px] grid grid-cols-2 gap-x-2 gap-y-1.5">
+        {mode==='hybrid'&&<>
+          <div><dt className="text-blue-200">Standard</dt><dd className="font-semibold">{displayScore(summary.standard)}/100</dd></div>
+          <div><dt className="text-blue-200">Deep</dt><dd className="font-semibold">{displayScore(summary.deep)}/100</dd></div>
+          <div className="col-span-2 flex justify-between"><dt className="text-blue-200">Section agreement</dt><dd>{percent(summary.agreement)}</dd></div>
+        </>}
+        <div><dt className="text-blue-200">Prose coverage</dt><dd className="font-semibold">{percent(summary.coverage)}</dd></div>
+        <div><dt className="text-blue-200">In flagged sections</dt><dd className="font-semibold">{percent(summary.flaggedShare)}</dd></div>
+      </dl>
+      <p className="mt-2 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked. Scores measure similarity and cannot prove authorship.</p>
+      </>:<p className="mt-2">No eligible sections. Each needs at least 80 words of English prose.</p>}
+    </div>
+    {summary&&<>
+      <p>{summary.flagged} of {rows.length} checked sections with higher signal. {summary.uncertain} uncertain · {findings.length-rows.length} skipped.</p>
+      <div className="flex gap-1.5 items-center text-[11px]">
+        <button type="button" aria-pressed={mark} onClick={()=>setMark(!mark)}
+          className="flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 aria-pressed:bg-sky-100">
+          <Highlighter size={12}/> Highlight sections
+        </button>
+        {summary.flagged>0&&<button type="button" aria-pressed={higherOnly} onClick={()=>setHigherOnly(!higherOnly)}
+          className="rounded-md px-2 py-1.5 border border-slate-200 aria-pressed:bg-amber-100">Flagged only</button>}
+      </div>
+      <button type="button" className="flex items-center gap-1 text-[11px] font-semibold text-blue-900 hover:underline"
+        title="All section scores and writing metrics, without manuscript text" onClick={()=>exportScores(review,summary)}>
+        <Download size={12}/> Export scores (.csv)
+      </button>
+    </>}
+    {filtered.map(({title,kind,pos,result,reason})=>{
+      const [label,tone]=labels[result?.signal??'skipped'];
+      return <div className="border border-slate-200 rounded-lg p-2.5" key={pos}>
+        <button type="button" aria-label={'Jump to '+title} className="block w-full text-left space-y-1.5 group" onClick={()=>jump(pos)}>
+          <span className="flex gap-1 items-center text-slate-900 font-semibold">
+            <span className="break-words min-w-0 group-hover:underline">{title}</span><ArrowUpRight size={12} className="shrink-0"/>
+            {result&&<span className="ml-auto whitespace-nowrap text-blue-950">{displayScore(result.value)}<span className="text-[10px] text-slate-500">/100</span></span>}
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px]">
+            <span className={'rounded px-1.5 py-0.5 font-medium '+tone}>{label}</span>
+            {result?result.words+' words':reason}
+          </span>
+          {result&&kind==='body'&&<span className="block text-[10px]">Exploratory · General prose</span>}
+        </button>
+        {result&&<Details result={result}/>}
+      </div>;
+    })}
+  </div>;
+}

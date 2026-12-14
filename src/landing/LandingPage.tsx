@@ -79,18 +79,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     }
 
     let cancelled = false;
+    const isAppRelease = (entry: { tag_name?: string; prerelease?: boolean; draft?: boolean }) =>
+      !entry?.draft && !entry?.prerelease && /^v?\d+\.\d+\.\d+$/.test(entry?.tag_name ?? '');
     fetch(`https://api.github.com/repos/${cleanRepo}/releases/latest`, {
       headers: { Accept: 'application/vnd.github+json' },
     })
       .then(async (res) => {
-        if (res.ok) return res.json();
+        if (res.ok) {
+          const latest = await res.json();
+          if (isAppRelease(latest)) return latest;
+        }
         const listRes = await fetch(
-          `https://api.github.com/repos/${cleanRepo}/releases?per_page=1`,
+          `https://api.github.com/repos/${cleanRepo}/releases?per_page=30`,
           { headers: { Accept: 'application/vnd.github+json' } }
         );
         if (!listRes.ok) return null;
         const arr = await listRes.json();
-        return Array.isArray(arr) && arr[0] ? arr[0] : null;
+        return Array.isArray(arr) ? arr.find(isAppRelease) ?? null : null;
       })
       .then((data) => {
         if (cancelled) return;
@@ -740,8 +745,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             Built for academic workflows, offline or online
           </h2>
           <p className="text-sm text-slate-600 mt-1.5">
-            Every layout rule, citation format, and export routine matches what
-            journals and conferences expect.
+            Draft, review, and export your paper with tools for academic writing.
           </p>
         </div>
 
@@ -805,6 +809,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <span className="font-mono-tabular text-xs">(Author, Year)</span>{' '}
               citations automatically while checking abstract length, caption
               placement, and undefined acronyms.
+            </p>
+          </div>
+          <div className="md:col-span-3 p-6 rounded-xl border border-slate-200 bg-white space-y-2.5">
+            <div className="text-xs font-semibold text-blue-900">
+              05. Optional AI Check · Beta
+            </div>
+            <h3 className="text-lg font-bold text-slate-950">
+              Review English writing on your device
+            </h3>
+            <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
+              Check your paper or a selection with Standard, Deep, or Hybrid. See how
+              wording and passage patterns affect each score, then export the numbers
+              without including manuscript text. Models install separately and scans
+              run locally. Scores can be wrong and cannot establish authorship.
             </p>
           </div>
         </div>

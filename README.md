@@ -6,12 +6,26 @@ WYSIWYG academic research paper editor for **Windows, macOS, Linux**, and the we
 
 ## Previewing locally
 
-Run `npm install` once in the project folder.
+Install dependencies with `npm ci --legacy-peer-deps` in the project folder.
 
 - **During development**, run `npm run dev` and open the URL Vite prints. Changes to the source update the preview automatically.
 - **With VS Code Live Server or Live Preview**, run `npm run build`, then open the project's `index.html` for the editor or `pages.html` for the overview. Both use the local build in `dist/`. Rebuild after editing source files, or leave `npm run build -- --watch` running.
 
 GitHub Pages and the desktop app use their own build commands. The generated preview folders stay out of Git.
+
+## Optional research AI check
+
+Open **AI Check** in the editor's right sidebar. Models are optional. Choose a mode and install it once on this device.
+
+| Mode | Installation | Use |
+| --- | --- | --- |
+| Standard | **Download model** or import [English v2](models/research-en-v2.json) (2.58 MB) | Fast default with wording effects |
+| Deep | **Download Deep** or **Import Deep ZIP** with the [separate model release](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) (101.3 MB) | Deep 1.2 checks passages and wording, with separate checks for conclusions and body text. Existing 1.0.0 packages work unchanged. |
+| Hybrid | Install both | Compare both scores, their average and section agreement |
+
+Choose **Check paper** or select body text and choose **Check selection**. Expand **Why this score?** for wording consistency, repeated phrases and other measurements. Jump to a section, highlight results temporarily, or **Export scores (.csv)** without including manuscript text. **Remove model** and **Remove Deep** delete the respective local copies.
+
+This experimental English checker runs locally on demand. Its 0–100 score measures similarity to generated examples. Human writing can trigger high scores, and generated writing can go undetected. See [mode comparison and offline setup](docs/research/deep.md) and [Standard results with original article links](docs/research/comparison.md). AI Check is available starting with ScholarDraft 1.4.0.
 
 ## Charts, tables and fonts
 
@@ -24,33 +38,14 @@ GitHub Pages and the desktop app use their own build commands. The generated pre
 
 Run `npm run test:authoring` and `npm run test:pagination` with Chrome installed to check editing, exports and page layout. Set `BROWSER_CHANNEL=msedge` to use Edge.
 
-## Building the Desktop App (`release/` Folder) in VS Code
+## Desktop builds and releases
 
-The `release/` folder does **not** exist until you run the build command locally (it is generated when packaging the app and ignored by Git).
+Use `npm run desktop:dev` for a live desktop preview. Run `npm run desktop:build` to package the app on your operating system. Local installers go into the ignored `release/` directory.
 
-Open the project folder in VS Code and run these commands in the terminal:
+| Target | Command | Files |
+| --- | --- | --- |
+| Windows x64 | `npm run desktop:win` | Installer and portable EXE |
+| macOS Intel and Apple silicon | `npm run desktop:mac` | DMG and ZIP for each architecture |
+| Linux x64 | `npm run desktop:linux` | AppImage, DEB and tar.gz |
 
-### 1. Pull latest code & install packages
-```bash
-git pull origin main
-npm install
-```
-
-### 2. Build the installer into `release/`
-Run the command for your operating system:
-```bash
-# Auto-detects your current OS (Windows, macOS, or Linux)
-npm run desktop:build
-```
-Or target a specific OS:
-- **Windows (`.exe` installer + portable):** `npm run desktop:win`
-- **macOS (`.dmg` + `.zip`):** `npm run desktop:mac`
-- **Linux (`.AppImage` + `.deb`):** `npm run desktop:linux`
-
-When the build finishes, a new **`release/`** folder is created in your project root containing the ready-to-upload installer files.
-
-### 3. Upload to GitHub Releases
-1. Go to `https://github.com/archivenoesis/ScholarDraft/releases/new`
-2. Create a tag (e.g. `v1.0.0`), attach the installer file(s) from the `release/` folder, and click **Publish release**.
-
-*(Tip: To build **Windows, macOS, and Linux** installers all at once without owning all 3 computers, see `RELEASE_GUIDE.md` — pushing `git tag v1.0.0 && git push origin v1.0.0` builds all three in GitHub Actions automatically.)*
+Pushing `main` deploys the overview and web editor. Pushing `v1.4.0` builds all three desktop versions and publishes the installers through GitHub Actions. See the [release guide](RELEASE_GUIDE.md) for the preflight checks and commands. The optional [Deep model](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) has its own release.

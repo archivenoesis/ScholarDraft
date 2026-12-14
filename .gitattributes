@@ -1,0 +1,5 @@
+models/*.json -text
+src/research/deep-calibration.json -text
+src/research/prose-calibration.json -text
+docs/research/*.json text eol=lf
+docs/research/*.md text eol=lf

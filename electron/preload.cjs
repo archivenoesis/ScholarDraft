@@ -1,6 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('scholarDesktop', {
+  downloadDeepModel: async (report) => {
+    const handler = (_event, percent) => report(percent);
+    ipcRenderer.on('scholardraft:deep-progress', handler);
+    try { return await ipcRenderer.invoke('scholardraft:deep-download'); }
+    finally { ipcRenderer.removeListener('scholardraft:deep-progress', handler); }
+  },
+  cancelDeepModel: () => ipcRenderer.send('scholardraft:deep-cancel'),
   getAppInfo: () => ipcRenderer.invoke('scholardraft:get-app-info'),
   savePaper: (payload) => ipcRenderer.invoke('scholardraft:save-paper', payload),
   openPaper: () => ipcRenderer.invoke('scholardraft:open-paper'),

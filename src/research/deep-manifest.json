@@ -1,0 +1,20 @@
+{
+  "version": "1.0.0",
+  "tag": "model-deep-en-1.0.0",
+  "filename": "scholardraft-deep-en-1.0.0.zip",
+  "repo": "archivenoesis/ScholarDraft",
+  "bytes": 101306745,
+  "sha256": "f3ef6e0f785e6af61f3321932791fca7ff42ae314451c41aedd2f6c458f50b02",
+  "upstream": "https://huggingface.co/zikh/scholarly-detector-v3/resolve/21d914f2ed41d4e948fcf04a1f825e472a33418f/",
+  "bands": {"low": 1.8402397268887103, "high": 4.000389501586691},
+  "assets": {
+    "model_quantized.onnx": "d43ce1b71283c20ba2b4980b6f57f93495da32ccb876969bdc1d65cd91e98ef0",
+    "tokenizer.json": "fa6e9e4de220a47ece0c8f9c1865f4e353419331bf8ba21ea9d34230a702ffcb",
+    "tokenizer_config.json": "f853245ab2fe0ed150498a22b75758baa52b7b69b25815fe701d3e5733691680",
+    "ort-wasm-simd-threaded.wasm": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+    "UPSTREAM.md": "536cf3b9ccf3c1b41524a161235cbb648e03e375fbfdc6f62b07b6842a8225a3",
+    "ORT-LICENSE.txt": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
+    "ORT-NOTICES.txt": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3",
+    "LICENSE-2.0.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  }
+}

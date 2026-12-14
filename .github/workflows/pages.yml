@@ -29,7 +29,11 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund --legacy-peer-deps
+        run: npm ci --no-audit --no-fund --legacy-peer-deps
+
+      - name: Fetch verified optional Deep model for browser installs
+        continue-on-error: true
+        run: npm run research:mirror
 
       - name: Build GitHub Pages Overview + Live Web Editor
         env:
@@ -37,6 +41,7 @@ jobs:
         run: |
           npm run build:pages
           npx vite build --base=./ --outDir dist-pages/editor
+          npm run test:release -- --pages
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

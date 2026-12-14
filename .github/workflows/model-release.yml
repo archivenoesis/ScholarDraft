@@ -1,0 +1,46 @@
+name: Publish optional Deep Check model
+on:
+  push:
+    tags:
+      - 'model-deep-en-*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deep-model-release
+  cancel-in-progress: false
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check pinned tag
+        run: |
+          node --input-type=module - <<'JS'
+          import {readFileSync,appendFileSync} from 'node:fs';
+          const spec=JSON.parse(readFileSync('src/research/deep-manifest.json'));
+          if (!/^model-deep-en-\d+\.\d+\.\d+$/.test(spec.tag) || spec.tag!=='model-deep-en-'+spec.version) throw Error('Invalid model version');
+          if (process.env.GITHUB_REF_TYPE==='tag' && spec.tag!==process.env.GITHUB_REF_NAME) throw Error('Wrong model tag');
+          appendFileSync(process.env.GITHUB_ENV, 'MODEL_TAG='+spec.tag+'\n');
+          JS
+      - name: Install package tools
+        run: npm ci --no-audit --no-fund --ignore-scripts --legacy-peer-deps
+      - name: Verify inputs and build deterministic package
+        run: |
+          npm run research:package
+          cd release/models
+          sha256sum -c *.zip.sha256
+      - name: Publish model assets separately from app installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$MODEL_TAG" release/models/*.zip release/models/*.zip.sha256 \
+            --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "ScholarDraft Deep Check · $MODEL_TAG (model only)" \
+            --notes-file docs/research/model-release.md

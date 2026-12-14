@@ -6,7 +6,9 @@ directories:
   output: release
 files:
   - dist/**/*
+  - "!dist/models/**"
   - electron/**/*
+  - src/research/deep-manifest.json
   - package.json
 win:
   target:

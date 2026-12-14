@@ -44,6 +44,8 @@ export interface DesktopRecoverySnapshot {
 }
 
 export interface ScholarDesktopAPI {
+  downloadDeepModel?: (report: (percent: number) => void) => Promise<ArrayBuffer>;
+  cancelDeepModel?: () => void;
   getAppInfo: () => Promise<DesktopAppInfo>;
   savePaper: (payload: {
     content: string;
