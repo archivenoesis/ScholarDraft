@@ -4,6 +4,8 @@ import { rememberRemovedParts, type RemovedParts } from './components/PaperParts
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { ParagraphIndent } from './extensions/ParagraphIndent';
+import { SectionNumbering } from './extensions/SectionNumbering';
+import { getProjectLink, setProjectLink } from './utils/projectLinks';
 import Superscript from '@tiptap/extension-superscript';
 import Subscript from '@tiptap/extension-subscript';
 import TextAlign from '@tiptap/extension-text-align';
@@ -195,6 +197,8 @@ export default function App() {
 
 
   const [templateId, setTemplateId] = useState<TemplateId>(initialState.templateId);
+  const templateRef = useRef(templateId);
+  templateRef.current = templateId;
   const [paperSize, setPaperSize] = useState<PaperSize>(initialState.paperSize);
   const [citationStyle, setCitationStyle] = useState<CitationStyle>(
     initialState.citationStyle
@@ -292,6 +296,7 @@ export default function App() {
   const editor = useEditor({
     extensions: [
       ParagraphIndent,
+      SectionNumbering.configure({ template: () => templateRef.current }),
       StarterKit.configure({
         heading: {
           levels: [1, 2, 3],
@@ -1022,6 +1027,9 @@ export default function App() {
     setLinkedFileHandle(handle ?? null);
     setLinkedDesktopPath(desktopPath ?? null);
     setLinkedFileName(fileName ?? null);
+    if (!existingId && fileName && (handle || desktopPath)) {
+      void setProjectLink(id, { fileName, handle, desktopPath });
+    }
     setTemplateId(state.templateId);
     setPaperSize(state.paperSize);
     setCitationStyle(state.citationStyle);
@@ -1167,6 +1175,13 @@ export default function App() {
       setLinkedFileHandle(result.handle);
       setLinkedDesktopPath(result.desktopPath ?? null);
       setLinkedFileName(result.fileName);
+      if (result.handle || result.desktopPath) {
+        void setProjectLink(activePaperId, {
+          fileName: result.fileName, handle: result.handle, desktopPath: result.desktopPath,
+        });
+      } else if (forceDialog) {
+        void setProjectLink(activePaperId);
+      }
       triggerSaveFlash();
     } catch (error) {
       window.alert('Save failed. ' + (error as Error).message);
@@ -1276,13 +1291,16 @@ export default function App() {
     loadParsedPaperState,
   ]);
 
-  const handleOpenSavedPaper = (entry: SavedPaperEntry) => {
-    loadParsedPaperState(entry.docState, null, null, entry.id);
+  const handleOpenSavedPaper = async (entry: SavedPaperEntry) => {
+    const link = await getProjectLink(entry.id);
+    if (activeIdRef.current !== activePaperId) return;
+    loadParsedPaperState(entry.docState, link?.fileName, link?.desktopPath, entry.id, link?.handle ?? undefined);
   };
 
   const handleDeleteSavedPaper = (id: string) => {
     bootId.current = null;
     removedByProject.current.delete(id);
+    void setProjectLink(id);
     const next = deleteSavedPaper(id);
     setSavedPapers(next);
 

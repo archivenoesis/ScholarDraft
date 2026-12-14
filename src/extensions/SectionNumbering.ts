@@ -1,0 +1,101 @@
+import { Extension } from '@tiptap/core';
+import { Plugin } from '@tiptap/pm/state';
+import type { EditorState } from '@tiptap/pm/state';
+import type { Node } from '@tiptap/pm/model';
+import type { TemplateId } from '../types/paper';
+import { toRoman } from '../utils/academicHelpers';
+
+function letters(n: number) {
+  let result = '';
+  while (n > 0) {
+    n--;
+    result = String.fromCharCode(65 + n % 26) + result;
+    n = Math.floor(n / 26);
+  }
+  return result;
+}
+
+// Only a visible numbering prefix opts a heading into the sequence.
+function prefix(node: Node, ieee: boolean) {
+  const text = node.textContent;
+  if (node.attrs.level === 2) {
+    return (ieee ? /^[IVXLCDM]+(?=\.\s)/ : /^\d+(?=\.\s)/).exec(text)?.[0];
+  }
+  if (node.attrs.level === 3) {
+    return (ieee ? /^[A-Z]{1,2}(?=\.\s)/ : /^\d+\.\d+(?=\s)/).exec(text)?.[0];
+  }
+}
+
+function removeNumber(state: EditorState, template: TemplateId, backwards: boolean) {
+  const { $from, empty } = state.selection;
+  if (!empty || $from.depth !== 1 || $from.parent.type.name !== 'heading') return;
+  if (template !== 'ieee' && template !== 'imrad' && template !== 'slr') return;
+  const number = prefix($from.parent, template === 'ieee');
+  if (!number) return;
+  const end = number.length + (template !== 'ieee' && $from.parent.attrs.level === 3 ? 1 : 2);
+  if (backwards ? $from.parentOffset !== end : $from.parentOffset !== 0) return;
+  return state.tr.delete($from.start(), $from.start() + end);
+}
+
+export const SectionNumbering = Extension.create<{ template: () => TemplateId }>({
+  name: 'sectionNumbering',
+
+  addKeyboardShortcuts() {
+    // Treat the prefix as one unit so a partial "III" isn't immediately rebuilt.
+    const remove = (backwards: boolean) => {
+      const tr = removeNumber(this.editor.state, this.options.template(), backwards);
+      if (!tr || !this.editor.isEditable) return false;
+      this.editor.view.dispatch(tr);
+      return true;
+    };
+    return { Backspace: () => remove(true), Delete: () => remove(false) };
+  },
+
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      appendTransaction: (transactions, before, after) => {
+        if (!transactions.some(tr => tr.docChanged)) return;
+        const template = this.options.template();
+        const ieee = template === 'ieee';
+        if (!ieee && template !== 'imrad' && template !== 'slr') return;
+
+        const tr = after.tr;
+        let section = 0;
+        let subsection = 0;
+        after.doc.forEach((node, pos, index) => {
+          if (node.type.name !== 'heading') return;
+          const level = node.attrs.level;
+          if (level !== 2 && level !== 3) return;
+          const number = prefix(node, ieee);
+          const start = tr.mapping.map(pos + 1);
+          if (!number) {
+            // Selecting just "II" and deleting it should also remove the orphan ". ".
+            const previous = before.doc.maybeChild(index);
+            if (previous?.type === node.type && previous.attrs.level === level) {
+              const old = prefix(previous, ieee);
+              if (old && previous.textContent.slice(old.length) === node.textContent) {
+                const orphan = (level === 3 && !ieee ? /^\s+/ : /^\.\s+/).exec(node.textContent);
+                if (orphan) tr.delete(start, start + orphan[0].length);
+              }
+            }
+            return;
+          }
+          let next: string;
+          if (level === 2) {
+            section++;
+            subsection = 0;
+            next = ieee ? toRoman(section) : String(section);
+          } else {
+            subsection++;
+            next = ieee ? letters(subsection) : String(Math.max(1, section)) + '.' + subsection;
+          }
+          if (number !== next) {
+            // Replace just the number, preserving title marks, citations and caret mapping.
+            tr.replaceWith(start, start + number.length, after.schema.text(next, node.firstChild?.marks));
+          }
+        });
+        return tr.docChanged ? tr : null;
+      },
+    })];
+  },
+});

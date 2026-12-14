@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/react';
+import { closeHistory } from '@tiptap/pm/history';
 import type { TemplateId } from '../types/paper';
-import { toRoman } from './academicHelpers';
+
 
 export type ShortcutId =
   | 'undo'
@@ -335,32 +336,9 @@ export function insertAutoNumberedSectionHeading(
   subLevel: boolean
 ): void {
   if (!editor || editor.isDestroyed) return;
-  let h2Count = 0;
-  let h3Count = 0;
-  editor.state.doc.descendants((node) => {
-    if (node.type.name === 'heading') {
-      const txt = node.textContent.trim().toUpperCase();
-      if (txt === 'REFERENCES' || txt === 'ACKNOWLEDGMENT') return;
-      if (node.attrs.level === 2) {
-        h2Count += 1;
-        h3Count = 0;
-      } else if (node.attrs.level >= 3) {
-        h3Count += 1;
-      }
-    }
-  });
-
-  let prefix = '';
-  if (templateId === 'ieee') {
-    prefix = subLevel
-      ? `${String.fromCharCode(65 + h3Count)}. `
-      : `${toRoman(h2Count + 1)}. `;
-  } else if (templateId === 'imrad' || templateId === 'slr') {
-    prefix = subLevel
-      ? `${Math.max(1, h2Count)}.${h3Count + 1} `
-      : `${h2Count + 1}. `;
-  }
-
+  // The numbering plugin resolves the final prefix from document order.
+  const prefix = templateId === 'ieee' ? (subLevel ? 'A. ' : 'I. ')
+    : templateId === 'imrad' || templateId === 'slr' ? (subLevel ? '1.1 ' : '1. ') : '';
   const defaultLabel = subLevel
     ? `${prefix}Subsection Heading`
     : templateId === 'ieee'
@@ -370,6 +348,10 @@ export function insertAutoNumberedSectionHeading(
   editor
     .chain()
     .focus()
+    .command(({ tr }) => {
+      closeHistory(tr);
+      return true;
+    })
     .insertContent({
       type: 'heading',
       attrs: { level: subLevel ? 3 : 2 },

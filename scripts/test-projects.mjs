@@ -131,3 +131,117 @@ test('File actions isolate projects and Paper Parts restores deleted content', a
   assert.equal(await projects.count(), before.length - 1);
   assert.deepEqual(errors, []);
 });
+
+test('Save keeps the original file after reopening and section numbers follow document order', async t => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1480, height: 900 } });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://**/*', route => route.abort());
+  const url = server.resolvedUrls.local[0];
+  const editor = page.locator('.paper-prose');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const headings = () => editor.locator('h2,h3').allTextContents();
+  await page.addInitScript(() => {
+    window.prompts = 0;
+    window.file = async name => (await navigator.storage.getDirectory()).getFileHandle(name, { create: true });
+    window.showOpenFilePicker = async () => [await window.file('original.json')];
+    window.showSaveFilePicker = async () => {
+      window.prompts++;
+      return window.file('copy.json');
+    };
+  });
+  await page.goto(url);
+  await page.evaluate(async () => {
+    const handle = await window.file('original.json');
+    const stream = await handle.createWritable();
+    await stream.write(JSON.stringify({
+      version: 1, templateId: 'ieee', references: [], paperSize: 'letter', citationStyle: 'ieee',
+      filenameMeta: { useAutoConvention: false, customTitle: 'Test draft' },
+      editorJson: { type: 'doc', content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'I. START' }] },
+        { type: 'paragraph' },
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'II. END', marks: [{type: 'bold'}] }] },
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'ACKNOWLEDGMENT' }] },
+      ] },
+    }));
+    await stream.close();
+  });
+  await button('Open File').click();
+  const insert = async () => {
+    await editor.evaluate(el => el.editor.commands.setTextSelection(el.editor.state.doc.firstChild.nodeSize + 1));
+    await button('Section').click();
+  };
+  await insert();
+  assert.deepEqual(await headings(), ['I. START', 'II. NEW SECTION', 'III. END', 'ACKNOWLEDGMENT']);
+  assert.equal(await editor.locator('h2 strong').innerText(), 'III. END');
+  await page.keyboard.press('Control+s');
+  const read = name => page.evaluate(async name => JSON.parse(await (await (await window.file(name)).getFile()).text()), name);
+  await button('Saved').waitFor();
+  assert.ok(JSON.stringify(await read('original.json')).includes('III. END'));
+  await page.reload();
+  await button('Open Test draft').click();
+  await editor.focus();
+  await editor.evaluate(el => {
+    const from = el.editor.state.doc.firstChild.nodeSize + 1;
+    el.editor.commands.setTextSelection({ from, to: from + 2 });
+  });
+  await page.waitForFunction(() => window.getSelection().toString() === 'II');
+  await page.keyboard.press('Backspace');
+  assert.deepEqual(await headings(), ['I. START', 'NEW SECTION', 'II. END', 'ACKNOWLEDGMENT']);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await headings(), ['I. START', 'II. NEW SECTION', 'III. END', 'ACKNOWLEDGMENT']);
+  await page.keyboard.press('Control+y');
+  await button('Save').click();
+  await button('Saved').waitFor();
+  assert.equal(await page.evaluate(() => window.prompts), 0);
+  const original = await read('original.json');
+  assert.equal(original.editorJson.content[2].content[0].text, 'II. END');
+  await button('Save').waitFor();
+  await button('File').click();
+  await button('Save As…').click();
+  await button('Saved').waitFor();
+  await button('Save').waitFor();
+  await editor.press('Control+End');
+  await page.keyboard.type('Extra');
+  await page.keyboard.press('Control+s');
+  await button('Saved').waitFor();
+  assert.ok(JSON.stringify(await read('copy.json')).includes('Extra'));
+  assert.deepEqual(await read('original.json'), original);
+  assert.equal(await page.evaluate(() => window.prompts), 1);
+  // A revoked write permission must not silently open Save As or save another copy.
+  await page.evaluate(() => {
+    FileSystemFileHandle.prototype.createWritable = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+  });
+  const warning = page.waitForEvent('dialog');
+  const save = page.keyboard.press('Control+s');
+  const dialog = await warning;
+  assert.match(dialog.message(), /write access/);
+  await dialog.accept();
+  await save;
+  assert.equal(await page.evaluate(() => window.prompts), 1);
+  await page.goto(url + '?template=imrad');
+  await editor.evaluate(el => el.editor.commands.setContent('<h2>1. First</h2><p></p><h2>2. Last</h2><h3>2.1 Results</h3>'));
+  await insert();
+  assert.deepEqual(await headings(), ['1. First', '2. New Section', '3. Last', '3.1 Results']);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await headings(), ['1. First', '2. Last', '2.1 Results']);
+  await editor.focus();
+  await editor.evaluate(el => el.editor.commands.setTextSelection(4));
+  await page.keyboard.press('Backspace');
+  assert.deepEqual(await headings(), ['First', '1. Last', '1.1 Results']);
+  await editor.evaluate(el => el.editor.commands.setContent('<h2>1. First</h2><p></p><h2>2. Last</h2><h3>2.1 Results</h3>'));
+  await insert();
+  await editor.evaluate(el => {
+    const { doc } = el.editor.state;
+    const from = doc.firstChild.nodeSize;
+    el.editor.commands.deleteRange({ from, to: from + doc.child(1).nodeSize });
+  });
+  assert.deepEqual(await headings(), ['1. First', '2. Last', '2.1 Results']);
+  assert.deepEqual(errors, []);
+});

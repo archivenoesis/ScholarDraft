@@ -209,8 +209,8 @@ export async function savePaperToDisk(
       await writable.write(payload);
       await writable.close();
       return { handle: existingHandle, fileName: existingHandle.name };
-    } catch {
-      // Handle became stale/revoked; fall through
+    } catch (error) {
+      throw new Error(`Could not update “${existingHandle.name}”. Check write access or use Save As to choose another file. ${(error as Error).message}`);
     }
   }
 
