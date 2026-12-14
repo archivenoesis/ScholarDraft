@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import logo from '../scholardraft.svg';
 import {
   ArrowRight,
   Check,
   Download,
-  FileText,
   FolderOpen,
   HardDrive,
   Laptop,
@@ -187,8 +187,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="max-w-[1200px] mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <a
             href="#top"
-            className="font-display font-bold text-lg tracking-tight text-slate-950 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2 font-display font-bold text-lg tracking-tight text-slate-950 whitespace-nowrap shrink-0"
           >
+            <img src={logo} alt="" width={32} height={32} className="hidden sm:block" />
             ScholarDraft
           </a>
 
@@ -979,7 +980,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       <footer className="border-t border-slate-200 bg-[#FAFAFA] py-8">
         <div className="max-w-[1200px] mx-auto px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-blue-900" />
+            <img src={logo} alt="" width={20} height={20} />
             <span className="font-display font-bold text-slate-900">
               ScholarDraft
             </span>

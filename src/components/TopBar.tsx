@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import logo from '../scholardraft.svg';
 import {
   Printer,
   FileDown,
@@ -150,9 +151,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="flex items-center gap-2 min-w-0">
         <button type="button" aria-label="Home" data-tooltip="Save draft and return Home" onClick={onSaveAndExit}
           className="flex items-center gap-1.5 shrink-0 rounded-md hover:bg-blue-100 px-1 py-0.5">
-          <div className="w-7 h-7 rounded bg-blue-900 text-white flex items-center justify-center shadow-xs">
-            <House className="w-4 h-4" />
-          </div>
+          <img src={logo} alt="" width={28} height={28} />
           <span className="hidden md:inline font-display font-bold text-sm tracking-tight text-slate-900 whitespace-nowrap">
             ScholarDraft
           </span>

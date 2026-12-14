@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import logo from '../scholardraft.svg';
 import { Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Search, Trash2 } from 'lucide-react';
 import type { SavedPaperEntry } from '../utils/localLibrary';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
@@ -27,7 +28,7 @@ export function HomePage(props: HomePageProps) {
       onClick={() => setMenu(null)} onKeyDown={e => { if (e.key === 'Escape') setMenu(null); }}>
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-3">
-          <span className="bg-blue-900 rounded-lg p-2 text-white"><FileText size={19}/></span>
+          <img src={logo} alt="" width={36} height={36} />
           <span className="font-display text-lg font-bold tracking-tight">ScholarDraft</span>
           <span className="border-l border-slate-200 pl-3 text-sm text-slate-500">Home</span>
         </div>
