@@ -86,10 +86,12 @@ test('editing inside node fields, typing bursts and returning to a paper', async
   await other.bringToFront();
   await page.bringToFront();
   await page.keyboard.type('Back!');
+  await page.waitForTimeout(4100);
+  assert.equal(await page.evaluate(() => window.writes), 0, 'wait for five seconds of inactivity');
   await page.waitForFunction(
     (text) => localStorage.getItem('scholardraft_active_doc_v4')?.includes(text),
     burst + 'Back!',
-    { timeout: 5000 },
+    { timeout: 12000 },
   );
   assert.deepEqual(results, Array(4).fill(['Alpha123 Omega', 8]));
   const saved = await page.evaluate(
@@ -104,7 +106,7 @@ test('editing inside node fields, typing bursts and returning to a paper', async
     ],
     Array(4).fill('Alpha123 Omega'),
   );
-  assert.ok(writes < burst.length / 2);
+  assert.equal(writes, 0, 'no draft writes during a short typing burst');
   // Headless Chrome need not hide background tabs. Exercise the desktop
   // lifecycle callbacks explicitly, including close before the save timer.
   const recovery = await prose.evaluate((el) => {

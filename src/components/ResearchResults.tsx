@@ -70,6 +70,9 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
     'Whole-paper signal (0-100)':review.paper?displayScore(review.paper.whole):'',
+    'Enhanced paper match':review.paper?.enhancedPaper?.name??'',
+    'Enhanced paper signal':review.paper?.enhancedPaper?displayScore(review.paper.enhancedPaper.points):'',
+    'Overall before enhanced paper check':review.paper?.enhancedPaper?displayScore(review.paper.enhancedPaper.prior):'',
     'Whole-paper weight (%)':review.paper?100*paperShare:0,
     'Passage average (0-100)':displayScore(summary.passageMean),
     'Sections in whole-paper check':review.paper?.sections??'',
@@ -83,6 +86,9 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Unit number':index+1,
     Section:review.paragraphs?'':index+1,
     Type:kind,
+    'Enhanced check':result?.enhanced?'Yes':'No',
+    'Enhanced comparison':result?.extra?.name??'',
+    'Signal before enhanced check':result?.extra?displayScore(result.extra.prior):'',
     'Score band':result?signalFor(result.value):'skipped',
     Band:result?.signal??'skipped',
     'Checked words':result?.words??0,
@@ -182,7 +188,7 @@ function Details({result:r}:{result:Measurement}) {
   </details>;
 }
 
-export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
+export function ResearchResults({review,editor,archived=false}:{review:Review;editor:Editor;archived?:boolean}) {
   const [mark,setMark]=useState(false);
   const [focus,setFocus]=useState<Section['ranges']>();
   const [higherOnly,setHigherOnly]=useState(false);
@@ -196,7 +202,7 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   const findings=React.useMemo(()=>review.findings.map(row=>{
     const result=row.result;
     if(!result)return row;
-    const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement);
+    const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement,result.extra?.prior);
     return signal===result.signal?row:{...row,result:{...result,signal}};
   }),[review,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
@@ -219,10 +225,10 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
     id,label,n:rows.filter(r=>patternOf(r)===id).length,
   }));
   useEffect(()=>{
-    if(pdf||(!mark&&!focus))return;
+    if(archived||pdf||(!mark&&!focus))return;
     markSections(editor,mark?findings:findings.filter(f=>f.ranges===focus),focus);
     return ()=>markSections(editor,[]);
-  },[editor,mark,findings,pdf,focus]);
+  },[editor,archived,mark,findings,pdf,focus]);
   const jump=(pos:number,ranges:Section['ranges'])=>{
     if(editor.isDestroyed)return;
     setFocus(focus===ranges?undefined:ranges);
@@ -247,6 +253,10 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         {review.paper&&<>
           <div><dt className="text-blue-200">Whole paper · {100*paperShare}%</dt><dd className="font-semibold">{displayScore(review.paper.whole)}/100</dd></div>
           <div><dt className="text-blue-200">Passage average · {100*(1-paperShare)}%</dt><dd className="font-semibold">{displayScore(summary.passageMean)}/100</dd></div>
+          {review.paper.enhancedPaper&&<div className="col-span-2 text-blue-50 border-t border-white/20 pt-2">
+            <strong>Enhanced paper match · {review.paper.enhancedPaper.name}</strong>
+            <p>Reading the eligible sections together gave {displayScore(review.paper.enhancedPaper.points)}/100. This sets a minimum for each mode after weighting. Before this step the score was {displayScore(review.paper.enhancedPaper.prior)}/100.</p>
+          </div>}
           <div className="col-span-2 text-blue-100">The paper check found draft matches in {review.paper.matches} of {review.paper.sections} sections. Passage flags are separate.</div>
         </>}
         {mode==='hybrid'&&<>
@@ -289,7 +299,7 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         <p>These comparisons can differ from the score. Wording alone cannot identify the author, model or editing history.</p>
       </div>
       <div className="flex gap-1.5 items-center text-[11px]">
-        {!pdf&&<button type="button" aria-pressed={mark} onClick={()=>{setFocus(undefined);setMark(!mark);}}
+        {!pdf&&!archived&&<button type="button" aria-pressed={mark} onClick={()=>{setFocus(undefined);setMark(!mark);}}
           className="flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 aria-pressed:bg-sky-100">
           <Highlighter size={12}/> Highlight {unit}s
         </button>}
@@ -320,9 +330,9 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
       const name=title+(paragraph?' · ¶'+paragraph:'')+(endParagraph?'–'+endParagraph:'');
       const included=[...new Set(ranges.map(r=>r.subsection).filter(Boolean))];
       return <div className="border border-slate-200 rounded-lg p-2.5" key={pos+'-'+paragraph}>
-        <button type="button" disabled={pdf} aria-pressed={pdf?undefined:focus===ranges} aria-label={pdf?undefined:'Jump to '+name} className="block w-full text-left space-y-1.5 group disabled:cursor-default" onClick={()=>jump(pos,ranges)}>
+        <button type="button" disabled={pdf||archived} aria-pressed={pdf||archived?undefined:focus===ranges} aria-label={pdf||archived?undefined:'Jump to '+name} className="block w-full text-left space-y-1.5 group disabled:cursor-default" onClick={()=>jump(pos,ranges)}>
           <span className="flex gap-1 items-center text-slate-900 font-semibold">
-            <span className={'break-words min-w-0 '+(pdf?'':'group-hover:underline')}>{name}</span>{!pdf&&<ArrowUpRight size={12} className="shrink-0"/>}
+            <span className={'break-words min-w-0 '+(pdf?'':'group-hover:underline')}>{name}</span>{!pdf&&!archived&&<ArrowUpRight size={12} className="shrink-0"/>}
             {result&&<span className="ml-auto whitespace-nowrap text-blue-950">{displayScore(result.value)}<span className="text-[10px] text-slate-500">/100</span></span>}
           </span>
           {page&&<span className="block text-[10px]">Starts on page {page}</span>}
@@ -334,12 +344,18 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
           </span>
           {result&&kind==='body'&&<span className="block text-[10px]">Exploratory · General prose</span>}
         </button>
-        {pdf&&excerpt&&<details className="mt-1.5 text-[11px]">
-          <summary className="cursor-pointer text-blue-900 font-semibold">Read PDF {unit}</summary>
+        {(pdf||archived)&&excerpt&&<details className="mt-1.5 text-[11px]">
+          <summary className="cursor-pointer text-blue-900 font-semibold">Read {pdf?'PDF':'saved'} {unit}</summary>
           <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>
         </details>}
-        {strict&&result&&result.value>=75&&!result.comparison.support&&<p className="text-[11px]">Stricter flags · weak supporting patterns</p>}
-        {strict&&result&&result.value>=75&&result.beforeAgreement!=null&&result.beforeAgreement<75&&<p className="text-[11px]">Stricter flags · below 75 without the joint draft check</p>}
+        {result?.extra?.conflict&&<p className="mt-2 rounded bg-violet-50 p-2 text-[11px]">Both enhanced abstract comparisons disagree with the high score. This flag is uncertain.</p>}
+        {result?.extra&&!result.extra.conflict&&<p className="mt-2 rounded bg-slate-50 p-2 text-[11px]">
+          <strong>Enhanced match · {result.extra.name}</strong><br/>
+          Before this comparison {displayScore(result.extra.prior)}/100. This pattern also occurs in human writing.
+          {strict&&result.extra.prior<75&&' Stricter flags keeps this result uncertain.'}
+        </p>}
+        {strict&&result&&result.value>=75&&!result.comparison.support&&!(result.extra&&result.extra.prior<75)&&<p className="text-[11px]">Stricter flags · weak supporting patterns</p>}
+        {strict&&result&&result.value>=75&&!(result.extra&&result.extra.prior<75)&&result.beforeAgreement!=null&&result.beforeAgreement<75&&<p className="text-[11px]">Stricter flags · below 75 without the joint draft check</p>}
         {result&&mixedEvidence(result)&&<p className="mt-2 text-[11px] text-violet-900">
           <strong>Mixed evidence.</strong> The score is low, but the wording closely resembles {result.comparison.match==='direct'?'generated drafts':'rewritten AI drafts'}. This passage is marked uncertain.
         </p>}

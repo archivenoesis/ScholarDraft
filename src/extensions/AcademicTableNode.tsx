@@ -1,3 +1,4 @@
+import { MoveBlock } from './MoveBlock';
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
@@ -51,7 +52,7 @@ import {
 } from '../utils/tableHelpers';
 
 interface ActiveCellRange extends TableCellRange {
-  section: 'header' | 'body';
+  section: 'header' | 'body' | 'both';
 }
 
 // The mirror gives the grid the wrapped text's intrinsic height, including
@@ -160,53 +161,6 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     }
   };
 
-  useEffect(() => {
-    const onWindowMouseMove = (e: MouseEvent) => {
-      if (!isDraggingCellsRef.current || !anchorRectRef.current) return;
-      const el = document
-        .elementFromPoint(e.clientX, e.clientY)
-        ?.closest('[data-cell-section]') as HTMLElement | null;
-      if (!el) return;
-      const sec = el.getAttribute('data-cell-section');
-      if (sec !== anchorRectRef.current.section) return;
-      const row = Number(el.getAttribute('data-cell-row'));
-      const col = Number(el.getAttribute('data-cell-col'));
-      const rSpan = Number(el.getAttribute('data-cell-rspan') || '1');
-      const cSpan = Number(el.getAttribute('data-cell-cspan') || '1');
-      if (Number.isNaN(row) || Number.isNaN(col)) return;
-      const a = anchorRectRef.current;
-      const next: ActiveCellRange = {
-        section: a.section,
-        startRow: Math.min(a.startRow, row),
-        startCol: Math.min(a.startCol, col),
-        endRow: Math.max(a.endRow, row + rSpan - 1),
-        endCol: Math.max(a.endCol, col + cSpan - 1),
-      };
-      const isMovingOutsideAnchor =
-        next.startRow !== a.startRow ||
-        next.startCol !== a.startCol ||
-        next.endRow !== a.endRow ||
-        next.endCol !== a.endCol;
-      if (isMovingOutsideAnchor) {
-        window.getSelection()?.removeAllRanges();
-        const activeEl = document.activeElement as HTMLElement | null;
-        if (activeEl?.matches('input,textarea')) {
-          activeEl.blur();
-        }
-        setCellRange(next);
-      }
-    };
-    const onWindowMouseUp = () => {
-      isDraggingCellsRef.current = false;
-    };
-    window.addEventListener('mousemove', onWindowMouseMove);
-    window.addEventListener('mouseup', onWindowMouseUp);
-    return () => {
-      window.removeEventListener('mousemove', onWindowMouseMove);
-      window.removeEventListener('mouseup', onWindowMouseUp);
-    };
-  }, []);
-
   const isTableSelected =
     !isViewMode &&
     (selectedBlockId === blockKey ||
@@ -296,7 +250,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   );
 
   const normalizedSelection = useMemo((): ActiveCellRange | null => {
-    if (!cellRange) return null;
+    if (!cellRange || cellRange.section==='both') return null;
     if (cellRange.section === 'header') {
       if (headerRows.length === 0) return null;
       const exp = expandHeaderRange(headerRows, leafColCount, cellRange);
@@ -614,65 +568,57 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       endCol: col + colSpan - 1,
     };
 
-    if (
-      e.shiftKey &&
-      anchorRectRef.current &&
-      anchorRectRef.current.section === section
-    ) {
+    if(e.button!==0)return;
+    if(e.shiftKey && anchorRectRef.current){
       e.preventDefault();
-      window.getSelection()?.removeAllRanges();
-      setCellRange({
-        section,
-        startRow: Math.min(anchorRectRef.current.startRow, rect.startRow),
-        startCol: Math.min(anchorRectRef.current.startCol, rect.startCol),
-        endRow: Math.max(anchorRectRef.current.endRow, rect.endRow),
-        endCol: Math.max(anchorRectRef.current.endCol, rect.endCol),
-      });
+      selectThrough(rect);
       return;
     }
-
-    anchorRectRef.current = rect;
-    isDraggingCellsRef.current = true;
+    anchorRectRef.current=rect;
+    isDraggingCellsRef.current=true;
     setCellRange(rect);
   };
 
-  const extendCellDrag = (
-    section: 'header' | 'body',
-    row: number,
-    col: number,
-    rowSpan: number,
-    colSpan: number
-  ) => {
-    if (
-      !isDraggingCellsRef.current ||
-      !anchorRectRef.current ||
-      anchorRectRef.current.section !== section
-    ) {
-      return;
-    }
-    const a = anchorRectRef.current;
-    const next: ActiveCellRange = {
-      section,
-      startRow: Math.min(a.startRow, row),
-      startCol: Math.min(a.startCol, col),
-      endRow: Math.max(a.endRow, row + rowSpan - 1),
-      endCol: Math.max(a.endCol, col + colSpan - 1),
+  const selectThrough = (end:ActiveCellRange) => {
+    const a=anchorRectRef.current;
+    if(!a)return;
+    const mixed=a.section!==end.section;
+    const offset=(cell:ActiveCellRange)=>mixed&&cell.section==='body'?headerRows.length:0;
+    const next:ActiveCellRange={
+      section:mixed?'both':a.section,
+      startRow:Math.min(a.startRow+offset(a),end.startRow+offset(end)),
+      endRow:Math.max(a.endRow+offset(a),end.endRow+offset(end)),
+      startCol:Math.min(a.startCol,end.startCol),
+      endCol:Math.max(a.endCol,end.endCol),
     };
-    const isMovingOutsideAnchor =
-      next.startRow !== a.startRow ||
-      next.startCol !== a.startCol ||
-      next.endRow !== a.endRow ||
-      next.endCol !== a.endCol;
-
-    if (isMovingOutsideAnchor) {
+    if(mixed||a.startRow!==end.startRow||a.startCol!==end.startCol){
       window.getSelection()?.removeAllRanges();
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (activeEl?.matches('input,textarea')) {
-        activeEl.blur();
-      }
-      setCellRange(next);
+      root.current?.focus({preventScroll:true});
     }
+    setCellRange(next);
   };
+
+  useEffect(()=>{
+    const move=(e:MouseEvent)=>{
+      if(!isDraggingCellsRef.current)return;
+      if(!(e.buttons&1)){stop();return;}
+      const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-cell-section]');
+      if(!cell||!root.current?.contains(cell))return;
+      const d=cell.dataset;
+      const row=Number(d.cellRow),col=Number(d.cellCol);
+      selectThrough({section:d.cellSection as ActiveCellRange['section'],startRow:row,startCol:col,
+        endRow:row+Number(d.cellRspan||1)-1,endCol:col+Number(d.cellCspan||1)-1});
+    };
+    const stop=()=>{isDraggingCellsRef.current=false;};
+    window.addEventListener('mousemove',move);
+    window.addEventListener('mouseup',stop);
+    window.addEventListener('blur',stop);
+    return ()=>{
+      window.removeEventListener('mousemove',move);
+      window.removeEventListener('mouseup',stop);
+      window.removeEventListener('blur',stop);
+    };
+  },[headerRows.length]);
 
   const isCellInSelection = (
     section: 'header' | 'body',
@@ -681,6 +627,11 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     rowSpan: number,
     colSpan: number
   ): boolean => {
+    if(cellRange?.section==='both'){
+      const y=row+(section==='body'?headerRows.length:0);
+      return y<=cellRange.endRow && y+rowSpan>cellRange.startRow &&
+        col<=cellRange.endCol && col+colSpan>cellRange.startCol;
+    }
     if (!normalizedSelection || normalizedSelection.section !== section) {
       return false;
     }
@@ -695,6 +646,28 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       col <= normalizedSelection.endCol &&
       c2 >= normalizedSelection.startCol
     );
+  };
+
+  // Use grid coordinates so a merged cell contributes its text only once.
+  const selectedGrid = () => {
+    const matrix = Array.from({length:headerRows.length+rows.length},()=>Array<string>(leafColCount).fill(''));
+    const nextHeaders=headerRows.map(row=>row.slice());
+    const nextRows=rows.map(row=>row.slice());
+    for(const p of headerPlacements.flat()){
+      if(!isCellInSelection('header',p.gridRow,p.gridCol,p.rowSpan,p.colSpan))continue;
+      matrix[p.gridRow][p.gridCol]=p.cell.text;
+      nextHeaders[p.rIdx][p.cIdx]={...p.cell,text:''};
+    }
+    rows.forEach((row,r)=>row.forEach((value,c)=>{
+      if(!isCellInSelection('body',r,c,1,1))return;
+      matrix[r+headerRows.length][c]=value;
+      nextRows[r][c]='';
+    }));
+    const range=normalizedSelection??cellRange!;
+    const offset=range.section==='body'?headerRows.length:0;
+    const text=matrix.slice(range.startRow+offset,range.endRow+offset+1)
+      .map(row=>row.slice(range.startCol,range.endCol+1).join('\t')).join('\n');
+    return {text,nextHeaders,nextRows};
   };
 
   const isFullSpan = span === 'full';
@@ -738,20 +711,39 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     >
       <div
         ref={root}
+        tabIndex={-1}
+        data-cell-range={cellRange?.section}
         data-table-layout={JSON.stringify(breaks)}
-        className={`relative p-1.5 rounded transition-colors ${
+        className={`relative outline-none p-1.5 rounded transition-colors ${
           showToolbar && parts.length===1 ? 'ring-1 ring-blue-900/60 bg-blue-50/20' : ''
         }`}
         onMouseDownCapture={() => selectThisTableOnly()}
         onFocusCapture={() => selectThisTableOnly()}
+        onCopy={e=>{
+          if(!cellRange||e.target!==root.current)return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.clipboardData.setData('text/plain',selectedGrid().text);
+        }}
         onKeyDown={(e) => {
+          if(cellRange && e.target===root.current && ['Delete','Backspace'].includes(e.key)){
+            e.preventDefault();
+            e.stopPropagation();
+            if(editor.state.selection instanceof NodeSelection && editor.state.selection.from===getPos()){
+              deleteNode();
+            }else{
+              const {nextHeaders,nextRows}=selectedGrid();
+              updateAttributes({rows:nextRows,headerRows:nextHeaders});
+            }
+            return;
+          }
           if (matchesShortcut(e.nativeEvent, 'mergeTableCells') && isMultiCellSelected) {
             e.preventDefault();
             e.stopPropagation();
             handleMergeSelectedCells();
             return;
           }
-          if (e.key === 'Escape' && isMultiCellSelected) {
+          if (e.key === 'Escape' && cellRange) {
             setCellRange(null);
             anchorRectRef.current = null;
           }
@@ -762,6 +754,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         {showToolbar && (
           <div className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+4px)] w-max max-w-[min(480px,85vw)] z-20 flex items-center justify-center">
             <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans max-w-[95vw]">
+              <MoveBlock editor={editor} getPos={getPos}/>
+              <button type="button" className="p-1 hover:bg-slate-700 rounded" onMouseDown={e=>e.preventDefault()}
+                onClick={()=>{
+                  anchorRectRef.current={section:'header',startRow:0,endRow:0,startCol:0,endCol:0};
+                  selectThrough({section:'body',startRow:rows.length-1,endRow:rows.length-1,startCol:leafColCount-1,endCol:leafColCount-1});
+                  const at=getPos();
+                  if(typeof at==='number')editor.commands.setNodeSelection(at);
+                }}>Select table</button>
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -1065,22 +1065,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                 p.colSpan
                               )
                             }
-                            onMouseEnter={() =>
-                              extendCellDrag(
-                                'header',
-                                p.gridRow,
-                                p.gridCol,
-                                p.rowSpan,
-                                p.colSpan
-                              )
-                            }
                             className={`${cellPadding(p.gridCol,p.colSpan)} font-bold relative ${cellBorderClass} ${
                               p.colSpan > 1 && visual.borders === 'booktabs'
                                 ? 'border-b border-slate-400'
                                 : ''
                             } ${
                               isSelectedCell
-                                ? 'bg-blue-200/75 text-slate-950 ring-2 ring-inset ring-blue-700'
+                                ? 'bg-blue-200/75 text-slate-950'
                                 : ''
                             } ${alignClass}`}
                           >
@@ -1180,12 +1171,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           onMouseDown={(e) =>
                             beginCellDrag(e, 'body', rIdx, cIdx, rowSpan, colSpan)
                           }
-                          onMouseEnter={() =>
-                            extendCellDrag('body', rIdx, cIdx, rowSpan, colSpan)
-                          }
                           className={`${cellPadding(cIdx,colSpan)} ${cellBorderClass} ${
                             isSelectedCell
-                              ? 'bg-blue-200/75 ring-2 ring-inset ring-blue-700'
+                              ? 'bg-blue-200/75'
                               : ''
                           } ${alignClass}`}
                         >

@@ -1,3 +1,5 @@
+import { summarize, displayScore } from '../research/metrics';
+import { reviewHistory } from '../research/history';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
@@ -9,46 +11,19 @@ import { reviewUnits, sectionsOf } from '../research/sections';
 import {paperShare,scoreDocument} from '../research/documentFeatures';
 import documentModel from '../research/document-calibration.json';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
-import { totals } from '../../docs/research/comparison.json';
+import benchmark from '../../docs/research/current-benchmark.json';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
 import spec from '../research/deep-manifest.json';
 import { deepVersion, measure, type Mode } from '../research/metrics';
 import { ResearchResults, type Review, type Finding } from './ResearchResults';
-import { validation, reserved, audit } from '../../docs/research/prose-evaluation.json';
-import { groups as reviewGroups } from '../../docs/research/review-evaluation.json';
-import { groups as externalGroups } from '../../docs/research/review-audit.json';
-import { academic, articles, additional, pairs } from '../../docs/research/agreement-results.json';
-import { standard as documentResults } from '../../docs/research/document-results.json';
-
-function documentTotals(label:'generated'|'human'){
-  return Object.entries(documentResults).filter(([name])=>name.endsWith(label))
-    .reduce(({n,high,under15},[,{standard:{after}}])=>({
-      n:n+after.n,high:high+after.high,under15:under15+after.under15
-    }),{n:0,high:0,under15:0});
-}
-const originals=documentTotals('human'),generated=documentTotals('generated');
-
-const testGroups = [
-  ['AI research',academic.after.generated],
-  ['Human research',academic.after.human],
-  ['AI articles',articles.after.generated],
-  ['Human articles',articles.after.human],
-  ['More AI drafts',additional.after.direct],
-  ['Rewritten AI',additional.after.rewritten],
-  ['More human text',additional.after.human],
-  ['Paired AI drafts',pairs.after.generated],
-  ['Paired originals',pairs.after.human],
+const benchmarkRows = [
+  ['AI-generated', benchmark.labels.Generated],
+  ['Human-written', benchmark.labels.Human],
+  ['AI-revised', benchmark.labels.Revised],
+  ['Recent publications', benchmark.labels['Contemporary human label']],
 ] as const;
-
-const comparisons = [
-  ['Generated abstracts',validation.groups.generated],
-  ['Original abstracts',validation.groups['DetectRL human']],
-  ['Generated conclusions',reserved.groups['conclusion generated']],
-  ['Original conclusions',reserved.groups['conclusion human']],
-  ['Generated body text',audit.groups.generated],
-  ['Original body text',audit.groups.human],
-] as const;
+const count = (n:number) => n.toLocaleString('en-US');
 
 function bodySelected(editor: Editor) {
   const selection=editor.state.selection;
@@ -58,7 +33,7 @@ function bodySelected(editor: Editor) {
 const primary = 'w-full flex items-center justify-center gap-2 rounded-lg bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 disabled:opacity-60';
 const secondary = 'w-full flex items-center justify-center gap-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-800 font-medium py-2';
 
-export default function ResearchPanel({ editor, template }: { editor: Editor; template: TemplateId }) {
+export default function ResearchPanel({ editor, template, project }: { project:string; editor: Editor; template: TemplateId }) {
   const [mode,setMode] = useState<Mode>('standard');
   const [installed,setInstalled] = useState(false);
   const [deepError,setDeepError] = useState('');
@@ -67,18 +42,27 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
   const job = useRef<AbortController | null>(null);
   const [model, setModel] = useState<Model>();
   const previous = model?.format === 'scholardraft-ensemble-v1';
-  const flagCount = (key: keyof typeof totals) => {
-    const { before, higher, n } = totals[key];
-    return (previous ? before : higher) + ' of ' + n;
-  };
   const [busy, setBusy] = useState('Checking local storage…');
   const [error, setError] = useState('');
+  const [history,setHistory] = useState<Review[]>([]);
+  const [historyError,setHistoryError] = useState(false);
+  const historyRows=React.useMemo(()=>history.map(item=>{
+    const measured=item.findings.flatMap(f=>f.result?[f.result]:[]);
+    const score=measured.length?displayScore(summarize(measured,item.words,item.paper).score):null;
+    return {item,score};
+  }),[history]);
+  const [past,setPast] = useState<Review>();
+  const refresh = (change?:Review|string) => {
+    void reviewHistory(project,change).then(setHistory).catch(()=>setHistoryError(true));
+  };
+  useEffect(()=>{ refresh(); },[project]);
   const [review, setReview] = useState<Review>();
   const [stale, setStale] = useState(false);
   const [hasSelection, setHasSelection] = useState(bodySelected(editor));
   const file = useRef<HTMLInputElement>(null);
   const pdfFile = useRef<HTMLInputElement>(null);
   const [pdf,setPdf] = useState<PdfInput>();
+  const [enhanced,setEnhanced]=useState(true);
   const [paragraphs,setParagraphs] = useState(false);
   const [splitSubsections,setSplitSubsections] = useState(false);
   const [groupShort,setGroupShort] = useState(true);
@@ -269,15 +253,20 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         setBusy(status);
         const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
-        const result=measure(text,section.kind,mode==='deep'?undefined:model,neural);
+        const result=measure(text,section.kind,mode==='deep'?undefined:model,neural,enhanced);
         findings.push({...section,result,excerpt:pdf?text:text.slice(0,320)});
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       signal.throwIfAborted();
       const paper=selected||(previous&&mode!=='deep')?undefined:
         scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]),documentModel);
-      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
-        standardVersion:mode==='deep'?undefined:previous?'v1':'v2'});
+      if(id===scan.current&&!signal.aborted){
+        const report:Review={findings,words,selected,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
+        standardVersion:mode==='deep'?undefined:previous?'v1':'v2'};
+        setReview(report);
+        setPast(undefined);
+        refresh(report);
+      }
     }catch(e){
       if(!signal.aborted)setError(e instanceof Error ? e.message : 'Check failed. Try a smaller selection.');
     }finally{
@@ -298,6 +287,29 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         {!review && <p>Compare English prose with patterns learned from human and AI-generated research writing.</p>}
       </div>
 
+      {historyError&&<p role="alert">Could not access check history. Export your report before editing.</p>}
+      {!!history.length&&<details className="rounded-lg border border-slate-200 p-2.5">
+        <summary className="cursor-pointer font-semibold text-blue-950">Check history ({history.length})</summary>
+        <div className="max-h-56 overflow-auto divide-y divide-slate-200">
+          {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-2 py-2">
+            <button type="button" className="flex-1 text-left text-blue-900 hover:underline" onClick={()=>setPast(item)}>
+              {new Date(item.checkedAt).toLocaleString()}<br/>
+              {item.pdf?'PDF':item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
+              {score!=null&&<strong className="block">Signal {score}/100</strong>}
+            </button>
+            <button type="button" className="text-red-700" onClick={()=>{
+              if(!confirm('Delete this saved check?'))return;
+              refresh(item.checkedAt);
+              if(past?.checkedAt===item.checkedAt)setPast(undefined);
+            }}>Delete</button>
+          </div>)}
+        </div>
+      </details>}
+      {past&&<div className="space-y-2">
+        <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close saved report</button>
+        <p>Saved {new Date(past.checkedAt).toLocaleString()}. This report may differ from the current text.</p>
+        <ResearchResults key={past.checkedAt} review={past} editor={editor} archived/>
+      </div>}
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
         <input hidden type="file" ref={pdfFile} accept=".pdf,application/pdf" aria-label="PDF to check"
           onChange={event=>{
@@ -357,7 +369,12 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         <p>{mode==='standard'?'Fast statistical check using wording and sentence patterns.':
           mode==='deep'?'Checks short passages with a neural model and weighs wording across the section. Uses your CPU and may take longer.':
           'Combines Standard and Deep equally. Compare both scores and see where they agree.'}</p>
-        <p className="text-[11px] mt-1">Checks stay on this device. Closing this panel clears results and imported text.</p>
+        <label className="mt-3 flex items-center gap-2 font-semibold text-blue-950">
+          <input type="checkbox" checked={enhanced} disabled={!!busy}
+            onChange={e=>{clearResults();setEnhanced(e.target.checked);}}/>Enhanced draft check
+        </label>
+        <p className="text-[11px]">Looks for patterns in newer AI drafts and humanized text. Heavily edited human writing can also match. Switch off for the earlier scoring method.</p>
+        <p className="text-[11px] mt-1">Completed checks and excerpts, including PDF text, stay in this project’s history on this device. They are excluded from project files.</p>
       </div>}
 
       {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}
@@ -390,11 +407,12 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         {ready&&<div className="space-y-2">
           <button type="button" className={primary} onClick={()=>check(false)}>{pdf?'Check PDF':'Check paper'}</button>
           {!pdf&&hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
-          {stale&&<p>Text changed. Run a new check for current results.</p>}
+          {stale&&<p>Text changed. Open Check history for earlier reports or run a new check.</p>}
         </div>}
       </>}
 
-      {review&&<ResearchResults review={review} editor={editor}/>}
+
+      {review&&!past&&<ResearchResults review={review} editor={editor}/>}
       {!busy&&((mode!=='deep'&&model)||(mode!=='standard'&&installed))&&
         <div className="space-y-1 text-[11px] text-slate-500">
           {mode!=='deep'&&model&&<div className="flex justify-between items-center"><span>{previous?'English v1 · On device':'English v2 · On device'}</span>
@@ -409,12 +427,13 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
         <p>Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The passage average weights each score by its checked word count.</p>
-        <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. Selections, short papers and papers with duplicate sections use the passage average alone.</p>
+        <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. For 1,000 to 20,000 checked words, an enhanced match across all eligible sections can raise the weighted score. The combined whole-paper comparison uses three models together. It is experimental and can flag human writing. Passage flags stay separate. Selections and papers without a whole-paper reading use the passage average alone.</p>
         <p>The paper check uses wording across the checked text and the passage average. Deep also uses neural evidence. When two or more sections match draft patterns, a second check measures how consistently those patterns recur. The stronger reading supplies the whole-paper score.</p>
         <p>Whole-paper and passage results can disagree, especially with a mixture of original and generated sections. Inspect individual passages before drawing conclusions.</p>
         <p>For long introductions and body text with a draft signal, the checker averages wording features across sentence groups. A separate check looks for wording shared by generated and rewritten drafts.</p>
         <p>A strong draft match is averaged with a lower base score. When both draft checks support the match, their joint score sets a minimum for each mode. The checks share wording features, so they can make the same mistake. Conclusions, conflicting matches and matches to edited human writing keep their base scores.</p>
-        <p>A low score with a distinct draft match appears as uncertain. Stricter flags marks a high result uncertain if supporting patterns are weak or if only the joint score pushed it above the threshold. The numbers stay the same.</p>
+        <p>A low score with a distinct draft match appears as uncertain. With stricter flags, weak support or a high score reached only through the joint or enhanced check makes the result uncertain. The numbers stay the same.</p>
+        <p>Enhanced draft check uses the strongest qualifying comparison as a minimum score for each mode. It checks scientific abstracts, technical reasoning in non-abstract passages of at least 250 words and generated or rewritten drafts. It skips conflicting matches and recognized edits of human originals. When both new comparisons disagree with a high abstract score, its flag becomes uncertain. The comparisons can make the same mistake.</p>
         <p>Coverage counts checked words among extracted prose. The flagged share counts words in higher-signal passages. Agreement counts where both models chose the same band. Amber highlights mean higher, lilac uncertain and blue lower.</p>
         <p>Each passage needs {MIN_WORDS} English word tokens. The editor checks a structured abstract as one block and skips metadata, citations, tables, figures, equations and reference blocks. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
         <p>Comparisons look for patterns in generated drafts, AI-polished human writing and AI drafts rewritten by paraphrasers or humanizers. Style, subject and translation can produce similar patterns. A weak match cannot rule out editing.</p>
@@ -422,53 +441,23 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Its base score for conclusions and body text needs both combined and wording evidence to reach 75. Open “Why this score?” for the calculation.</p>
       </details>
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
-        <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Tests on published research</summary>
-        <h4 className="font-semibold text-slate-900">How did the whole-paper check perform?</h4>
-        <p>Standard scored {generated.high} of {generated.n} generated samples at 75 or above. Of {originals.n} human samples, {originals.under15} scored below 15 and {originals.high} reached 75 or above.</p>
-        <p>The generated samples each contained an abstract, introduction and conclusion. Human samples also included longer, pre-2020 articles. Results may differ on full-length generated papers or a mixture of human and AI writing.</p>
-        <h4 className="font-semibold text-slate-900">How often did each mode flag a passage?</h4>
-        <table className="w-full text-left tabular-nums">
-          <thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
-          <tbody>{testGroups.map(([label,group])=><tr key={label} className="border-t border-slate-100">
-            <th className="py-1 pr-1 font-normal">{label} ({group.n.toLocaleString()})</th>
-            {(['standard','deep','hybrid'] as const).map(key=><td key={key} className="pr-1">{(100*group[key].higher/group.n).toFixed(1)}%</td>)}
-          </tr>)}</tbody>
-        </table>
-        <p>These are higher-signal rates with stricter flags off. A flag on a human sample is a false alarm. Uncertain results stay in the sample count. These rates cannot tell you the chance that a particular paper was AI-written.</p>
-        <p>Research results pool three development sets of English passages. A separate TELL test used 200 articles, including humanized and paraphrased examples. Results can change sharply with a different writing style.</p>
-        <p>The rewritten group includes paraphrases, back translations and humanized drafts. Each mode flagged only 1 of 20 humanized o1-pro articles in TELL.</p>
-        <p>The last two rows compare 160 additional originals with generated versions. Detection was much stronger on research abstracts than on the other 80 pairs.</p>
-        <h4 className="font-semibold text-slate-900">Earlier research by section</h4>
-        <p>The results below predate sentence grouping and draft adjustments.</p>
-        <p>Higher signals with Standard v2 and Deep {deepVersion}. More flags on generated samples and fewer on originals are better.</p>
-        <table className="w-full text-left tabular-nums"><thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
-          <tbody>{comparisons.map(([label,t])=>
-            <tr key={label} className="border-t border-slate-100"><td className="py-1 pr-1">{label} ({t.n})</td>
-              <td>{t.standard}</td><td className="font-semibold text-blue-950">{t.deep}</td><td>{t.hybrid}</td></tr>
+        <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Benchmark • {count(benchmark.all.tested)} passages</summary>
+        <p>Enhanced Standard checked abstracts, introductions and conclusions. Each row counts passages, and one paper can contribute several.</p>
+        <table className="w-full text-right tabular-nums">
+          <caption className="text-left font-semibold text-slate-800 pb-1">High flags with default settings</caption>
+          <thead><tr><th className="text-left">Writing</th><th>Tested</th><th>Flagged</th><th>Rate</th></tr></thead>
+          <tbody>{benchmarkRows.map(([label,row])=>
+            <tr key={label} className="border-t border-slate-200">
+              <th scope="row" className="py-1 text-left font-medium">{label}</th>
+              <td>{count(row.tested)}</td><td>{count(row.high)}</td><td>{row.highPct}%</td>
+            </tr>
           )}</tbody>
         </table>
-        <p>Tests used separate examples from DetectRL, TUM and SES, plus published journal articles. The wording classifiers trained on other examples from those datasets. Results vary with writing style and generator.</p>
-        <p>In the body text test, Standard flagged {audit.groups['TUM excerpt generated'].standard} of 50 generated introduction excerpts without headings. Deep flagged {audit.groups['TUM excerpt generated'].deep}. Use section headings to give the checker context.</p>
-        <h4 className="font-semibold text-slate-900">Experimental writing comparisons</h4>
-        <p>The rewritten pattern matched {reviewGroups.ood_phi4_humanized_2026.rewritten} of {reviewGroups.ood_phi4_humanized_2026.n} eligible humanized Phi-4 samples across several genres. It also matched {reviewGroups['TOEFL real'].rewritten} of {reviewGroups['TOEFL real'].n} distinct human TOEFL essays.</p>
-        <p>In a separate article test, that same pattern matched {externalGroups['humanized_o1-pro'].rewritten} of {externalGroups['humanized_o1-pro'].n} humanized o1-pro articles and {externalGroups['paraphrased_gpt-4o'].rewritten} of {externalGroups['paraphrased_gpt-4o'].n} paraphrased GPT-4o articles. No match can rule out AI use.</p>
-        <p>The edited pattern matched {reviewGroups['DetectRL polished human'].edited} of {reviewGroups['DetectRL polished human'].n} polished abstracts but {reviewGroups['arXiv edited grammar'].edited} of {reviewGroups['arXiv edited grammar'].n} grammar edits. Light edits are easy to miss.</p>
-        <p>On {reviewGroups['arXiv human'].n} original arXiv abstracts, stricter flags reduced Standard highs from {reviewGroups['arXiv human'].standard} to {reviewGroups['arXiv human'].supported}. On {reviewGroups['TUM excerpt generated'].n} generated introduction excerpts they reduced highs from {reviewGroups['TUM excerpt generated'].standard} to {reviewGroups['TUM excerpt generated'].supported}. These development results may differ on your text.</p>
-        <h4 className="font-semibold text-slate-900">Additional Standard tests</h4>
-        <p>Across six journals, {flagCount('PMC/papers')} open-access papers published before 2020 had a flag in at least one sampled section.</p>
-        <table className="w-full text-left tabular-nums">
-          <caption className="text-left pb-1">Higher signals in older papers</caption>
-          <tbody>
-            {(['abstract','introduction','methods','results','discussion','conclusion'] as const).map(part =>
-              <tr key={part} className="border-t border-slate-100">
-                <th className="py-1 font-medium capitalize">{part}</th>
-                <td className="text-right">{flagCount(`PMC/${part}` as const)}</td>
-              </tr>)}
-          </tbody>
-        </table>
-        <p>On DetectRL abstracts, the checker flagged {flagCount('DetectRL/generated')} generated examples and {flagCount('DetectRL/human')} originals.</p>
-        <p>Performance varies widely. It flagged {flagCount('SciHRA/abstract/generated')} GPT-4o abstracts on SciHRA and {flagCount('TUM-GPT3/abstract/generated')} GPT-3 abstracts on TUM. Counts exclude skipped text.</p>
-        <p>The checker also flagged {flagCount('ScaleXI/abstract/human')} recent published abstracts labeled human by ScaleXI. Actual AI use in that set is unknown.</p>
+        <p>Uncertain scores count as unflagged. AI-revised passages include edits and paraphrases. The recent publications were labeled human, but their actual AI use is unknown.</p>
+        <p><strong>What we missed.</strong> The checker missed {count(benchmark.labels.Generated.notFlagged)} AI passages, especially older GPT-3 abstracts. It falsely flagged {count(benchmark.labels.Human.high)} human passages. Human introductions had the highest false-positive rate ({benchmark.sections['Human/introduction'].highPct}%).</p>
+        <p><strong>Stricter flags</strong> cut human false positives to {benchmark.labels.Human.strictPct}% but caught only {benchmark.labels.Generated.strictPct}% of AI passages.</p>
+        <p><strong>What we’re improving.</strong> We’re working on heavily rewritten AI drafts and reducing false flags on human introductions. In a separate test, the checker missed all three new full-paper rewrites.</p>
+        <p>Use flags to guide review. A score cannot establish authorship.</p>
       </details>
     </section>
   );

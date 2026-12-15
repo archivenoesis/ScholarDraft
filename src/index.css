@@ -716,3 +716,6 @@
     column-fill: auto !important;
   }
 }
+
+/* Only the toolbar grip should start a drag while selecting cells. */
+.paper-prose .node-academicTable { -webkit-user-drag: none; }

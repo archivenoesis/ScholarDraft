@@ -1,0 +1,66 @@
+import { Extension, type JSONContent } from '@tiptap/core';
+import type { Node } from '@tiptap/pm/model';
+import { ReplaceStep } from '@tiptap/pm/transform';
+import { Plugin, type Transaction } from '@tiptap/pm/state';
+
+const newId = () => crypto.randomUUID?.() ?? 'asset-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+
+export function paperAssets(doc: Node) {
+  const items: {node:Node; pos:number}[] = [];
+  doc.descendants((node,pos)=>{
+    if (node.type.name === 'academicTable' || node.type.name === 'academicFigure') items.push({node,pos});
+    return !node.isTextblock;
+  });
+  return items;
+}
+
+export function storedAssets(doc:Node):JSONContent[] {
+  return Array.isArray(doc.attrs.storedAssets) ? doc.attrs.storedAssets.filter((item:JSONContent)=>
+    item?.attrs && (item.type==='academicTable'||item.type==='academicFigure')) : [];
+}
+
+// A replacement confined to one text block cannot add or remove a paper block.
+export function isInlineEdit(tr:Transaction) {
+  if(tr.steps.length!==1)return false;
+  const step=tr.steps[0];
+  if(!(step instanceof ReplaceStep) || step.slice.openStart || step.slice.openEnd)return false;
+  const start=tr.before.resolve(step.from);
+  return start.parent.isTextblock && step.to<=start.end() &&
+    step.slice.content.content.every(node=>node.isInline);
+}
+
+// Only detached blocks need a second home. Live blocks are always read from the paper.
+export const PaperAssets = Extension.create({
+  name:'paperAssets',
+  addGlobalAttributes(){
+    return [{types:['doc'],attributes:{storedAssets:{default:null,rendered:false}}}];
+  },
+  addProseMirrorPlugins(){
+    return [new Plugin({
+      appendTransaction(transactions, before, after){
+        if(!transactions.some(t=>t.docChanged&&!isInlineEdit(t))) return null;
+        const tr=after.tr;
+        const ids=new Set<string>();
+        const live=paperAssets(after.doc);
+        for(const {node,pos} of live){
+          let id=node.attrs.id;
+          if(!id||ids.has(id)){
+            id=newId();
+            tr.setNodeMarkup(pos,undefined,{...node.attrs,id});
+          }
+          ids.add(id);
+        }
+        const stored=storedAssets(after.doc);
+        const next=stored.filter(item=>!ids.has(item.attrs!.id));
+        for(const {node} of paperAssets(before.doc)){
+          if(ids.has(node.attrs.id) || (!node.attrs.id && live.some(item=>item.node===node)))continue;
+          next.push({...node.toJSON(),attrs:{...node.attrs,id:node.attrs.id||newId()}});
+        }
+        if(next.length!==stored.length||next.some((item,i)=>item!==stored[i])){
+          tr.setDocAttribute('storedAssets',next.length?next:null);
+        }
+        return tr.docChanged ? tr.setMeta('addToHistory',false) : null;
+      }
+    })];
+  }
+});

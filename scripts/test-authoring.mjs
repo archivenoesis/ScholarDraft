@@ -437,3 +437,68 @@ test('selected words update separately from the total in editing and reading vie
   await page.evaluate(() => window.getSelection().removeAllRanges());
   await page.getByText('2 words selected', { exact: true }).waitFor({ state: 'hidden' });
 });
+
+test('table selection, moving blocks and restoring stored items', async t => {
+  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
+  t.after(() => server.close());
+  await server.listen();
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1480, height: 900 } });
+  page.setDefaultTimeout(12000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('https://**/*', route => route.abort());
+  await page.goto(server.resolvedUrls.local[0] + '?template=blank');
+  const editor = page.locator('.paper-prose');
+  const dialog = page.getByRole('dialog');
+  const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
+  const types = () => editor.evaluate(el => el.editor.getJSON().content.map(node => node.type));
+
+  await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
+    {type:'paragraph',content:[{type:'text',text:'Above'}]},
+    {type:'academicTable',attrs:{id:'one',title:'My data',rows:[['A','B','C'],['1','2','3']]}},
+    {type:'academicFigure',attrs:{id:'two',caption:'Diagram'}},
+    {type:'paragraph'}
+  ]}));
+  const table=editor.locator('.node-academicTable');
+  const first=table.locator('td textarea').first();
+  await first.click();
+  const point=async el=>{
+    const box=await el.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  };
+  await point(first);
+  await page.mouse.down();
+  await point(table.locator('td').last());
+  const selected=table.locator('[data-cell-section][class*="bg-blue-200"]');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-cell-section][class*="bg-blue-200"]').length===6);
+  await point(table.locator('td').nth(1));
+  await page.mouse.up();
+  await selected.nth(2).waitFor({state:'detached'});
+  assert.equal(await selected.count(),2);
+  await page.keyboard.press('Delete');
+  assert.deepEqual(await editor.evaluate(el=>el.editor.getJSON().content[1].attrs.rows[0]),['','','C']);
+  await first.click();
+  await button('Select table',table).click();
+  await selected.nth(8).waitFor();
+  assert.equal(await selected.count(),9);
+  await button('Move down',table).click();
+  assert.equal((await types())[2],'academicTable');
+  await editor.evaluate(el=>el.editor.commands.deleteSelection());
+  await button('Tables & figures').click();
+  await dialog.getByText('Stored only').first().waitFor();
+  await button('Insert at cursor',dialog).click();
+  assert.ok((await types()).includes('academicTable'));
+  await editor.evaluate(el=>{
+    const ed=el.editor;
+    ed.commands.deleteRange({from:0,to:ed.state.doc.content.size});
+    ed.commands.setContent(ed.getJSON());
+  });
+  await button('Tables & figures').click();
+  assert.equal(await dialog.getByText('Stored only').count(),2);
+  page.once('dialog',d=>d.accept());
+  await button('Delete from storage',dialog).first().click();
+  assert.equal(await dialog.getByText('Stored only').count(),1);
+  assert.deepEqual(errors,[]);
+});

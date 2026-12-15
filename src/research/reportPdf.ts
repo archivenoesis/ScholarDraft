@@ -120,6 +120,8 @@ function priorities(review:Review,s:Summary):Content {
   const notes:Content[]=[{text:action,bold:true,color:ink,linkToDestination:anchor(i)}];
   if(review.paper){
     const diff=s.score-s.passageMean;
+    const enhancedPaper=review.paper.enhancedPaper;
+    if(enhancedPaper)notes.push(note('Enhanced paper match — '+enhancedPaper.name+'. Combined prose signal '+displayScore(enhancedPaper.points)+'/100 sets a minimum for each mode after weighting. Before this comparison the overall score was '+displayScore(enhancedPaper.prior)+'/100. Passage flags are separate.'));
     notes.push(note('Whole paper '+displayScore(review.paper.whole)+' ('+100*paperShare+'% weight)   /   Passage average '+
       displayScore(s.passageMean)+' ('+100*(1-paperShare)+'% weight). '+
       (Math.abs(diff)<.05?'The readings agree within 0.1 points.':'The overall score is '+Math.abs(diff).toFixed(1)+' points '+(diff>0?'above':'below')+' the passage average.')+
@@ -173,6 +175,7 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
   const versions=[review.standardVersion && 'Standard '+review.standardVersion,
     review.mode!=='standard' && 'Deep '+deepVersion+' (network '+networkVersion+')',
+    review.findings.some(f=>f.result?.enhanced)&&'Enhanced draft check v1',
     'Writing comparisons '+comparisonVersion].filter(Boolean).join('   /   ');
   const words=rows.reduce((s,r)=>s+r.words,0);
   const body:TableCell[][]=[headingCells(['Writing pattern','Passages','Words','Share','What the comparison found'])];
@@ -208,7 +211,7 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
     label('How flags are assigned'),
     field('Score bands','Lower is below 40. Uncertain is 40 to under 75. Higher starts at 75. Grouped paragraphs share one score. Skipped text does not affect the score.'),
     field('Mixed evidence','A strong generated or rewritten match moves a lower reading to uncertain. '+(strict?
-      'Stricter flags also move higher readings to uncertain if the comparison is weak or the joint draft check was needed to reach 75.':'Stricter flags were off.')),
+      'Stricter flags also move higher readings to uncertain if the comparison is weak or the joint or enhanced draft check was needed to reach 75.':'Stricter flags were off.')),
     note('A whole-paper reading requires at least three distinct eligible sections. It can change the overall score without changing passage flags.'),
     label('Passage comparison'),
     note('Each measured passage counts once, regardless of length. The median is the middle reading, or the average of the two middle readings.'),
@@ -239,9 +242,12 @@ function detail(f:Finding,index:number,withText:boolean):Content {
   if(withText&&f.title)stack.push(field('Heading',clean(f.title,85)));
   if(!r)stack.push(field('Skipped',f.reason??'Insufficient prose'));
   else {
+    if(r.extra)stack.push(field('Enhanced draft check',r.extra.name+'. Signal before this comparison '+displayScore(r.extra.prior)+'/100. Edited human writing can also match.'));
     const raw=signalFor(r.value);
     if(raw!==r.signal)stack.push(field('Score band changed',raw==='lower'?
       'Lower to uncertain. The writing comparison and low score disagree.':
+      r.extra?.conflict?'Higher to uncertain. Both enhanced abstract comparisons disagree.':
+      r.extra&&r.extra.prior<75?'Higher to uncertain. Elevated only by the enhanced check.':
       r.beforeAgreement!=null&&r.beforeAgreement<75?'Higher to uncertain. Below 75 without the joint draft check.':
       'Higher to uncertain. Stricter flags found weak support for the high score.'));
     if(r.deep!=null&&r.standard!=null)stack.push(field('Model scores',

@@ -1,3 +1,5 @@
+import { PaperAssets, isInlineEdit } from './extensions/PaperAssets';
+import { reviewHistory } from './research/history';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor } from '@tiptap/react';
 import { rememberRemovedParts, type RemovedParts } from './components/PaperPartsMenu';
@@ -322,6 +324,7 @@ export default function App() {
   const editor = useEditor({
     extensions: [
       ParagraphIndent,
+      PaperAssets,
       FindText,
       ResearchHighlights,
       SectionNumbering.configure({ template: () => templateRef.current }),
@@ -362,7 +365,9 @@ export default function App() {
     },
     onUpdate: ({ editor: ed, transaction }) => {
       if (!hasActivePaperRef.current || !transaction.docChanged) return;
-      rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
+      if (transaction.before.childCount !== ed.state.doc.childCount || !isInlineEdit(transaction)) {
+        rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
+      }
       const now = performance.now();
       if (snapshotTimer.current === null) {
         burstStart.current = now;
@@ -373,7 +378,7 @@ export default function App() {
         if (ed.isDestroyed || activeIdRef.current !== activePaperId || !hasActivePaperRef.current) return;
         setEditorJson(ed.getJSON());
         setPendingEdits(false);
-      }, Math.min(180, Math.max(0, 900 - (now - burstStart.current))));
+      }, Math.min(500, Math.max(0, 3500 - (now - burstStart.current))));
     },
     onSelectionUpdate: ({ editor: ed }) => {
       const sel = ed.state.selection;
@@ -476,29 +481,6 @@ export default function App() {
     }
   }, [activePaperId, hasActivePaper]);
 
-  // Persist the latest batched snapshot. Explicit saves always read the editor.
-  useEffect(() => {
-    if (!hasActivePaper) return;
-    const now = new Date().toISOString();
-    const docState: PaperDocumentState = {
-      version: 1,
-      templateId,
-      paperSize,
-      citationStyle,
-      filenameMeta,
-      editorJson,
-      references,
-      lastSavedAt: now,
-    };
-    try {
-      localStorage.removeItem(LIBRARY_CLEARED_KEY);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(docState));
-      setLastSavedAt(now);
-    } catch {
-      // Ignore quota errors if very large base64 images exceed storage; IndexedDB + Electron disk recovery still preserve it
-    }
-  }, [hasActivePaper, templateId, paperSize, citationStyle, filenameMeta, editorJson, references]);
-
   // Keep browser document.title and @page print dimensions synced for clean PDF export
   useEffect(() => {
     document.title = isHome ? 'Home — ScholarDraft' : `${formatAcademicFilename(filenameMeta)} — ScholarDraft`;
@@ -527,47 +509,49 @@ export default function App() {
     [editorJson, references, templateId]
   );
 
-  // Crash-safe local library & disk recovery persistence (350ms fast commit + unload sync flush)
+  // Reset on the live edit event, independent of React's statistics snapshots.
+  // Keep a recovery checkpoint even when typing never pauses for five seconds.
   useEffect(() => {
-    if (!hasActivePaper) return;
-    const timer = setTimeout(() => {
+    if (!hasActivePaper || !editor || editor.isDestroyed) return;
+    let timer: number | undefined;
+    let firstEdit: number | undefined;
+    const persist = () => {
+      firstEdit = undefined;
+      if (editor.isDestroyed || !hasActivePaperRef.current || activeIdRef.current !== activePaperId) return;
       const now = new Date().toISOString();
-      const stateForLibrary: PaperDocumentState = {
-        version: 1,
-        templateId,
-        paperSize,
-        citationStyle,
-        filenameMeta,
-        editorJson,
-        references,
-        lastSavedAt: now,
+      const liveJson = editor.getJSON();
+      const state: PaperDocumentState = {
+        version: 1, templateId, paperSize, citationStyle, filenameMeta,
+        editorJson: liveJson, references, lastSavedAt: now,
       };
-      const nextLibrary = upsertSavedPaper(
-        activePaperId,
-        stateForLibrary,
-        analysis.wordCount
-      );
+      try {
+        localStorage.removeItem(LIBRARY_CLEARED_KEY);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        setLastSavedAt(now);
+      } catch {
+        // Large images can exceed localStorage. Still attempt IndexedDB and desktop recovery.
+      }
+      const words = analyzeDocument(liveJson, references, templateId).wordCount;
+      const nextLibrary = upsertSavedPaper(activePaperId, state, words);
       setSavedPapers(nextLibrary);
       void saveCrashRecoverySnapshot({
-        activePaperId,
-        activeDoc: stateForLibrary,
-        savedPapers: nextLibrary,
-        customTemplate: readCustomTemplateSafe(),
-        updatedAt: now,
+        activePaperId, activeDoc: state, savedPapers: nextLibrary,
+        customTemplate: readCustomTemplateSafe(), updatedAt: now,
       });
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [
-    hasActivePaper,
-    activePaperId,
-    templateId,
-    paperSize,
-    citationStyle,
-    filenameMeta,
-    editorJson,
-    references,
-    analysis.wordCount,
-  ]);
+    };
+    const schedule = () => {
+      const now = performance.now();
+      firstEdit ??= now;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(persist, Math.min(5000, Math.max(0, firstEdit + 60000 - now)));
+    };
+    schedule();
+    editor.on('update', schedule);
+    return () => {
+      editor.off('update', schedule);
+      window.clearTimeout(timer);
+    };
+  }, [hasActivePaper, editor, activePaperId, templateId, paperSize, citationStyle, filenameMeta, references]);
 
   const flushActivePaperSync = useCallback(() => {
     if (!hasActivePaperRef.current) return;
@@ -1363,6 +1347,7 @@ export default function App() {
     removedByProject.current.delete(id);
     void setProjectLink(id);
     const next = deleteSavedPaper(id);
+    void reviewHistory(id,'clear').catch(()=>{});
     setSavedPapers(next);
 
     try {
@@ -1465,6 +1450,11 @@ export default function App() {
   // Unified OS-aware keyboard shortcuts (Mac vs Windows/Linux)
   useEffect(() => {
     const onGlobalKeyDown = (e: KeyboardEvent) => {
+      // Printable characters without shortcut modifiers belong to the focused field.
+      if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) return;
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
+      if (e.target instanceof Element && e.target.matches('[data-cell-range]') &&
+          ['Delete','Backspace'].includes(e.key)) return;
       const anyModalOpen =
         localPapersOpen ||
         latexModalOpen ||
@@ -2185,7 +2175,7 @@ export default function App() {
                 onChangeTab={setSidebarTab}
                 researchPanel={editor && (
                   <React.Suspense fallback={<p className="p-4 text-xs">Loading AI Check…</p>}>
-                    <ResearchPanel key={activePaperId + templateId} editor={editor} template={templateId} />
+                    <ResearchPanel project={activePaperId} key={activePaperId + templateId} editor={editor} template={templateId} />
                   </React.Suspense>
                 )}
                 outline={analysis.outline}

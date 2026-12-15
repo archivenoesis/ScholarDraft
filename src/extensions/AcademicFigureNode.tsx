@@ -1,3 +1,4 @@
+import { MoveBlock } from './MoveBlock';
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
 import React, { useMemo, useRef } from 'react';
@@ -80,6 +81,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
           className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+6px)] z-20 flex items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap"
           onMouseDown={(e) => e.stopPropagation()}
         >
+          <MoveBlock editor={editor} getPos={getPos}/>
           <button
             type="button"
             onClick={() => updateAttributes({ widthMode: '50%' })}

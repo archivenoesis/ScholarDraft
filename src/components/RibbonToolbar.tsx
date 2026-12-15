@@ -1,3 +1,4 @@
+import { AssetLibrary } from './AssetLibrary';
 import { FONT_FAMILIES, FONT_SIZES } from '../utils/fontStyles';
 import React from 'react';
 import { numberingStyles } from '../extensions/ListNumbering';
@@ -374,6 +375,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           <Table2 className="w-3.5 h-3.5 text-blue-900" />
           <span>Insert Table</span>
         </button>
+        {editor&&<AssetLibrary editor={editor}/>}
 
         <button
           type="button"

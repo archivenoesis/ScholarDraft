@@ -1,5 +1,24 @@
 ScholarDraft AI Check
 
+Enhanced draft comparisons
+The bundled quantized classifiers were derived from the following sources.
+Scientific weights and paired examples from VoightKampffLabs v6 (CC BY 4.0)
+https://huggingface.co/datasets/VoightKampffLabs/slop-detect-dataset-v6
+https://creativecommons.org/licenses/by/4.0/
+
+Reasoning weights (averaged and quantized, CC BY-SA 4.0)
+MathArena by Dekoninck and colleagues, ProofLang and MATH solutions
+https://huggingface.co/datasets/MathArena/arxivmath-1026_outputs
+https://huggingface.co/datasets/proofcheck/prooflang
+https://huggingface.co/datasets/jeggers/competition_math
+https://creativecommons.org/licenses/by-sa/4.0/
+
+General comparison training also used Tamarillo AI Text Forensics 2026 and DetectRL.
+https://huggingface.co/datasets/Tamarillo/ai-text-forensics-2026
+https://github.com/NLP2CT/DetectRL
+Training, changes and further credits
+https://github.com/archivenoesis/ScholarDraft/blob/v1.5.3/docs/research/resilience.md
+
 pdfmake - Local PDF report generation
 https://github.com/bpampuch/pdfmake
 
