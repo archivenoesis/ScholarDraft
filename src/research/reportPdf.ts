@@ -14,12 +14,12 @@ import {exclusionSummary} from './pdfText';
 pdfMake.addVirtualFileSystem(fonts);
 pdfMake.setUrlAccessPolicy(() => false);
 
-const charcoal='#292825', ink='#292724', accent='#704331', slate='#57534E', light='#EDEAE5';
+const charcoal='#193444', ink='#193342', accent='#126865', slate='#475E6B', light='#EAF0F2';
 const bands={
-  higher:{label:'Higher',color:'#782E2B',tint:'#F6E9E6'},
-  uncertain:{label:'Uncertain',color:'#674C22',tint:'#F4EFDF'},
-  lower:{label:'Lower',color:'#353832',tint:'#EAEDE8'},
-  skipped:{label:'Skipped',color:slate,tint:'#F1EFEC'},
+  higher:{label:'Higher',color:'#9F382F',tint:'#FAEDE9',bar:'#C25849'},
+  uncertain:{label:'Uncertain',color:'#805313',tint:'#FCF3DE',bar:'#DBA33F'},
+  lower:{label:'Lower',color:accent,tint:'#E4F3EF',bar:'#26877F'},
+  skipped:{label:'Skipped',color:slate,tint:light,bar:'#A9BBC4'},
 };
 const percent=(n:number)=>n.toFixed(1)+'%';
 const delta=(n:number)=>(n>0?'+':'')+n.toFixed(1);
@@ -34,7 +34,7 @@ const clean=(s:string,limit:number)=>{
 const label=(text:string):Content=>({text,fontSize:13,color:ink,bold:true,margin:[0,13,0,6]});
 const note=(text:string):Content=>({text,fontSize:9.5,color:slate,margin:[0,3,0,0]});
 const field=(name:string,value:string):Content=>({
-  text:[{text:name+'   ',bold:true,color:ink},value],margin:[0,3,0,0],fontSize:9.5,
+  text:[{text:name+'   ',bold:true,color:ink},value],margin:[0,5,0,0],fontSize:10,
 });
 const metric=(name:string,value:string):Content=>({
   stack:[{text:name,fontSize:9,color:'#EAE6DE'},{text:value,fontSize:19,bold:true,color:'white',margin:[0,4,0,0]}],
@@ -44,38 +44,105 @@ const tableLayout={
   paddingLeft:()=>9,paddingRight:()=>9,paddingTop:()=>5,paddingBottom:()=>5,
 };
 
+const numberOf=(i:number)=>String(i+1).padStart(2,'0');
+const anchor=(i:number)=>'finding-'+i;
+const compact={...tableLayout,paddingLeft:()=>5,paddingRight:()=>5,paddingTop:()=>4,paddingBottom:()=>4};
+const headingCells=(labels:string[]):TableCell[]=>labels.map(text=>({text,bold:true,color:ink,fillColor:light}));
+const stripe=(i:number)=>i%2?'#F3F7F8':'#FBFCFC';
+
 function scoreIndex(review:Review):Content {
   const hybrid=review.mode==='hybrid';
-  const headings=['Passage','Words',...(hybrid?['Standard','Deep']:[]),'Score','Review'];
-  const body:TableCell[][]=[headings.map(text=>({text,bold:true,color:charcoal,fillColor:light}))];
-  const entries=review.findings.map((f,i)=>({f,number:String(i+1).padStart(2,'0')}));
-  const ranked=entries.length>5;
-  if(ranked)entries.sort((a,b)=>(b.f.result?.value??-1)-(a.f.result?.value??-1));
-  for(const {f,number} of entries.slice(0,5)){
+  const source=review.findings.some(f=>f.page||f.paragraph);
+  const checked=review.findings.reduce((s,f)=>s+(f.result?.words??0),0);
+  const body:TableCell[][]=[headingCells(['Passage',source?'Source':'Weight','Words',...(hybrid?['Standard','Deep']:[]),'Score','Signal','Report p.'])];
+  review.findings.forEach((f,i)=>{
     const r=f.result;
     const band=bands[r?.signal??'skipped'];
-    const values=[number+'   '+titleCase(f.kind),r?count(r.words):'-'];
-    if(hybrid)values.push(r?displayScore(r.standard!):'-',r?displayScore(r.deep!):'-');
-    values.push(r?displayScore(r.value):'-');
-    body.push([...values.map(text=>({text,fillColor:body.length%2?'#FAF9F7':'#F2F0ED'})),
-      {text:band.label,bold:true,color:band.color,fillColor:band.tint}]);
-  }
-  return {stack:[label(ranked?'Highest scores':'Passage index'),{
-    table:{widths:['*',52,...(hybrid?[59,41]:[]),44,65],body},layout:tableLayout,fontSize:9.5,
-  }],unbreakable:true};
+    const paragraph=f.paragraph?'¶'+f.paragraph+(f.endParagraph?'–'+f.endParagraph:''):'';
+    const location=[f.page?'p. '+f.page:'',paragraph].filter(Boolean).join('  ')||'—';
+    const values=[source?location:r?percent(100*r.words/checked):'—',r?count(r.words):f.skippedWords!=null?count(f.skippedWords):'—'];
+    if(hybrid)values.push(r?displayScore(r.standard!):'—',r?displayScore(r.deep!):'—');
+    const fillColor=stripe(i);
+    body.push([
+      {text:numberOf(i)+'   '+titleCase(f.kind),linkToDestination:anchor(i),bold:true,color:accent,fillColor},
+      ...values.map(text=>({text,fillColor})),
+      {text:r?displayScore(r.value):'—',bold:true,fillColor},
+      {text:band.label,bold:true,color:band.color,fillColor:band.tint},
+      {pageReference:anchor(i),alignment:'center',color:accent,fillColor},
+    ]);
+  });
+  return {stack:[
+    {text:'Passage index',id:'index',fontSize:13,bold:true,margin:[0,13,0,3]},
+    {text:'Select a passage to open its evidence. '+(source?'Source gives the starting page or paragraph.':'Weight is the passage’s share of checked words.'),
+      color:slate,fontSize:9,margin:[0,0,0,6]},
+    {table:{headerRows:1,keepWithHeaderRows:1,dontBreakRows:true,
+      widths:['*',source?72:52,39,...(hybrid?[48,33]:[]),35,52,44],body},layout:{...compact,paddingTop:()=>6,paddingBottom:()=>6},fontSize:9},
+  ]};
 }
 
-function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
+function distribution(review:Review):Content {
+  const groups=(Object.keys(bands) as (keyof typeof bands)[]).map(key=>{
+    const findings=review.findings.filter(f=>(f.result?.signal??'skipped')===key);
+    const words=key==='skipped'?review.words-review.findings.reduce((s,f)=>s+(f.result?.words??0),0)
+      :findings.reduce((s,f)=>s+f.result!.words,0);
+    return {...bands[key],words,n:findings.length};
+  });
+  let x=0;
+  const canvas=groups.filter(g=>g.words>0).map(g=>{
+    const w=510*g.words/review.words;
+    const rect={type:'rect' as const,x,y:0,w,h:8,color:g.bar};
+    x+=w;
+    return rect;
+  });
+  return {stack:[
+    label('Passage breakdown'),
+    {canvas,margin:[0,0,0,6]},
+    {table:{widths:['*','*','*','*'],body:[groups.map(g=>({
+      stack:[{text:g.label+'   '+count(g.n),bold:true,color:g.color},
+        {text:count(g.words)+' words  ·  '+percent(100*g.words/review.words),fontSize:9,margin:[0,3,0,0]}],
+      fillColor:g.tint,
+    }))]},layout:tableLayout},
+    note('This bar includes skipped words. The flagged share above counts only higher-signal words among checked words.'),
+  ],unbreakable:true};
+}
+
+type Summary=ReturnType<typeof summarize>;
+function priorities(review:Review,s:Summary):Content {
+  const scored=review.findings.flatMap((f,i)=>f.result?[{i,r:f.result}]:[]);
+  // Prefer a flagged passage over a numerically higher result held for review.
+  const priority={higher:2,uncertain:1,lower:0};
+  scored.sort((a,b)=>priority[b.r.signal]-priority[a.r.signal]||b.r.value-a.r.value);
+  const {i,r}=scored[0];
+  const target='passage '+numberOf(i);
+  const action=r.signal==='higher'?'Start with '+target+' ('+score(r.value)+'). Compare the claims with the cited sources and your draft notes.'
+    :r.signal==='uncertain'?'No passages were flagged. Review '+target+' first to see why the result is uncertain.'
+    :'Every checked passage is in the lower band. A low reading can still miss generated text.';
+  const notes:Content[]=[{text:action,bold:true,color:ink,linkToDestination:anchor(i)}];
+  if(review.paper){
+    const diff=s.score-s.passageMean;
+    notes.push(note('Whole paper '+displayScore(review.paper.whole)+' ('+100*paperShare+'% weight)   /   Passage average '+
+      displayScore(s.passageMean)+' ('+100*(1-paperShare)+'% weight). '+
+      (Math.abs(diff)<.05?'The readings agree within 0.1 points.':'The overall score is '+Math.abs(diff).toFixed(1)+' points '+(diff>0?'above':'below')+' the passage average.')+
+      ' The whole-paper check found draft matches in '+review.paper.matches+' of '+review.paper.sections+' sections.'));
+  }else notes.push(note('The overall score is the word-weighted passage average. '+(review.selected?
+    'Selections do not use a whole-paper check.':'No whole-paper reading was available for this scan.')));
+  if(review.mode==='hybrid'){
+    const split=scored.filter(({r})=>signalFor(r.standard!)!==signalFor(r.deep!));
+    notes.push(field('Hybrid results','Standard '+displayScore(s.standard)+'   /   Deep '+displayScore(s.deep)+
+      '. Score bands agree on '+count(scored.length-split.length)+' of '+count(scored.length)+' passages ('+percent(s.agreement)+').'));
+  }
+  const changed=scored.filter(({r})=>signalFor(r.value)!==r.signal).length;
+  if(changed)notes.push(note(count(changed)+(changed===1?' passage moved':' passages moved')+
+    ' to uncertain after the evidence checks. The numeric scores stayed the same.'));
+  return {stack:[label('Review priorities'),...notes],unbreakable:true};
+}
+
+function overview(review:Review,strict:boolean):Content[] {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
   const scope=review.pdf?'Imported PDF':review.selected?'Editor selection':'Editor paper';
-  const versions=[
-    review.standardVersion && 'Standard '+review.standardVersion,
-    review.mode!=='standard' && 'Deep '+deepVersion+' (network '+networkVersion+')',
-    'Writing comparisons '+comparisonVersion,
-  ].filter(Boolean).join('   /   ');
   const content:Content[]=[
-    {text:'AI Check report',fontSize:26,bold:true,color:charcoal},
+    {text:'AI Check report',fontSize:26,bold:true,color:charcoal,id:'overview'},
     {text:[scope,titleCase(review.mode),review.paragraphs?'Paragraphs':'Sections',
       'Stricter flags '+(strict?'on':'off')].join('   /   '),color:slate,margin:[0,3,0,14]},
   ];
@@ -85,47 +152,72 @@ function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
         metric('Overall signal',score(summary.score)),metric('Prose coverage',percent(summary.coverage)),
         metric('Checked words flagged',percent(summary.flaggedShare)),
       ]}]]},layout:tableLayout,
-    });
-    content.push(note(count(summary.words)+' of '+count(review.words)+' words checked. The passage average weights each passage by its word count.'));
-    if(review.paper)content.push(field('Overall calculation',
-      'Whole paper '+displayScore(review.paper.whole)+' ('+(100*paperShare)+'% weight)   /   Passage average '+
-      displayScore(summary.passageMean)+' ('+(100*(1-paperShare))+'% weight). Draft matches in '+
-      review.paper.matches+' of '+review.paper.sections+' sections. This calculation leaves individual flags unchanged.'));
-    if(review.mode==='hybrid')content.push(field('Hybrid results',
-      'Standard '+displayScore(summary.standard)+'   /   Deep '+displayScore(summary.deep)+'   /   Same score band on '+percent(summary.agreement)+' of checked passages.'));
-    const numbers=[summary.flagged,summary.uncertain,rows.length-summary.flagged-summary.uncertain,review.findings.length-rows.length];
-    content.push(label('Passage breakdown'),{
-      table:{widths:['*','*','*','*'],body:[Object.values(bands).map((band,i)=>({
-        text:band.label+'   '+count(numbers[i]),color:band.color,bold:true,fillColor:band.tint,alignment:'center',
-      }))]},layout:tableLayout,
-    });
-    const matches=Object.entries(patterns).map(([id,name])=>[name,rows.filter(row=>patternOf(row)===id).length] as const)
-      .filter(([,n])=>n>0).map(([name,n])=>name+' ('+count(n)+')');
-    const unmatched=rows.filter(row=>!patternOf(row)).length;
-    if(unmatched)matches.push('No clear match ('+count(unmatched)+')');
-    content.push(field('Writing patterns',matches.join('   /   ')));
-    content.push(field('Share of checked words','AI-generated style '+percent(summary.directShare)+
-      '   /   Paraphrased AI style '+percent(summary.rewrittenShare)+
-      (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')),
-      note('Each matching passage contributes to only one share. These shares do not estimate the probability of AI use.'));
-    if(review.findings.length>1)content.push(scoreIndex(review));
+    },note(count(summary.words)+' of '+count(review.words)+' words checked in '+count(rows.length)+' of '+count(review.findings.length)+' passages. '+
+        'The passage average weights each passage by its checked word count.'),
+      priorities(review,summary),distribution(review),
+      field('Share of checked words','AI-generated style '+percent(summary.directShare)+
+        '   /   Paraphrased AI style '+percent(summary.rewrittenShare)+
+        (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')));
   }else{
-    content.push(label('No eligible prose'),note('No score was calculated. Each passage needs at least '+MIN_WORDS+' words of English prose.'));
+    content.push(label('No eligible prose'),note('No score was calculated. Each passage needs at least '+MIN_WORDS+' words of English prose. Try checking a longer section or combining adjacent short paragraphs.'));
   }
-  content.push(
-    label('How to read this report'),
-    {text:'The score measures similarity to generated writing. It cannot establish authorship, identify a model or prove misconduct.',bold:true,color:accent},
-    note('Scores below 40 are lower, 40 to under 75 are uncertain and 75 or above are higher. A strong generated or rewritten match can move a lower result to uncertain.'+
-      (strict?' Stricter flags move unsupported high scores and those needing the joint draft check to uncertain.':'')),
-    note('The flagged share counts checked words in higher-signal passages. Skipped passages do not affect the score. Paragraph ranges share one score.'),
-    note('N/A means there were too few examples for a measurement. Writing patterns can also reflect subject, style or translation.'),
-    ...(includeText?[note('Wording effects show the change in points when a term is included. Effects overlap and should not be added together.')]:[]),
-    note(versions),
-    note(includeText?'This copy contains manuscript headings and excerpts. Share it with care.':'Manuscript text, headings and filenames are excluded.'),
-  );
-  if(review.pdf)content.push(note('PDF coverage applies to extracted prose only. Scanned pages or complex layouts may leave gaps.'));
-  if(review.excluded&&exclusionSummary(review.excluded))content.push(note('Estimated words filtered out - '+exclusionSummary(review.excluded)+'.'));
+  if(review.pdf)content.push(note((review.pdfPages?count(review.pdfPages)+(review.pdfPages===1?' source page. ':' source pages. ')+count(review.emptyPages??0)+' without extractable text. ':'')+
+    'Coverage applies to extracted prose only. Scans and complex layouts can leave gaps.'));
+  if(review.excluded&&exclusionSummary(review.excluded))content.push(note('Estimated words filtered out — '+exclusionSummary(review.excluded)+'.'));
+  content.push({text:'This score measures similarity to generated writing. It cannot establish authorship, identify a model or prove misconduct.',bold:true,color:accent,fontSize:9.5,margin:[0,9,0,0]});
+  if(review.findings.length)content.push(scoreIndex(review));
   return content;
+}
+
+function guide(review:Review,strict:boolean,includeText:boolean):Content {
+  const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
+  const versions=[review.standardVersion && 'Standard '+review.standardVersion,
+    review.mode!=='standard' && 'Deep '+deepVersion+' (network '+networkVersion+')',
+    'Writing comparisons '+comparisonVersion].filter(Boolean).join('   /   ');
+  const words=rows.reduce((s,r)=>s+r.words,0);
+  const body:TableCell[][]=[headingCells(['Writing pattern','Passages','Words','Share','What the comparison found'])];
+  const meanings={
+    direct:'Similar to generated examples.',
+    edited:'Resembles polished human drafts.',
+    rewritten:'Similar to rephrased generated text.',
+    combined:'The two draft styles overlap.',
+    ambiguous:'Several patterns match strongly.',
+    none:'No single pattern stood out.',
+  };
+  for(const key of [...Object.keys(patterns) as (keyof typeof patterns)[],'none' as const]){
+    const matches=rows.filter(r=>(patternOf(r)??'none')===key);
+    if(!matches.length)continue;
+    const n=matches.reduce((s,r)=>s+r.words,0);
+    body.push([key==='none'?'No clear match':patterns[key],count(matches.length),count(n),percent(100*n/words),meanings[key]]
+      .map(text=>({text,fillColor:stripe(body.length)})));
+  }
+  const comparisons:TableCell[][]=[headingCells(['Writing metric','Measured','Lowest','Median','Highest'])];
+  for(const [i,[name]] of rows[0].style.metrics.entries()){
+    const values=rows.map(r=>r.style.metrics[i][1]).filter((v):v is number=>v!=null).sort((a,b)=>a-b);
+    const n=values.length;
+    const median=n?(values[Math.floor((n-1)/2)]+values[Math.floor(n/2)])/2:null;
+    const cells=[name,count(n)+' of '+count(rows.length),...[values[0],median,values[n-1]].map(v=>v==null?'N/A':percent(v))];
+    comparisons.push(cells.map((text,col)=>({text,bold:col===0,fillColor:stripe(i)})));
+  }
+  return {pageBreak:'before',stack:[
+    {text:'Reading the evidence',id:'guide',fontSize:21,bold:true},
+    note('Passage scores reflect similarity to examples. A score of 80 does not mean that 80% of the text was generated.'),
+    label('Writing patterns across checked prose'),
+    {table:{widths:[126,44,40,36,'*'],body},layout:compact,fontSize:9},
+    note('Each passage counts once. These are shares of checked words, independent of the score bands. Routine editing, translation and subject vocabulary can produce similar patterns.'),
+    label('How flags are assigned'),
+    field('Score bands','Lower is below 40. Uncertain is 40 to under 75. Higher starts at 75. Grouped paragraphs share one score. Skipped text does not affect the score.'),
+    field('Mixed evidence','A strong generated or rewritten match moves a lower reading to uncertain. '+(strict?
+      'Stricter flags also move higher readings to uncertain if the comparison is weak or the joint draft check was needed to reach 75.':'Stricter flags were off.')),
+    note('A whole-paper reading requires at least three distinct eligible sections. It can change the overall score without changing passage flags.'),
+    label('Passage comparison'),
+    note('Each measured passage counts once, regardless of length. The median is the middle reading, or the average of the two middle readings.'),
+    {table:{widths:['*',65,55,55,55],body:comparisons},layout:tableLayout,fontSize:9,margin:[0,7,0,0]},
+    note('These measurements describe the prose. They are not independent tests of authorship. N/A means there were too few examples to compare.'),
+    ...(includeText?[note('Wording effects show the change in points from including a term while holding the draft comparisons fixed. Effects overlap and should not be added together.')]:[]),
+    field('Models',versions),
+    {text:'Return to passage index',linkToDestination:'index',color:accent,bold:true,margin:[0,12,0,0]},
+  ]};
 }
 
 function detail(f:Finding,index:number,withText:boolean):Content {
@@ -134,11 +226,12 @@ function detail(f:Finding,index:number,withText:boolean):Content {
   const location=[
     titleCase(f.kind),f.page && 'Page '+f.page,
     f.paragraph && (f.endParagraph?'Paragraphs '+f.paragraph+'-'+f.endParagraph:'Paragraph '+f.paragraph),
-    r && count(r.words)+' words',r && count(r.style.sentences)+' sentences',
+    r && count(r.words)+' words',r && count(r.style.sentences)+(r.style.sentences===1?' sentence':' sentences'),
   ].filter(Boolean).join('   /   ');
   const top:Content={
-    table:{widths:['*','auto'],body:[[
-      {text:'Passage '+String(index+1).padStart(2,'0'),bold:true,color:charcoal,fillColor:band.tint},
+    table:{widths:['*','auto','auto'],body:[[
+      {text:'Passage '+numberOf(index),id:anchor(index),bold:true,color:charcoal,fillColor:band.tint},
+      {text:'Back to index',linkToDestination:'index',fontSize:9,color:accent,fillColor:band.tint},
       {text:band.label+(r?'     '+score(r.value):''),bold:true,color:band.color,fillColor:band.tint,alignment:'right'},
     ]]},layout:tableLayout,
   };
@@ -152,7 +245,9 @@ function detail(f:Finding,index:number,withText:boolean):Content {
       r.beforeAgreement!=null&&r.beforeAgreement<75?'Higher to uncertain. Below 75 without the joint draft check.':
       'Higher to uncertain. Stricter flags found weak support for the high score.'));
     if(r.deep!=null&&r.standard!=null)stack.push(field('Model scores',
-      'Standard '+displayScore(r.standard)+'   /   Deep '+displayScore(r.deep)+'   /   Hybrid uses their average.'));
+      'Standard '+displayScore(r.standard)+'   /   Deep '+displayScore(r.deep)+'   /   Hybrid uses their average. '+
+      (signalFor(r.standard)===signalFor(r.deep)?'Both fall in the same band.':
+        'The models differ by '+Math.abs(r.standard-r.deep).toFixed(1)+' points and fall in different bands.')));
     if(r.parts>1)stack.push(field('Wording groups',r.parts+' sentence groups, weighted by word count. The writing comparison uses the whole passage.'));
     if(r.pattern!=null){
       const base=[r.baseStandard!=null&&'Standard '+displayScore(r.baseStandard),r.baseDeep!=null&&'Deep '+displayScore(r.baseDeep)].filter(Boolean);
@@ -170,19 +265,26 @@ function detail(f:Finding,index:number,withText:boolean):Content {
     if(r.neuralWeight!=null)stack.push(field('Deep weights',
       Math.round(r.neuralWeight*100)+'% neural   /   '+Math.round((1-r.neuralWeight)*100)+'% wording'));
     if(r.support)stack.push(field('Deep cross-check','Combined '+displayScore(r.support.joint)+
-      '   /   Wording '+displayScore(r.support.wording)+'. Both must reach 75 for a high base score.'));
-    const metrics:TableCell[][]=[];
-    for(const [i,[name,value]] of r.style.metrics.entries()){
-      const row=metrics[Math.floor(i/2)]??=[];
-      const fillColor=Math.floor(i/2)%2===0?light:'#FAF9F7';
-      row.push({text:name,fillColor},{text:value==null?'N/A':percent(value),fillColor,alignment:'right',bold:true});
+      '   /   Wording '+displayScore(r.support.wording)+'. Both must reach 75 for a high base score. '+
+      'The '+r.support.kind+' classifier supplies '+percent(100*r.support.share)+' of the wording signal.'));
+    const metrics:TableCell[][]=[headingCells(['Writing metric','Result','How to read this passage'])];
+    for(const [i,[name,value,explanation]] of r.style.metrics.entries()){
+      const fillColor=stripe(i);
+      metrics.push([{text:name,fillColor},{text:value==null?'N/A':percent(value),fillColor,bold:true},
+        {text:value==null?'Too few examples to compare.':explanation,fillColor,color:slate}]);
     }
-    stack.push({table:{widths:['*',52,'*',52],body:metrics},layout:{...tableLayout,paddingTop:()=>3,paddingBottom:()=>3},
-      fontSize:9,margin:[0,7,0,3]});
+    stack.push({table:{widths:[105,43,'*'],body:metrics,headerRows:1,dontBreakRows:true},layout:compact,
+      fontSize:9,margin:[0,10,0,4]});
     if(r.windows){
-      stack.push(field('Neural evidence',r.evidence.length+' of '+r.windows+' passages with the highest signals. Changes show their effect on the Deep score.'));
-      for(const [i,e] of r.evidence.entries())stack.push(note((i+1)+'.   '+score(e.points)+'   /   '+
-        (e.delta==null?'Only passage':delta(e.delta)+' points')+(withText?'    “'+clean(e.text,125)+'”':'')));
+      stack.push(field('Neural evidence','Showing '+r.evidence.length+' of '+r.windows+' text segments, strongest first. '+
+        (r.windows>1?'Each change compares the full Deep score with the score without that segment, holding wording fixed.':
+          'The neural model read this passage as one segment.')));
+      const segments:TableCell[][]=[headingCells(['Rank','Score','Effect',...(withText?['Excerpt']:[])])];
+      for(const [i,e] of r.evidence.entries())segments.push([String(i+1),score(e.points),
+        e.delta==null?'Only segment':delta(e.delta)+' pts',...(withText?['“'+clean(e.text,125)+'”']:[])]
+        .map(text=>({text,fillColor:stripe(i)})));
+      stack.push({table:{widths:withText?[30,61,64,'*']:['*','*','*'],body:segments},layout:compact,
+        fontSize:9,margin:[0,6,0,3]});
     }
     if(withText){
       for(const [name,terms] of [['Standard',r.influences],['Deep',r.deepInfluences]] as const){
@@ -191,7 +293,8 @@ function detail(f:Finding,index:number,withText:boolean):Content {
       if(r.style.phrases.length)stack.push(field('Repeated phrases',r.style.phrases.map(([p,n])=>clean(p,42)+' ('+n+'x)').join('   /   ')));
     }
   }
-  return {stack,unbreakable:true,margin:[0,14,0,0]};
+  if(r)stack.push({text:'Compare passages in the reading guide',linkToDestination:'guide',fontSize:9,color:accent,bold:true,margin:[0,7,0,0]});
+  return {stack,unbreakable:true,margin:[0,12,0,0]};
 }
 
 export function reportDefinition(review:Review,strict:boolean,includeText:boolean):TDocumentDefinitions {
@@ -209,8 +312,12 @@ export function reportDefinition(review:Review,strict:boolean,includeText:boolea
       {text:'Page '+current+' of '+total,alignment:'right',color:slate},
     ],margin:[42,18,42,0],fontSize:9}),
     content:[
-      ...overview(review,strict,includeText),
-      ...review.findings.map((f,i)=>detail(f,i,includeText)),
+      ...overview(review,strict),
+      ...(review.findings.some(f=>f.result)?[
+        {text:'Passage evidence',fontSize:20,bold:true,pageBreak:'before' as const},
+        ...review.findings.map((f,i)=>detail(f,i,includeText)),
+        guide(review,strict,includeText),
+      ]:review.findings.map((f,i)=>detail(f,i,includeText))),
     ],
   };
 }

@@ -13,6 +13,14 @@ Install dependencies with `npm ci --legacy-peer-deps` in the project folder.
 
 GitHub Pages and the desktop app use their own build commands. The generated preview folders stay out of Git.
 
+## Citation and reference checks
+
+Open **References → Check citations & references**. Select a finding to jump to the citation or reference. Local checks cover linked citations, IEEE numbering, bracketed ranges, parenthetical author–year citations, possible duplicates, uncited entries and missing fields. Plain text can be ambiguous, particularly in equations and narrative citations. The checker leaves your paper unchanged.
+
+**Verify DOIs** sends the paper's distinct DOIs to Crossref. **Search titles** sends eligible titles for entries without a DOI. It looks for a single exact match after normalization among the first five results. Both actions are optional. Review the returned title, first author, dates and venue against the original publication. A missing record or a metadata difference alone cannot establish fabrication. The checker does not evaluate whether a source supports a claim.
+
+Run `npm run test:references` to test the checker with simulated registry responses and Chrome.
+
 ## Optional research AI check
 
 Open **AI Check** in the editor's right sidebar. Models are optional. Choose a mode and install it once on this device.

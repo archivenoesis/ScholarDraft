@@ -12,8 +12,8 @@ import {saveCheckReport} from '../research/reportPdf';
 import {version as comparisonVersion} from '../research/review-calibration.json';
 import {paperShare,type DocumentScore} from '../research/documentFeatures';
 
-export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string; excerpt?:string};
-export type Review = {selected:boolean; pdf:boolean; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};
+export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string};
+export type Review = {selected:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};
 
 function PatternComparison({result}:{result:Measurement}){
   const match=patternOf(result);
@@ -307,7 +307,7 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         <input type="checkbox" checked={includeText} disabled={exporting}
           onChange={event=>setIncludeText(event.target.checked)}/>Include headings and excerpts in PDF
       </label>
-      <p>{includeText?'This PDF will include manuscript text and wording examples.':'The report includes all results and omits manuscript text.'}</p>
+      <p>Includes the score calculation, a linked passage index and detailed findings. {includeText?'Includes manuscript text and wording examples.':'Manuscript text is omitted.'}</p>
       {exportError&&<p role="alert" className="text-amber-900">{exportError}</p>}
       {summary&&<button type="button" className="flex items-center gap-1 font-semibold text-blue-900 hover:underline"
         title="All scores and writing metrics, without manuscript text" onClick={()=>exportScores({...review,findings},summary,strict)}>

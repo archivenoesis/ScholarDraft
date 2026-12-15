@@ -29,13 +29,14 @@ import {
 } from './extensions/AcademicEquationNode';
 import { CitationNode } from './extensions/CitationNode';
 import { ReferencesBlockNode } from './extensions/ReferencesBlockNode';
-import { PaginationExtension } from './extensions/PaginationExtension';
+import { flushPagination, PaginationExtension } from './extensions/PaginationExtension';
 import { ListNumbering } from './extensions/ListNumbering';
 
 import { TopBar } from './components/TopBar';
 import { RibbonToolbar } from './components/RibbonToolbar';
 import { PaperCanvas } from './components/PaperCanvas';
 import { RightSidebar, type SidebarTab } from './components/RightSidebar';
+import { ReferenceCheck } from './components/ReferenceCheck';
 import { SelectedWordCount, StatusBar } from './components/StatusBar';
 import { HomePage } from './components/HomePage';
 import { LandingPage } from './landing/LandingPage';
@@ -234,9 +235,10 @@ export default function App() {
   const [linkedDesktopPath, setLinkedDesktopPath] = useState<string | null>(null);
   const [linkedFileName, setLinkedFileName] = useState<string | null>(null);
   const [savedFingerprint, setSavedFingerprint] = useState<string | null>(null);
-  const fileDirty = useMemo(() => !savedFingerprint || savedFingerprint !== fileFingerprint({
+  const [pendingEdits, setPendingEdits] = useState(false);
+  const fileDirty = useMemo(() => pendingEdits || !savedFingerprint || savedFingerprint !== fileFingerprint({
     templateId, paperSize, citationStyle, filenameMeta, editorJson, references,
-  }), [savedFingerprint, templateId, paperSize, citationStyle, filenameMeta, editorJson, references]);
+  }), [pendingEdits, savedFingerprint, templateId, paperSize, citationStyle, filenameMeta, editorJson, references]);
   const [isViewMode, setIsViewMode] = useState<boolean>(false);
   const [findRequest, setFindRequest] = useState<{ replace: boolean } | null>(null);
   const isViewModeRef = useRef<boolean>(false);
@@ -305,6 +307,18 @@ export default function App() {
     initialIsInline?: boolean;
   }>({ open: false });
 
+  // ProseMirror commits every edit immediately. Batch only the React snapshot
+  // used by statistics, file fingerprints and background persistence.
+  const snapshotTimer = useRef<number | null>(null);
+  const burstStart = useRef(0);
+  React.useLayoutEffect(() => {
+    setPendingEdits(false);
+    return () => {
+      if (snapshotTimer.current !== null) window.clearTimeout(snapshotTimer.current);
+      snapshotTimer.current = null;
+    };
+  }, [activePaperId]);
+
   const editor = useEditor({
     extensions: [
       ParagraphIndent,
@@ -347,9 +361,19 @@ export default function App() {
       },
     },
     onUpdate: ({ editor: ed, transaction }) => {
-      if (!hasActivePaperRef.current) return;
-      if (transaction.docChanged) rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
-      setEditorJson(ed.getJSON() as Record<string, unknown>);
+      if (!hasActivePaperRef.current || !transaction.docChanged) return;
+      rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
+      const now = performance.now();
+      if (snapshotTimer.current === null) {
+        burstStart.current = now;
+        if (savedFingerprint) setPendingEdits(true);
+      } else window.clearTimeout(snapshotTimer.current);
+      snapshotTimer.current = window.setTimeout(() => {
+        snapshotTimer.current = null;
+        if (ed.isDestroyed || activeIdRef.current !== activePaperId || !hasActivePaperRef.current) return;
+        setEditorJson(ed.getJSON());
+        setPendingEdits(false);
+      }, Math.min(180, Math.max(0, 900 - (now - burstStart.current))));
     },
     onSelectionUpdate: ({ editor: ed }) => {
       const sel = ed.state.selection;
@@ -452,7 +476,7 @@ export default function App() {
     }
   }, [activePaperId, hasActivePaper]);
 
-  // Auto-save document synchronously to localStorage whenever active state updates
+  // Persist the latest batched snapshot. Explicit saves always read the editor.
   useEffect(() => {
     if (!hasActivePaper) return;
     const now = new Date().toISOString();
@@ -593,11 +617,16 @@ export default function App() {
     analysis.wordCount,
   ]);
 
-  // Synchronous flush on power-off / window close / page hide / tab background
+  // Switching tabs only needs to publish pending edits. Avoid synchronous
+  // library serialization and desktop IPC unless the page actually closes.
   useEffect(() => {
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        flushActivePaperSync();
+      if (document.visibilityState === 'hidden' && snapshotTimer.current !== null &&
+          hasActivePaperRef.current && editor && !editor.isDestroyed) {
+        window.clearTimeout(snapshotTimer.current);
+        snapshotTimer.current = null;
+        setEditorJson(editor.getJSON());
+        setPendingEdits(false);
       }
     };
 
@@ -609,7 +638,7 @@ export default function App() {
       window.removeEventListener('pagehide', flushActivePaperSync);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [flushActivePaperSync]);
+  }, [flushActivePaperSync, editor]);
 
   // Recover newer crash-safe disk/IndexedDB snapshot on startup (survives power loss, updates, and reinstalls)
   useEffect(() => {
@@ -766,7 +795,7 @@ export default function App() {
       paperSize,
       citationStyle,
       filenameMeta,
-      editorJson,
+      editorJson: editor?.getJSON() ?? editorJson,
       references,
       lastSavedAt: new Date().toISOString(),
     };
@@ -774,7 +803,7 @@ export default function App() {
     setHasCustomTemplate(true);
     void saveCrashRecoverySnapshot({
       activePaperId,
-      activeDoc: hasActivePaperRef.current ? currentDocState : null,
+      activeDoc: hasActivePaperRef.current ? readCurrentDoc() : null,
       savedPapers,
       customTemplate: customState,
       updatedAt: customState.lastSavedAt,
@@ -958,16 +987,18 @@ export default function App() {
   };
 
   // Exports
-  const currentDocState: PaperDocumentState = {
+  // Never export or switch projects using a snapshot that is still waiting
+  // for the typing burst to finish.
+  const readCurrentDoc = useCallback((): PaperDocumentState => ({
     version: 1,
     templateId,
     paperSize,
     citationStyle,
     filenameMeta,
-    editorJson,
+    editorJson: editor && !editor.isDestroyed ? editor.getJSON() : editorJson,
     references,
     lastSavedAt,
-  };
+  }), [editor, templateId, paperSize, citationStyle, filenameMeta, editorJson, references, lastSavedAt]);
 
   const handleExportPdf = useCallback(async () => {
     clearAllSelections();
@@ -975,6 +1006,7 @@ export default function App() {
       requestAnimationFrame(() => setTimeout(resolve, 80));
     });
 
+    flushPagination(editor);
     const desktop = getDesktopBridge();
     if (desktop) {
       const baseName = sanitizeFilenameForDownload(
@@ -987,20 +1019,20 @@ export default function App() {
       if (!res.cancelled && !res.error) return;
     }
     window.print();
-  }, [clearAllSelections, filenameMeta, paperSize]);
+  }, [clearAllSelections, editor, filenameMeta, paperSize]);
 
   const handleExportDocx = useCallback(async () => {
     setIsExportingDocx(true);
     try {
-      await exportToDocx(currentDocState);
+      await exportToDocx(readCurrentDoc());
     } finally {
       setIsExportingDocx(false);
     }
-  }, [currentDocState]);
+  }, [readCurrentDoc]);
 
   const handleExportMarkdown = useCallback(() => {
-    exportToMarkdown(currentDocState);
-  }, [currentDocState]);
+    exportToMarkdown(readCurrentDoc());
+  }, [readCurrentDoc]);
 
   // All project changes pass through the same checkpoint, including template
   // loads. Keep the previous draft even when the 350 ms autosave is pending.
@@ -1026,7 +1058,7 @@ export default function App() {
       return;
     }
     if (hasActivePaperRef.current) {
-      const previous = { ...currentDocState, editorJson: editor.getJSON(), lastSavedAt: new Date().toISOString() };
+      const previous = { ...readCurrentDoc(), lastSavedAt: new Date().toISOString() };
       try {
         upsertSavedPaper(activePaperId, previous, analysis.wordCount, true);
       } catch {
@@ -1074,7 +1106,7 @@ export default function App() {
     try { localStorage.removeItem(LIBRARY_CLEARED_KEY); } catch { /* Storage unavailable */ }
     void saveCrashRecoverySnapshot({ activePaperId: id, activeDoc: state, savedPapers: library,
       customTemplate: readCustomTemplateSafe(), updatedAt: state.lastSavedAt });
-  }, [editor, activePaperId, currentDocState, analysis.wordCount]);
+  }, [editor, activePaperId, readCurrentDoc, analysis.wordCount]);
 
   const openProjectContent = (text: string, name?: string, path?: string, handle?: FileSystemFileHandle) => {
     try {
@@ -1188,12 +1220,12 @@ export default function App() {
 
   const handleSaveAsCopy = () => {
     const name = formatAcademicFilename(filenameMeta) + ' - Copy';
-    loadParsedPaperState({ ...currentDocState, editorJson: editor?.getJSON() ?? editorJson,
+    loadParsedPaperState({ ...readCurrentDoc(),
       filenameMeta: { ...filenameMeta, customTitle: name, useAutoConvention: false } });
   };
 
   const handleSaveToComputer = useCallback(async (forceDialog = false) => {
-    const state = { ...currentDocState, editorJson: editor?.getJSON() ?? editorJson, lastSavedAt: new Date().toISOString() };
+    const state = { ...readCurrentDoc(), lastSavedAt: new Date().toISOString() };
     try {
       const result = await savePaperToDisk(state, linkedFileHandle, linkedDesktopPath, forceDialog);
       if (result.cancelled || activeIdRef.current !== activePaperId) return;
@@ -1215,19 +1247,19 @@ export default function App() {
     } catch (error) {
       window.alert('Save failed. ' + (error as Error).message);
     }
-  }, [activePaperId, currentDocState, editor, editorJson, linkedDesktopPath, linkedFileHandle, triggerSaveFlash]);
+  }, [activePaperId, readCurrentDoc, linkedDesktopPath, linkedFileHandle, triggerSaveFlash]);
 
   const handleSaveAsDocx = useCallback(async () => {
     setIsExportingDocx(true);
     try {
-      const result = await saveDocxToComputer(currentDocState);
+      const result = await saveDocxToComputer(readCurrentDoc());
       if (!result.cancelled) {
         triggerSaveFlash();
       }
     } finally {
       setIsExportingDocx(false);
     }
-  }, [currentDocState, triggerSaveFlash]);
+  }, [readCurrentDoc, triggerSaveFlash]);
 
   // Listen to native Electron Desktop Menu commands & external file launches
   useEffect(() => {
@@ -1380,7 +1412,7 @@ export default function App() {
     } else {
       void saveCrashRecoverySnapshot({
         activePaperId,
-        activeDoc: hasActivePaper ? currentDocState : null,
+        activeDoc: hasActivePaper ? readCurrentDoc() : null,
         savedPapers: next,
         customTemplate: readCustomTemplateSafe(),
         updatedAt: new Date().toISOString(),
@@ -1801,8 +1833,9 @@ export default function App() {
     if (parsed.references.length > 0) {
       setReferences((prev) => [...prev, ...parsed.references]);
     }
-    const existingContent = Array.isArray(editorJson?.content)
-      ? (editorJson.content as Array<Record<string, unknown>>)
+    const liveContent = readCurrentDoc().editorJson.content;
+    const existingContent = Array.isArray(liveContent)
+      ? (liveContent as Array<Record<string, unknown>>)
       : [];
     const alreadyHasRefsBlock = existingContent.some(
       (n) => n.type === 'referencesBlock'
@@ -2144,6 +2177,9 @@ export default function App() {
 
             {!isViewMode && (
               <RightSidebar
+                referenceCheck={editor && sidebarOpen && (
+                  <ReferenceCheck key={activePaperId} editor={editor} refs={references} style={citationStyle} onOpen={handleOpenReferences} />
+                )}
                 isOpen={sidebarOpen}
                 activeTab={sidebarTab}
                 onChangeTab={setSidebarTab}

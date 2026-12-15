@@ -57,10 +57,17 @@ interface ActiveCellRange extends TableCellRange {
 // The mirror gives the grid the wrapped text's intrinsic height, including
 // trailing newlines. It responds to column moves and font loads without JS.
 function TableField(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  const {className, style, ...input} = props;
+  const {className, style, value, ...input} = props;
+  const field = useRef<HTMLTextAreaElement>(null);
+  // Avoid restoring stale NodeView props between the native edit and its
+  // transaction. Only external changes (e.g. undo) need a DOM write.
+  useLayoutEffect(() => {
+    const next = String(value ?? '');
+    if (field.current && field.current.value !== next) field.current.value = next;
+  }, [value]);
   return (
     <div className={`table-field ${className}`} data-value={props.value} style={style}>
-      <textarea rows={1} {...input} />
+      <textarea rows={1} {...input} ref={field} defaultValue={value} />
     </div>
   );
 }

@@ -264,6 +264,56 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   assert.equal(await page.locator('.paper-sheet').evaluate(el => getComputedStyle(el).transform), 'none');
   await page.emulateMedia({media:'screen'});
 
+  // Mid-paragraph breaks must preserve justification and a real caret on
+  // both sides, without consuming an extra keypress on the spacer.
+  const sample = 'In order to create a credible tower the artificial intelligence planning the attackers must weigh risk, coordinate multi route attacks, manage supplies, and respond to player habit. '.repeat(65);
+  await prose.evaluate((el, text) => el.editor.commands.setContent({
+    type:'doc', content:[{type:'paragraph',content:[{type:'text',text}]}],
+  }), sample);
+  await checkLayout('Justified paragraph across columns and pages');
+  const boundary = await prose.evaluate(el => {
+    const {view} = el.editor;
+    const widget = el.querySelector('p .pagination-col-break');
+    const p = widget.parentElement;
+    const pos = view.posAtDOM(p, [...p.childNodes].indexOf(widget));
+    const before = view.coordsAtPos(pos-1,-1);
+    const edge = p.getClientRects()[0].right;
+    el.editor.commands.focus(pos);
+    return {pos, gap:edge-before.right};
+  });
+  assert.ok(Math.abs(boundary.gap)<1, 'Line should fill left column, gap '+boundary.gap);
+  const at = async pos => page.waitForFunction(n =>
+    document.querySelector('.paper-prose').editor.state.selection.head === n, pos, {timeout:2500});
+  await at(boundary.pos);
+  for (const [key, offset] of [['ArrowLeft',-1],['ArrowLeft',-2],['ArrowRight',-1],['ArrowRight',0],['ArrowRight',1]]) {
+    await page.keyboard.press(key);
+    await at(boundary.pos+offset);
+    // Chromium reports an empty Range rect at a paragraph child offset.
+    // Compare the editor's caret with the first real glyph on that line.
+    assert.ok(await prose.evaluate((el, offset) => {
+      const view = el.editor.view;
+      const pos = view.state.selection.head;
+      const caret = view.coordsAtPos(pos);
+      const neighbor = view.coordsAtPos(pos+(offset<0?-1:1));
+      return caret.bottom>caret.top && Math.abs(caret.top-neighbor.top)<1;
+    },offset), key+' caret');
+  }
+  await page.keyboard.press('ArrowUp');
+  const previous = await prose.evaluate(el=>el.editor.state.selection.head);
+  assert.ok(previous<boundary.pos && previous>boundary.pos-100);
+  await page.keyboard.press('ArrowDown');
+  await at(boundary.pos+1);
+  await page.keyboard.press('Shift+ArrowLeft');
+  await page.keyboard.press('Shift+ArrowLeft');
+  await at(boundary.pos-1);
+  assert.equal(await prose.evaluate(el=>el.editor.state.selection.anchor),boundary.pos+1);
+  assert.equal(await prose.evaluate(el=>el.editor.state.doc.textContent),sample);
+  await prose.evaluate((el,pos)=>el.editor.commands.setTextSelection(pos-1),boundary.pos);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.type('Z');
+  const index = boundary.pos-1;
+  assert.equal(await prose.evaluate(el=>el.editor.state.doc.textContent),sample.slice(0,index)+'Z'+sample.slice(index));
+
   await page.goto(server.resolvedUrls.local[0] + '?template=blank');
   const paper = page.locator('[data-page-card]').first();
   const paragraph = prose.locator(':scope > p').first();

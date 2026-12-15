@@ -35,6 +35,7 @@ interface RightSidebarProps {
   activeTab: SidebarTab;
   onChangeTab: (tab: SidebarTab) => void;
   researchPanel: React.ReactNode;
+  referenceCheck: React.ReactNode;
   outline: OutlineItem[];
   readinessChecks: ReadinessCheckItem[];
   references: ReferenceItem[];
@@ -56,6 +57,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   activeTab,
   onChangeTab,
   researchPanel,
+  referenceCheck,
   outline,
   readinessChecks,
   references,
@@ -632,6 +634,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
           {/* Reference List */}
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            {referenceCheck}
             {filteredRefs.length === 0 ? (
               <div className="text-center py-8 text-xs text-slate-500">
                 No matching references found.

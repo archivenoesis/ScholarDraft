@@ -450,6 +450,14 @@
   .paper-prose[data-measuring] [data-pagination-spacer] {
     display: none;
   }
+  /* Measure natural word widths before a synthetic column or page break. */
+  .paper-prose[data-measuring] p {
+    text-align: left !important;
+  }
+  .paper-prose:not([data-measuring]) .continuation-line {
+    white-space: normal;
+    word-spacing: var(--continuation-spacing);
+  }
   .paper-prose [data-table-part] {
     break-inside: avoid;
   }

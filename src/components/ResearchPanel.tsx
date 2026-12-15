@@ -250,9 +250,10 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
         const sample=featuresFor(text);
-        words+=sample?.words??tokenCount(text);
+        const wordCount=sample?.words??tokenCount(text);
+        words+=wordCount;
         if(!sample){
-          findings.push({...section,result:null,reason:skippedReason(text)});
+          findings.push({...section,result:null,reason:skippedReason(text),skippedWords:wordCount});
           continue;
         }
         if(mode!=='standard'&&!engine){
@@ -275,7 +276,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
       signal.throwIfAborted();
       const paper=selected||(previous&&mode!=='deep')?undefined:
         scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]),documentModel);
-      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,paper,pdf:!!pdf,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
+      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:previous?'v1':'v2'});
     }catch(e){
       if(!signal.aborted)setError(e instanceof Error ? e.message : 'Check failed. Try a smaller selection.');

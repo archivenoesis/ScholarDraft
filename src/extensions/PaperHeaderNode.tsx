@@ -41,6 +41,18 @@ function readEditablePlainText(el: HTMLElement): string {
   return raw.endsWith('\n') ? raw.slice(0, -1) : raw;
 }
 
+// NodeView props arrive after React restores controlled inputs. Let the browser
+// own the caret, writing back only when undo or an external edit changes text.
+function AuthorInput({value, ref, ...props}: React.ComponentPropsWithRef<'input'>) {
+  const field = useRef<HTMLInputElement>(null);
+  React.useImperativeHandle(ref, () => field.current!);
+  React.useLayoutEffect(() => {
+    const next = String(value ?? '');
+    if (field.current && field.current.value !== next) field.current.value = next;
+  }, [value]);
+  return <input {...props} ref={field} defaultValue={value} />;
+}
+
 const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
   const { templateId, selectedBlockId, isViewMode, setSelectedBlockId } =
     usePaperEditorContext();
@@ -580,7 +592,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                   key={author.id}
                   className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded border border-slate-200"
                 >
-                  <input
+                  <AuthorInput
                     ref={(el) => {
                       authorInputRefs.current[`${author.id}:name`] = el;
                     }}
@@ -590,7 +602,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                     placeholder="Full Name"
                     className="col-span-3 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
-                  <input
+                  <AuthorInput
                     type="text"
                     value={author.superscript}
                     onChange={(e) =>
@@ -599,7 +611,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                     placeholder="Sup (e.g. 1, a*)"
                     className="col-span-2 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
-                  <input
+                  <AuthorInput
                     ref={(el) => {
                       authorInputRefs.current[`${author.id}:affiliation`] = el;
                     }}
@@ -611,7 +623,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                     placeholder="Affiliation"
                     className="col-span-4 px-2 py-1 border border-slate-200 rounded text-xs caret-blue-700"
                   />
-                  <input
+                  <AuthorInput
                     ref={(el) => {
                       authorInputRefs.current[`${author.id}:email`] = el;
                     }}
@@ -656,7 +668,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
                   Corresponding Author Footnote / Author Note
                 </label>
-                <input
+                <AuthorInput
                   ref={correspondingInputRef}
                   type="text"
                   value={data.correspondingNote}

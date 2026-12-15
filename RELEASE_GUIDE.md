@@ -1,6 +1,6 @@
-# Releasing ScholarDraft 1.4.6
+# Releasing ScholarDraft 1.5.0
 
-The app version is `1.4.6` and the Git tag is `v1.4.6`. Read the [release notes](.github/releases/v1.4.6.md) before tagging.
+The app version is `1.5.0` and the Git tag is `v1.5.0`. Read the [release notes](.github/releases/v1.5.0.md) before tagging.
 
 ## Check the build
 
@@ -25,6 +25,8 @@ npm run test:projects
 npm run test:authoring
 npm run test:pagination
 npm run test:table-flow
+npm run test:typing
+npm run test:references
 ```
 
 The final web build keeps `dist/` available to VS Code Live Server. To test the Windows installer locally, run `npm run desktop:win`. If a sync client locks the packaging directory, run the following in PowerShell to use a fresh temporary folder. Both commands keep publishing disabled.
@@ -45,14 +47,14 @@ git diff --cached --stat
 git diff --cached --check
 ```
 
-Check `git ls-remote origin refs/heads/main refs/tags/v1.4.6` and the published releases first. Retrying an old run rebuilds that run’s commit. Verify the tagged commit and use a new version for changes after publication.
+Check `git ls-remote origin refs/heads/main refs/tags/v1.5.0` and the published releases first. Retrying an old run rebuilds that run’s commit. Verify the tagged commit and use a new version for changes after publication.
 
 For a new tag only, commit the reviewed files, create the app tag on that commit and push both refs together.
 
 ```sh
-git commit -m "Release ScholarDraft v1.4.6"
-git tag -a v1.4.6 -m "ScholarDraft v1.4.6"
-git push --atomic origin main v1.4.6
+git commit -m "Release ScholarDraft v1.5.0"
+git tag -a v1.5.0 -m "ScholarDraft v1.5.0"
+git push --atomic origin main v1.5.0
 ```
 
 Follow the deployment and each platform in [GitHub Actions](https://github.com/archivenoesis/ScholarDraft/actions).
@@ -66,10 +68,10 @@ The three workflows call `release.yml` separately. Each publish job needs only i
 
 ## Retry one platform
 
-Open that platform’s workflow, select **Run workflow** on `main` and enter the existing tag, such as `v1.4.6`. The workflow checks out the tagged commit. For a Mac capacity issue, choose a different Mac runner in the dropdown. A completed, published platform is skipped on retry. Published installers must keep the same bytes. Use a new version for changes. Keep the current tag and release in place while other platforms finish.
+Open that platform’s workflow, select **Run workflow** on `main` and enter the existing tag, such as `v1.5.0`. The workflow checks out the tagged commit. For a Mac capacity issue, choose a different Mac runner in the dropdown. A completed, published platform is skipped on retry. Published installers must keep the same bytes. Use a new version for changes. Keep the current tag and release in place while other platforms finish.
 
 Confirm the release is marked latest, the overview links to it and the editor opens. Check model installation after Pages deployment because the desktop Standard download uses the published web asset. If a job fails, fix the cause or rerun the failed job before announcing the release.
 
 ## Model versioning
 
-Deep 1.2 uses the existing [model-deep-en-1.0.0](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) package. The scoring changes ship in the app. No model upload or model tag is needed for 1.4.6. The separate model workflow is for a future change to the ZIP itself.
+Deep 1.2 uses the existing [model-deep-en-1.0.0](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) package. The scoring changes ship in the app. No model upload or model tag is needed for 1.5.0. The separate model workflow is for a future change to the ZIP itself.
