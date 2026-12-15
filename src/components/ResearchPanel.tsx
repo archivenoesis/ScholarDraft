@@ -5,8 +5,10 @@ import { Download, FileText, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lu
 import type { TemplateId } from '../types/paper';
 import { getModelBytes, modelStorage, verifyModel, MODEL_BYTES, MODEL_FILE } from '../research/install';
 import { MIN_WORDS, featuresFor, tokenCount, skippedReason, type Model } from '../research/scoring';
-import { paragraphsOf, sectionsOf } from '../research/sections';
-import type { PdfInput } from '../research/pdfText';
+import { reviewUnits, sectionsOf } from '../research/sections';
+import {paperShare,scoreDocument} from '../research/documentFeatures';
+import documentModel from '../research/document-calibration.json';
+import {exclusionSummary,type PdfInput} from '../research/pdfText';
 import { totals } from '../../docs/research/comparison.json';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
@@ -16,13 +18,27 @@ import { ResearchResults, type Review, type Finding } from './ResearchResults';
 import { validation, reserved, audit } from '../../docs/research/prose-evaluation.json';
 import { groups as reviewGroups } from '../../docs/research/review-evaluation.json';
 import { groups as externalGroups } from '../../docs/research/review-audit.json';
-import { academic, articles } from '../../docs/research/accuracy.json';
+import { academic, articles, additional, pairs } from '../../docs/research/agreement-results.json';
+import { standard as documentResults } from '../../docs/research/document-results.json';
+
+function documentTotals(label:'generated'|'human'){
+  return Object.entries(documentResults).filter(([name])=>name.endsWith(label))
+    .reduce(({n,high,under15},[,{standard:{after}}])=>({
+      n:n+after.n,high:high+after.high,under15:under15+after.under15
+    }),{n:0,high:0,under15:0});
+}
+const originals=documentTotals('human'),generated=documentTotals('generated');
 
 const testGroups = [
-  ['AI research',academic.generated],
-  ['Human research',academic.human],
-  ['AI articles',articles.generated],
-  ['Human articles',articles.human],
+  ['AI research',academic.after.generated],
+  ['Human research',academic.after.human],
+  ['AI articles',articles.after.generated],
+  ['Human articles',articles.after.human],
+  ['More AI drafts',additional.after.direct],
+  ['Rewritten AI',additional.after.rewritten],
+  ['More human text',additional.after.human],
+  ['Paired AI drafts',pairs.after.generated],
+  ['Paired originals',pairs.after.human],
 ] as const;
 
 const comparisons = [
@@ -230,7 +246,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
       const findings:Finding[]=[];
       let words=0;
       const source=pdf?.sections??sectionsOf(doc,template,selected?selection:undefined,splitSubsections);
-      const sections=paragraphs?paragraphsOf(source,groupShort):source;
+      const {units:sections,parts}=reviewUnits(source,paragraphs,groupShort);
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
         const sample=featuresFor(text);
@@ -256,7 +272,10 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         findings.push({...section,result,excerpt:pdf?text:text.slice(0,320)});
         await new Promise(resolve=>setTimeout(resolve,0));
       }
-      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,pdf:!!pdf,paragraphs,checkedAt:new Date().toISOString(),
+      signal.throwIfAborted();
+      const paper=selected||(previous&&mode!=='deep')?undefined:
+        scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]),documentModel);
+      if(id===scan.current&&!signal.aborted)setReview({findings,words,selected,mode,paper,pdf:!!pdf,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:previous?'v1':'v2'});
     }catch(e){
       if(!signal.aborted)setError(e instanceof Error ? e.message : 'Check failed. Try a smaller selection.');
@@ -295,6 +314,7 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         {pdf&&<div className="space-y-1.5 text-[11px]">
           <p className="break-all font-medium text-slate-800">{pdf.name}</p>
           <p>{pdf.pages} {pdf.pages===1?'page':'pages'} · {pdf.words.toLocaleString()} words extracted</p>
+          {exclusionSummary(pdf.excluded)&&<p>Estimated words filtered out · {exclusionSummary(pdf.excluded)}. Check the preview for omissions.</p>}
           {pdf.empty>0&&<p className="text-amber-900">{pdf.empty} pages without text. Run OCR to include scanned pages.</p>}
           <details>
             <summary className="cursor-pointer text-blue-900 font-semibold">Preview extracted text</summary>
@@ -387,16 +407,24 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
 
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
-        <p>Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The overall score is a word-weighted average.</p>
-        <p>A low score with a strong match to generated or rewritten drafts appears as uncertain. Stricter flags also marks a high score uncertain if all three comparisons find weak evidence. Both rules leave the scores unchanged.</p>
+        <p>Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The passage average weights each score by its checked word count.</p>
+        <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. Selections, short papers and papers with duplicate sections use the passage average alone.</p>
+        <p>The paper check uses wording across the checked text and the passage average. Deep also uses neural evidence. When two or more sections match draft patterns, a second check measures how consistently those patterns recur. The stronger reading supplies the whole-paper score.</p>
+        <p>Whole-paper and passage results can disagree, especially with a mixture of original and generated sections. Inspect individual passages before drawing conclusions.</p>
+        <p>For long introductions and body text with a draft signal, the checker averages wording features across sentence groups. A separate check looks for wording shared by generated and rewritten drafts.</p>
+        <p>A strong draft match is averaged with a lower base score. When both draft checks support the match, their joint score sets a minimum for each mode. The checks share wording features, so they can make the same mistake. Conclusions, conflicting matches and matches to edited human writing keep their base scores.</p>
+        <p>A low score with a distinct draft match appears as uncertain. Stricter flags marks a high result uncertain if supporting patterns are weak or if only the joint score pushed it above the threshold. The numbers stay the same.</p>
         <p>Coverage counts checked words among extracted prose. The flagged share counts words in higher-signal passages. Agreement counts where both models chose the same band. Amber highlights mean higher, lilac uncertain and blue lower.</p>
         <p>Each passage needs {MIN_WORDS} English word tokens. The editor checks a structured abstract as one block and skips metadata, citations, tables, figures, equations and reference blocks. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
         <p>Comparisons look for patterns in generated drafts, AI-polished human writing and AI drafts rewritten by paraphrasers or humanizers. Style, subject and translation can produce similar patterns. A weak match cannot rule out editing.</p>
         <p>Only some abstracts show a closest group among GPT, Claude, Gemini, DeepSeek, Qwen and Gemma. A different model or a person could write similarly.</p>
-        <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Conclusions and body text need a high combined score and strong wording evidence for Deep to flag them. Open “Why this score?” for scores and examples.</p>
+        <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Its base score for conclusions and body text needs both combined and wording evidence to reach 75. Open “Why this score?” for the calculation.</p>
       </details>
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Tests on published research</summary>
+        <h4 className="font-semibold text-slate-900">How did the whole-paper check perform?</h4>
+        <p>Standard scored {generated.high} of {generated.n} generated samples at 75 or above. Of {originals.n} human samples, {originals.under15} scored below 15 and {originals.high} reached 75 or above.</p>
+        <p>The generated samples each contained an abstract, introduction and conclusion. Human samples also included longer, pre-2020 articles. Results may differ on full-length generated papers or a mixture of human and AI writing.</p>
         <h4 className="font-semibold text-slate-900">How often did each mode flag a passage?</h4>
         <table className="w-full text-left tabular-nums">
           <thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
@@ -407,7 +435,10 @@ export default function ResearchPanel({ editor, template }: { editor: Editor; te
         </table>
         <p>These are higher-signal rates with stricter flags off. A flag on a human sample is a false alarm. Uncertain results stay in the sample count. These rates cannot tell you the chance that a particular paper was AI-written.</p>
         <p>Research results pool three development sets of English passages. A separate TELL test used 200 articles, including humanized and paraphrased examples. Results can change sharply with a different writing style.</p>
-        <h4 className="font-semibold text-slate-900">Research by section</h4>
+        <p>The rewritten group includes paraphrases, back translations and humanized drafts. Each mode flagged only 1 of 20 humanized o1-pro articles in TELL.</p>
+        <p>The last two rows compare 160 additional originals with generated versions. Detection was much stronger on research abstracts than on the other 80 pairs.</p>
+        <h4 className="font-semibold text-slate-900">Earlier research by section</h4>
+        <p>The results below predate sentence grouping and draft adjustments.</p>
         <p>Higher signals with Standard v2 and Deep {deepVersion}. More flags on generated samples and fewer on originals are better.</p>
         <table className="w-full text-left tabular-nums"><thead><tr><th>Samples</th><th>Std</th><th>Deep</th><th>Hybrid</th></tr></thead>
           <tbody>{comparisons.map(([label,t])=>

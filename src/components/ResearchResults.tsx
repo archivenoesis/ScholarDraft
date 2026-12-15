@@ -4,20 +4,24 @@ import {ArrowUpRight, Download, FileDown, Highlighter} from 'lucide-react';
 import {unparse} from 'papaparse';
 import spec from '../research/deep-manifest.json';
 import type {Section} from '../research/sections';
-import {deepVersion,displayScore,signalFor,summarize, type Mode, type Measurement} from '../research/metrics';
+import type {PdfExclusions} from '../research/pdfText';
+import {deepVersion,displayScore,patternOf,signalFor,summarize, type Mode, type Measurement} from '../research/metrics';
 import {markSections} from '../extensions/ResearchHighlights';
-import {patterns,reviewBand,type Signals} from '../research/review';
+import {patterns,reviewBand} from '../research/review';
 import {saveCheckReport} from '../research/reportPdf';
 import {version as comparisonVersion} from '../research/review-calibration.json';
+import {paperShare,type DocumentScore} from '../research/documentFeatures';
 
 export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string; excerpt?:string};
-export type Review = {selected:boolean; pdf:boolean; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string};
+export type Review = {selected:boolean; pdf:boolean; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};
 
-function PatternComparison({comparison}:{comparison:Signals}){
-  const {match,family}=comparison;
+function PatternComparison({result}:{result:Measurement}){
+  const match=patternOf(result);
+  const {family}=result.comparison;
   return <div className="mt-2 rounded-md bg-slate-50 px-2 py-1.5 text-[11px]">
     <h5 className="font-medium text-slate-500">Writing patterns · Experimental</h5>
     <p className="font-semibold text-slate-900">{match?patterns[match]:'No clear match'}</p>
+    {match==='combined'&&<p>The combined check found a strong match but could not distinguish the two styles.</p>}
     {family&&<p className="mt-1">Closest abstract examples · <strong>{family}</strong>. Other models can write similarly.</p>}
     {match==='rewritten'&&<p>Similar to AI drafts rephrased by another model or a “humanizer”. Ordinary revisions can also match.</p>}
     {match==='edited'&&<p>Similar to human text polished by AI. Editing history cannot be recovered from wording alone.</p>}
@@ -44,8 +48,16 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     Paragraph:paragraph??'',
     'Last paragraph':endParagraph??paragraph??'',
     'Start page':page??'',
+    ...Object.fromEntries(Object.entries(review.excluded??{}).map(([name,n])=>['PDF words filtered from '+name,n])),
     'Comparison version':comparisonVersion,
-    'Writing pattern comparison':result?.comparison.match?patterns[result.comparison.match]:'',
+    'Writing pattern comparison':result&&patternOf(result)?patterns[patternOf(result)!]:'',
+    'Wording groups':result?.parts??'',
+    'Draft comparison (0-100)':result?.pattern==null?'':displayScore(result.pattern),
+    'Joint draft score (0-100)':result?.agreement==null?'':displayScore(result.agreement),
+    'Score before joint draft check':result?.beforeAgreement==null?'':displayScore(result.beforeAgreement),
+    'Draft comparison used':result?.pattern==null?'':result.supplemental?'Generated and rewritten combined':'Distinct writing pattern',
+    'Standard before comparison':result?.baseStandard==null?'':displayScore(result.baseStandard),
+    'Deep before comparison':result?.baseDeep==null?'':displayScore(result.baseDeep),
     'Closest abstract examples':result?.comparison.family??'',
     'Stricter flags':strict?'Yes':'No',
     Mode:mode,
@@ -57,9 +69,15 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Combined Deep signal before wording check':result?.support?displayScore(result.support.joint):'',
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
+    'Whole-paper signal (0-100)':review.paper?displayScore(review.paper.whole):'',
+    'Whole-paper weight (%)':review.paper?100*paperShare:0,
+    'Passage average (0-100)':displayScore(summary.passageMean),
+    'Sections in whole-paper check':review.paper?.sections??'',
+    'Sections with a draft match':review.paper?.matches??'',
     'Coverage (%)':summary.coverage.toFixed(1),
     'Checked words matching generated drafts (%)':summary.directShare.toFixed(1),
     'Checked words matching rewritten AI drafts (%)':summary.rewrittenShare.toFixed(1),
+    'Checked words matching either style without a distinction (%)':summary.combinedShare.toFixed(1),
     'Checked words in flagged sections (%)':summary.flaggedShare.toFixed(1),
     'Section agreement (%)':mode==='hybrid'?summary.agreement.toFixed(1):'',
     'Unit number':index+1,
@@ -101,6 +119,14 @@ function Details({result:r}:{result:Measurement}) {
     <summary className="cursor-pointer font-semibold text-blue-900">Why this score?</summary>
     <div className="space-y-2.5 pt-2">
       {r.standard!=null && r.deep!=null && <p>Standard {displayScore(r.standard)} · Deep {displayScore(r.deep)}. Hybrid averages the two scores equally.</p>}
+      {r.parts>1&&<p>Wording features were averaged across {r.parts} groups of sentences, weighted by word count. The writing comparison uses the whole passage.</p>}
+      {r.pattern!=null&&<div className="rounded-md bg-slate-50 p-2">
+        <h5 className="font-semibold text-slate-900">Draft comparison · {displayScore(r.pattern)} / 100</h5>
+        {r.supplemental&&<p>The strongest match came from comparing the passage with generated and rewritten drafts together.</p>}
+        <p>Before comparison · {[r.baseStandard!=null&&'Standard '+displayScore(r.baseStandard),r.baseDeep!=null&&'Deep '+displayScore(r.baseDeep)].filter(Boolean).join(' · ')}</p>
+        <p>Each lower base score is averaged with this match. Wording and neural effects hold the draft checks fixed.</p>
+        {r.agreement!=null&&<p><strong>Joint draft score · {displayScore(r.agreement)} / 100</strong>. Both draft checks found similar wording. Their joint score sets a minimum for each mode. Before this step the result was {displayScore(r.beforeAgreement!)}. Both checks use the same text and can be wrong together.</p>}
+      </div>}
       {r.neuralWeight!=null && <div className="rounded-md bg-slate-50 p-2">
         <h5 className="font-semibold text-slate-900">Deep {deepVersion} · Scoring weights</h5>
         <div className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-teal-600" aria-hidden="true">
@@ -117,9 +143,9 @@ function Details({result:r}:{result:Measurement}) {
             <div><dt>Combined</dt><dd className="text-sm font-semibold text-blue-950">{displayScore(r.support.joint)} / 100</dd></div>
             <div><dt>Wording alone</dt><dd className="text-sm font-semibold text-teal-800">{displayScore(r.support.wording)} / 100</dd></div>
           </dl>
-          <p>A section-specific classifier supplies {Math.round(r.support.share*100)}% of the wording signal. Both checks must reach 75 for a high Deep score.</p>
+          <p>A section-specific classifier supplies {Math.round(r.support.share*100)}% of the wording signal. Both checks must reach 75 for a high base Deep score.</p>
           {r.support.joint>=75&&r.support.wording<75&&<p className="mt-1 font-semibold text-violet-800">
-            Deep marked this section uncertain because the wording check did not support the high combined score.
+            The base Deep score is uncertain because the wording check did not support the high combined score.
           </p>}
         </div>}
       </div>}
@@ -170,11 +196,11 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   const findings=React.useMemo(()=>review.findings.map(row=>{
     const result=row.result;
     if(!result)return row;
-    const signal=reviewBand(result.signal,result.comparison,strict);
+    const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement);
     return signal===result.signal?row:{...row,result:{...result,signal}};
   }),[review,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
-  const summary=rows.length?summarize(rows,review.words):null;
+  const summary=rows.length?summarize(rows,review.words,review.paper):null;
   const exportReport=async()=>{
     setExportError('');
     setExporting(true);
@@ -188,9 +214,9 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
   };
   const mixed=rows.filter(mixedEvidence).length;
   const filtered=findings.filter(({result})=>(!higherOnly||result?.signal==='higher')&&
-    (!pattern||(pattern==='mixed'?result&&mixedEvidence(result):result?.comparison.match===pattern)));
+    (!pattern||result&&(pattern==='mixed'?mixedEvidence(result):patternOf(result)===pattern)));
   const counts=Object.entries(patterns).map(([id,label])=>({
-    id,label,n:rows.filter(r=>r.comparison.match===id).length,
+    id,label,n:rows.filter(r=>patternOf(r)===id).length,
   }));
   useEffect(()=>{
     if(pdf||(!mark&&!focus))return;
@@ -218,6 +244,11 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
       </div>
       <div className="my-3 rounded-full h-1.5 bg-white/20 overflow-hidden"><div className="h-full rounded-full bg-cyan-300" style={{width:summary.score+'%'}} /></div>
       <dl className="text-[11px] grid grid-cols-2 gap-x-2 gap-y-1.5">
+        {review.paper&&<>
+          <div><dt className="text-blue-200">Whole paper · {100*paperShare}%</dt><dd className="font-semibold">{displayScore(review.paper.whole)}/100</dd></div>
+          <div><dt className="text-blue-200">Passage average · {100*(1-paperShare)}%</dt><dd className="font-semibold">{displayScore(summary.passageMean)}/100</dd></div>
+          <div className="col-span-2 text-blue-100">The paper check found draft matches in {review.paper.matches} of {review.paper.sections} sections. Passage flags are separate.</div>
+        </>}
         {mode==='hybrid'&&<>
           <div><dt className="text-blue-200">Standard</dt><dd className="font-semibold">{displayScore(summary.standard)}/100</dd></div>
           <div><dt className="text-blue-200">Deep</dt><dd className="font-semibold">{displayScore(summary.deep)}/100</dd></div>
@@ -231,10 +262,12 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         <dl className="mt-1 space-y-1">
           <div className="flex justify-between"><dt>AI-generated style</dt><dd>{percent(summary.directShare)}</dd></div>
           <div className="flex justify-between"><dt>Paraphrased AI style</dt><dd>{percent(summary.rewrittenShare)}</dd></div>
+          {summary.combinedShare>0&&<div className="flex justify-between"><dt>Generated or rewritten</dt><dd>{percent(summary.combinedShare)}</dd></div>}
         </dl>
         <p className="mt-1 text-blue-100">These shares count words in matching passages. They cannot establish the probability of AI use.</p>
       </div>
       <p className="mt-2 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked. Scores measure similarity and cannot prove authorship.</p>
+      {signalFor(summary.score)==='lower'&&<p className="mt-2 text-xs font-medium">A low score cannot rule out AI use. Even fully generated writing can score below 40.{pdf&&' Check the PDF preview for missing sections, tables or chart labels mixed into the prose.'}</p>}
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
@@ -243,7 +276,7 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
         <label className="flex items-center gap-2 font-semibold text-slate-900">
           <input type="checkbox" checked={strict} onChange={e=>{setStrict(e.target.checked);setHigherOnly(false);}}/>Stricter flags
         </label>
-        <p className="mt-1">Treat high scores with weak supporting patterns as uncertain. Scores stay the same. This can miss generated text.</p>
+        <p className="mt-1">Mark a high score uncertain if supporting patterns are weak or the score needed the joint draft check to reach 75. Scores stay the same.</p>
       </div>
       <div className="space-y-1 text-[11px]">
         <label className="block font-semibold text-slate-900" htmlFor="pattern-filter">Compare writing patterns</label>
@@ -306,10 +339,11 @@ export function ResearchResults({review,editor}:{review:Review;editor:Editor}) {
           <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>
         </details>}
         {strict&&result&&result.value>=75&&!result.comparison.support&&<p className="text-[11px]">Stricter flags · weak supporting patterns</p>}
+        {strict&&result&&result.value>=75&&result.beforeAgreement!=null&&result.beforeAgreement<75&&<p className="text-[11px]">Stricter flags · below 75 without the joint draft check</p>}
         {result&&mixedEvidence(result)&&<p className="mt-2 text-[11px] text-violet-900">
           <strong>Mixed evidence.</strong> The score is low, but the wording closely resembles {result.comparison.match==='direct'?'generated drafts':'rewritten AI drafts'}. This passage is marked uncertain.
         </p>}
-        {result&&<PatternComparison comparison={result.comparison}/>}
+        {result&&<PatternComparison result={result}/>}
         {result&&<Details result={result}/>}
       </div>;
     })}

@@ -1,6 +1,6 @@
 import {getDocument, PDFWorker} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import PdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline';
-import {linesOf,pdfSections,type PdfInput,type PdfLine} from './pdfText';
+import {emptyExclusions,linesOf,pdfSections,type PdfInput,type PdfLine} from './pdfText';
 import {tokenCount} from './scoring';
 
 class PdfProblem extends Error {}
@@ -39,12 +39,13 @@ export async function readPdf(file:File,signal:AbortSignal,progress:(s:string)=>
       page.cleanup();
     }
     signal.throwIfAborted();
-    const sections=pdfSections(pages);
+    const excluded=emptyExclusions();
+    const sections=pdfSections(pages,excluded);
     const words=sections.reduce((n,s)=>n+tokenCount(s.text),0);
     if(!sections.length||!pages.some(p=>p.some(l=>/\p{L}/u.test(l.text)))){
       throw new PdfProblem('No selectable prose found. Run OCR on scanned pages, then import the searchable PDF.');
     }
-    return {name:file.name,sections,words,pages:pages.length,empty:pages.filter(p=>!p.length).length};
+    return {name:file.name,sections,words,excluded,pages:pages.length,empty:pages.filter(p=>!p.length).length};
   }catch(error){
     signal.throwIfAborted();
     if(error instanceof PdfProblem)throw error;

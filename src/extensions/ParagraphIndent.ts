@@ -69,7 +69,7 @@ export const ParagraphIndent = Extension.create({
         if (level !== current) tr.setNodeAttribute(pos, 'firstLineIndent', level);
         return false;
       });
-      if (tr.docChanged) view.dispatch(tr);
+      if (tr.docChanged) view.dispatch(tr.scrollIntoView());
       return handled;
     };
     return {

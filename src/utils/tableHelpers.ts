@@ -15,6 +15,38 @@ export interface TableCellRange {
   endCol: number;
 }
 
+// Store proportions so a table can move between columns, pages and zoom levels.
+export function tableWidth(value?: number) {
+  return Number.isFinite(value) ? Math.min(100, Math.max(50, Math.round(value!))) : 100;
+}
+
+export const minimumColumnWidth = (count: number) => Math.min(8, 90 / count);
+
+export function columnWidths(saved: number[] | undefined, count: number) {
+  const widths = Array.from({ length: count }, (_, i) => {
+    const value = saved?.[i];
+    return Number.isFinite(value) && value! > 0 ? value! : 100 / count;
+  });
+  const sum = widths.reduce((a, b) => a + b, 0);
+  const normalized = widths.map(width => 100 * width / sum);
+  // Inserting a column can shrink an already narrow neighbour. Redistribute
+  // the excess over the minimum, keeping the full grid at 100 percent.
+  const min = minimumColumnWidth(count);
+  if (normalized.every(w => w >= min)) return normalized;
+  const excess = normalized.map(w => Math.max(0, w - min));
+  const scale = (100 - min * count) / excess.reduce((a, b) => a + b, 0);
+  return excess.map(w => min + w * scale);
+}
+
+export function moveDivider(widths: number[], index: number, delta: number) {
+  const next = [...widths];
+  const min = minimumColumnWidth(widths.length);
+  const shift = Math.max(min - widths[index], Math.min(delta, widths[index + 1] - min));
+  next[index] += shift;
+  next[index + 1] -= shift;
+  return next;
+}
+
 export interface HeaderPlacement {
   cell: TableHeaderCell;
   rIdx: number;

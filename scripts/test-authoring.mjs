@@ -115,16 +115,77 @@ test('charts, table styles and text formatting survive editing and export', asyn
     .evaluate(cell => getComputedStyle(cell).backgroundColor);
   assert.equal(await fill(0, 1), await fill(1, 2));
   assert.notEqual(await fill(0, 1), await fill(1, 1));
-  await table.locator('td input').first().click();
+  await table.locator('td textarea').first().click();
   const style = table.getByLabel('Switch Table Style');
   for (const preset of ['navy-bands', 'teal-stub', 'ledger', 'heatmap']) {
     await style.selectOption(preset);
     assert.equal(await style.inputValue(), preset);
   }
+  // Editing, resizing and opening the designer must preserve every line.
+  const cell = table.getByLabel('Row 1, column 1', { exact: true });
+  const header = table.getByLabel('Header row 1, column 1', { exact: true });
+  const long = 'A sentence wide enough to wrap over several lines within a narrow column.\n'+'long_identifier_'.repeat(6);
+  const fits = async field => assert.deepEqual(await field.evaluate(el => [
+    el.scrollWidth <= el.clientWidth+1,
+    el.scrollHeight <= el.clientHeight+1,
+    el.clientHeight > 2*parseFloat(getComputedStyle(el).lineHeight)
+  ]),[true,true,true]);
+  await cell.fill(long);
+  await header.fill(long);
+  await fits(cell);
+  await fits(header);
+  const divider=table.getByRole('separator',{name:'Resize columns 1 and 2'});
+  const grip=await divider.boundingBox();
+  const beforeWidth=(await cell.boundingBox()).width;
+  await page.mouse.move(grip.x+4,grip.y+6);
+  await page.mouse.down();
+  await page.mouse.move(grip.x+42,grip.y+6,{steps:6});
+  await page.mouse.up();
+  assert.ok((await cell.boundingBox()).width>beforeWidth+20);
+  const afterDrag=await divider.getAttribute('aria-valuenow');
+  await divider.press('ArrowLeft');
+  assert.equal(+await divider.getAttribute('aria-valuenow'),+afterDrag-1);
+  const saved=await editor.evaluate(el=>el.editor.getJSON().content[3].attrs.columnWidths);
+  assert.equal(saved.length,3);
+  assert.ok(Math.abs(saved.reduce((a,b)=>a+b)-100)<0.001);
+  await button('Design',table).click();
+  await page.getByLabel('Table width',{exact:true}).fill('85');
+  await button('Apply Table Design').click();
+  const attrs=await editor.evaluate(el=>el.editor.getJSON().content[3].attrs);
+  assert.equal(attrs.widthPercent,85);
+  assert.deepEqual(attrs.columnWidths,saved);
+  assert.equal(await cell.inputValue(),long);
+  await fits(cell);
+  await button('View Paper').click();
+  assert.equal(await table.locator('tbody td').first().textContent(),long);
+  assert.equal(await table.locator('tbody td').first().evaluate(el=>el.scrollWidth<=el.clientWidth+1),true);
+  await button('Edit Paper').click();
+  // Even a minimum-width column in a half-width IEEE table should leave
+  // room for a wide glyph. Reopening the saved JSON restores the resize.
+  const snapshot=await editor.evaluate(el=>{
+    const doc=el.editor.getJSON();
+    const copy=structuredClone(doc);
+    Object.assign(copy.content[3].attrs,{widthPercent:50,columnWidths:[8,46,46]});
+    copy.content[3].attrs.headerRows[0][0].text='WWWW';
+    copy.content[3].attrs.rows[0][0]='WWWW';
+    el.editor.commands.setContent(copy);
+    return doc;
+  });
+  await fits(header);
+  await fits(cell);
+  await editor.evaluate((el,doc)=>el.editor.commands.setContent(doc),snapshot);
+  assert.equal(await cell.inputValue(),long);
+  await header.fill('Method');
+  await cell.fill('A, B');
   await button('Chart this table', table).click();
   assert.match(await input.inputValue(), /"A, B",30,1/);
   await button('Insert Chart', dialog).click();
   assert.deepEqual((await types()).slice(2, 5), ['academicFigure', 'academicTable', 'academicFigure']);
+  await header.fill('First header line');
+  await header.press('End');
+  await header.press('Enter');
+  await header.pressSequentially('Second header line');
+  assert.equal(await header.inputValue(),'First header line\nSecond header line');
 
   await editor.evaluate(el => {
     const p = el.querySelector(':scope > p');
@@ -152,6 +213,15 @@ test('charts, table styles and text formatting survive editing and export', asyn
   });
   const files = unzipSync(Buffer.from(encoded, 'base64'));
   const xml = new TextDecoder().decode(files['word/document.xml']);
+  assert.match(xml,/w:tblLayout w:type="fixed"/);
+  // Word encodes percentage widths in fiftieths of a percent.
+  assert.match(xml, /<w:tblW w:type="pct" w:w="4250"/);
+  const resized = xml.split('<w:tbl>').find(tbl=>tbl.includes('<w:tblW w:type="pct" w:w="4250"'));
+  assert.match(resized, /First header line.*?<w:br\s*\/>.*?Second header line/);
+  const grid = [...resized.split('</w:tblGrid>')[0].matchAll(/<w:gridCol w:w="(\d+)"/g)].map(m=>Number(m[1]));
+  assert.equal(grid.length,saved.length);
+  const total=grid.reduce((n,w)=>n+w,0);
+  assert.ok(grid.every((w,i)=>Math.abs(100*w/total-saved[i])<0.05));
   for (const fragment of ['STIX Two Text', '<w:sz w:val="28"', 'Both groups improved', '689FDE', 'F1F6FC']) {
     assert.ok(xml.includes(fragment), 'Word export should contain ' + fragment);
   }
@@ -168,7 +238,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await page.locator('[data-tooltip="Switch Academic Paper Template"]').click();
   await page.locator('div').filter({ hasText: /^IEEE \/ Engineering Conference/ })
     .getByText('Sample Paper', { exact: true }).click();
-  await table.locator('td input').first().click();
+  await table.locator('td textarea').first().click();
   await button('Chart this table', table).click();
   await dialog.getByLabel('Value series').selectOption({ label: 'Latency (ms)' });
   await button('Stacked', dialog).click();
@@ -179,7 +249,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await figure.locator('img').evaluate(img => img.decode());
   await page.waitForFunction(() => {
     const storage = document.querySelector('.paper-prose').editor.storage.academicPagination;
-    return storage.timerId === null && storage.rafId === null && storage.alignId === null;
+    return storage.timerId === null && storage.rafId === null;
   });
   await figure.click();
   const chartBox = await figure.boundingBox();
@@ -286,6 +356,11 @@ test('Tab keeps focus on later pages and H2 indents can be cancelled or disabled
   await page.keyboard.press('Tab');
   assert.deepEqual(await caret(), before);
   assert.equal(await indent(), 48);
+  await page.waitForFunction(() => {
+    const el = document.querySelector('.paper-prose');
+    const { timerId, rafId } = el.editor.storage.academicPagination;
+    return el.querySelectorAll('.pagination-page-break').length >= 2 && timerId === null && rafId === null;
+  });
   const bounds = await last.boundingBox();
   assert.ok(bounds.y >= 0 && bounds.y < 900, JSON.stringify(bounds));
   await page.keyboard.press('Shift+Tab');

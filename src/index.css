@@ -440,6 +440,9 @@
   .paper-prose[data-measuring] [data-pagination-spacer] {
     display: none;
   }
+  .paper-prose [data-table-part] {
+    break-inside: avoid;
+  }
   [data-pagination-spacer] {
     display: block;
     pointer-events: none;
@@ -476,6 +479,77 @@
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+
+.academic-grid {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.academic-grid :is(th, td), .table-field, .table-field textarea {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-indent: 0;
+}
+
+.table-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.table-field::after, .table-field textarea {
+  grid-area: 1 / 1;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  line-height: inherit;
+  padding: 0;
+  border: 0;
+}
+
+.table-field::after {
+  content: attr(data-value) "\200B";
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.table-field textarea {
+  display: block;
+  width: 100%;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  background: transparent;
+  user-select: text;
+}
+
+.table-field:focus-within { box-shadow: 0 0 0 1px #60a5fa; }
+.table-divider {
+  position: absolute;
+  inset-block: 0;
+  width: 8px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.table-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: #2563eb33;
+}
+.table-divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 1px;
+  width: 6px;
+  height: 12px;
+  border-radius: 3px;
+  background: #2563eb;
+}
+.table-divider:is(:hover,:active,:focus-visible)::before { background: #2563eb; }
 
 .paper-view-mode .ProseMirror,
 .paper-view-mode [contenteditable],
@@ -566,6 +640,17 @@
 
   .paper-sheet .ProseMirror {
     height: auto !important;
+  }
+
+  .academic-grid thead {
+    display: table-header-group;
+    break-inside: avoid;
+  }
+  .academic-grid tr {
+    break-inside: avoid;
+  }
+  [data-table-layout] > :has(+ [data-table-part]) {
+    break-after: avoid;
   }
 
   .paper-sheet *:focus,

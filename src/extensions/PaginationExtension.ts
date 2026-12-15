@@ -2,8 +2,10 @@ import { Extension } from '@tiptap/core';
 import { Editor } from '@tiptap/react';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { flushSync } from 'react-dom';
 import { RefPaginationPlan } from '../context/PaperContext';
 import { TemplateId } from '../types/paper';
+import { measureTable, updateTableLayout, type MeasuredTable } from './tablePagination';
 
 export const PAGE_GAP_PX = 24;
 
@@ -34,6 +36,8 @@ interface FlowItem {
   spanAll: boolean;
   keepWithNext: boolean;
   refIndex?: number;
+  refBlock: number;
+  table?: MeasuredTable;
 }
 
 interface PaginationStorage {
@@ -42,7 +46,6 @@ interface PaginationStorage {
   lastRefPlanSig: string;
   rafId: number | null;
   timerId: number | null;
-  alignId: number | null;
 }
 
 function getStorage(editor: Editor) {
@@ -54,9 +57,11 @@ function getStorage(editor: Editor) {
 // column spanner. NodeViewWrapper owns the visible box and its margins.
 function collectFlowItems(editor: Editor, twoColumns: boolean, scale: number): FlowItem[] {
   const items: FlowItem[] = [];
+  let refBlock = -1;
   let previousBottom = editor.view.dom.getBoundingClientRect().top;
 
   editor.state.doc.forEach((node, pos) => {
+    if (node.type.name === 'referencesBlock') refBlock++;
     const outer = editor.view.nodeDOM(pos);
     if (!(outer instanceof HTMLElement)) return;
     const block = outer.querySelector<HTMLElement>(':scope > [data-node-view-wrapper]') ?? outer;
@@ -72,6 +77,8 @@ function collectFlowItems(editor: Editor, twoColumns: boolean, scale: number): F
         spanAll: twoColumns && getComputedStyle(element).columnSpan === 'all',
         keepWithNext,
         refIndex,
+        refBlock,
+        table: node.type.name === 'academicTable' ? measureTable(block, scale) : undefined,
       });
       previousBottom = rect.bottom;
     };
@@ -150,7 +157,7 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
   let y = 0;
   let right = false;
 
-  function advance(item: FlowItem, nextPage: boolean, inlinePos?: number) {
+  function advance(item: FlowItem, nextPage: boolean, inlinePos?: number, row?: number) {
     let pageGap: number | undefined;
     if (nextPage) {
       pageGap = Math.max(0, stride - Math.max(leftBottom, y));
@@ -163,8 +170,12 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
       right = true;
     }
 
-    if (item.refIndex !== undefined && item.refIndex > 0) {
-      const plan = references[item.pos] ??= { colBreakBeforeIndices: [], pageBreaks: [] };
+    if (item.table && row !== undefined) {
+      item.table.breaks.push({ row, pageGap });
+    } else if (item.refIndex !== undefined && item.refIndex > 0) {
+      // A text edit before a bibliography moves its document position on
+      // every keystroke. The order of bibliography blocks stays stable.
+      const plan = references[item.refBlock] ??= { colBreakBeforeIndices: [], pageBreaks: [] };
       if (pageGap === undefined) plan.colBreakBeforeIndices.push(item.refIndex);
       else plan.pageBreaks.push({ beforeIdx: item.refIndex, spacerHeightPx: pageGap });
     } else {
@@ -183,6 +194,10 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
     while (items[index].keepWithNext && index + 1 < items.length) {
       const next = items[++index];
       if (next.spanAll) break;
+      if (next.table) {
+        height += next.gap + next.table.start + next.table.groups[0].height + 2;
+        break;
+      }
       const lines = 2 * parseFloat(getComputedStyle(next.element).lineHeight);
       height += next.gap + (next.element.tagName === 'P' && next.height >= 2 * lines
         ? lines : next.height);
@@ -191,6 +206,49 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
   }
 
   items.forEach((item, index) => {
+    if (item.table) {
+      const { start, repeat, end, groups } = item.table;
+      let gap = item.gap;
+      if (item.spanAll) {
+        y = Math.max(leftBottom, y);
+        leftBottom = 0;
+        right = false;
+        if (!y && index) gap = 0;
+      } else if (index && items[index - 1].spanAll) {
+        y += gap;
+        columnTop = y;
+        gap = 0;
+      }
+      const next = items[index + 1];
+      const caret = index === items.length - 2 && next.element.tagName === 'P' &&
+        next.nodeSize === 2 ? next.gap + next.height : 0;
+      // Reserve collapsed borders at a cut, the footnote only at the end.
+      // Never move the first caption or a repeated header without a row.
+      let prefix = start;
+      // If we cannot give both parts two independent rows, move the short
+      // table intact when it fits on a fresh page.
+      const compactHeight = groups.length < 4
+        ? groups.reduce((total, group) => total + group.height, end + caret + 2)
+        : undefined;
+      for (const [i, group] of groups.entries()) {
+        const last = i === groups.length - 1;
+        const need = !i && compactHeight != null && start + compactHeight <= pageHeight
+          ? compactHeight : group.height + (last ? end + caret : 0) + 2;
+        if (y + gap + prefix + need > pageHeight && y > 0) {
+          prefix = i ? repeat : start;
+          const newPage = item.spanAll || !twoColumns || right ||
+            y === columnTop || columnTop + prefix + need > pageHeight;
+          advance(item, newPage, undefined, i ? group.row : undefined);
+          gap = 0;
+        }
+        y += gap + prefix + group.height;
+        gap = 0;
+        prefix = 0;
+      }
+      y += end;
+      if (item.spanAll) columnTop = y;
+      return;
+    }
     if (item.spanAll) {
       y = Math.max(y, leftBottom);
       if (y > 0 && y + item.gap + item.height > pageHeight) advance(item, true);
@@ -232,7 +290,9 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
     }
     y += gap + item.height - consumed;
   });
-  return { pages, breaks, references };
+  const tables = items.flatMap(({table}) =>
+    table && table.root.dataset.tableLayout !== JSON.stringify(table.breaks) ? [table] : []);
+  return { pages, breaks, references, tables };
 }
 
 function breakDecoration({ pos, nodeSize, pageGap }: Break): Decoration {
@@ -282,6 +342,19 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
   const scale = sheet.getBoundingClientRect().width / metrics.pageWidthPx;
   if (!scale) return;
 
+  // ProseMirror scrolls to the caret before page spacers are inserted.
+  // Follow a visible caret across reflow without pulling readers back to
+  // an offscreen selection or interfering with a table's own controls.
+  const view = editor.view;
+  const selection = view.state.selection;
+  const canvas = selection.empty && view.hasFocus() && document.activeElement === prose
+    ? sheet.closest('main')?.getBoundingClientRect() : undefined;
+  const visible = () => {
+    if (!canvas) return false;
+    const caret = view.coordsAtPos(view.state.selection.head);
+    return caret.bottom > canvas.top && caret.top < canvas.bottom;
+  };
+  const followCaret = visible();
   let plan: ReturnType<typeof planPagination>;
   prose.setAttribute('data-measuring', '');
   try {
@@ -290,14 +363,36 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
     prose.removeAttribute('data-measuring');
   }
 
-  if (storage.lastPageCount !== plan.pages) {
-    storage.lastPageCount = plan.pages;
-    metrics.onPageCountChange?.(plan.pages);
-  }
   const refSignature = JSON.stringify(plan.references);
-  if (storage.lastRefPlanSig !== refSignature) {
-    storage.lastRefPlanSig = refSignature;
-    metrics.onRefPaginationChange?.(plan.references);
+  // This pass runs in an animation frame. Commit React's reference breaks
+  // and page cards before measuring the ProseMirror spacers for this paint.
+  if (storage.lastPageCount !== plan.pages || storage.lastRefPlanSig !== refSignature || plan.tables.length) {
+    // A growing cell can move to a different table element. Restore the
+    // selection after React reparents its row, before the next keystroke.
+    const active = document.activeElement;
+    const table = active instanceof HTMLTextAreaElement &&
+      plan.tables.find(t => t.root.contains(active));
+    const selection = table && active instanceof HTMLTextAreaElement ? {
+      root: table.root, label: active.getAttribute('aria-label'),
+      start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection,
+    } : null;
+    flushSync(() => {
+      plan.tables.forEach(updateTableLayout);
+      if (storage.lastPageCount !== plan.pages) {
+        storage.lastPageCount = plan.pages;
+        metrics.onPageCountChange?.(plan.pages);
+      }
+      if (storage.lastRefPlanSig !== refSignature) {
+        storage.lastRefPlanSig = refSignature;
+        metrics.onRefPaginationChange?.(plan.references);
+      }
+    });
+    if (selection && !active?.isConnected) {
+      const field = Array.from(selection.root.querySelectorAll('textarea'))
+        .find(el => el.getAttribute('aria-label') === selection.label);
+      field?.focus({ preventScroll: true });
+      field?.setSelectionRange(selection.start, selection.end, selection.direction);
+    }
   }
   const signature = JSON.stringify(plan.breaks);
   if (paginationPluginKey.getState(editor.state)?.signature !== signature) {
@@ -307,15 +402,11 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
       .setMeta('addToHistory', false));
   }
 
-  // Reference breaks render through React instead of ProseMirror.
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
-  if (storage.alignId !== null) cancelAnimationFrame(storage.alignId);
-  storage.alignId = requestAnimationFrame(() => {
-    storage.alignId = null;
-    if (!editor.isDestroyed && prose.isConnected && !window.matchMedia('print').matches) {
-      alignPages(prose, stride, sheet.getBoundingClientRect().width / metrics.pageWidthPx);
-    }
-  });
+  alignPages(prose, stride, scale);
+  if (followCaret && view.hasFocus() && view.state.selection.eq(selection) && !visible()) {
+    view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false));
+  }
 }
 
 export function schedulePaginationPass(
@@ -329,11 +420,11 @@ export function schedulePaginationPass(
 
   storage.metrics = metrics;
 
-  if (storage.rafId !== null) {
-    cancelAnimationFrame(storage.rafId);
-    storage.rafId = null;
-  }
+  // Observer callbacks must not postpone a pending document edit.
+  // The queued frame reads the latest metrics, even during continuous typing.
+  if (storage.rafId !== null) return;
   if (storage.timerId !== null) {
+    if (delayMs > 0) return;
     window.clearTimeout(storage.timerId);
     storage.timerId = null;
   }
@@ -367,12 +458,15 @@ export const PaginationExtension = Extension.create<Record<string, never>, Pagin
       lastRefPlanSig: '{}',
       rafId: null,
       timerId: null,
-      alignId: null,
     };
   },
 
   addProseMirrorPlugins() {
     const extensionStorage = this.storage;
+    // ProseMirror invokes view() on its plugin spec, not on the TipTap
+    // extension. Capture the editor here so every edit schedules a frame
+    // even when wrapping leaves the observed container height unchanged.
+    const editor = this.editor;
 
     return [
       new Plugin<PaginationPluginState>({
@@ -411,7 +505,6 @@ export const PaginationExtension = Extension.create<Record<string, never>, Pagin
         view() {
           return {
             update: (_view, prevState) => {
-              const editor = this.editor;
               if (!editor || editor.isDestroyed) return;
               if (_view.state.doc !== prevState.doc && extensionStorage.metrics) {
                 schedulePaginationPass(editor, extensionStorage.metrics, 0);
@@ -426,7 +519,6 @@ export const PaginationExtension = Extension.create<Record<string, never>, Pagin
                 window.clearTimeout(extensionStorage.timerId);
                 extensionStorage.timerId = null;
               }
-              if (extensionStorage.alignId !== null) cancelAnimationFrame(extensionStorage.alignId);
             },
           };
         },

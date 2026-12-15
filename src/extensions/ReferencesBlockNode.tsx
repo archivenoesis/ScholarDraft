@@ -6,7 +6,7 @@ import { usePaperEditorContext } from '../context/PaperContext';
 import { formatReferenceEntry } from '../utils/academicHelpers';
 import { getShortcutLabel } from '../utils/shortcuts';
 
-const ReferencesBlockComponent: React.FC<NodeViewProps> = ({ getPos }) => {
+const ReferencesBlockComponent: React.FC<NodeViewProps> = ({ getPos, editor }) => {
   const {
     references,
     citationStyle,
@@ -17,8 +17,12 @@ const ReferencesBlockComponent: React.FC<NodeViewProps> = ({ getPos }) => {
     onOpenReferences,
   } = usePaperEditorContext();
 
-  const pos = typeof getPos === 'function' ? getPos() : -1;
-  const refPlan = typeof pos === 'number' && pos >= 0 ? refPaginationBreaks[pos] : undefined;
+  const pos = getPos() ?? -1;
+  let ordinal = 0;
+  editor.state.doc.forEach((node, offset) => {
+    if (offset < pos && node.type.name === 'referencesBlock') ordinal++;
+  });
+  const refPlan = typeof pos === 'number' && pos >= 0 ? refPaginationBreaks[ordinal] : undefined;
 
   const isIEEE = templateId === 'ieee';
   const isAPA = templateId === 'apa';

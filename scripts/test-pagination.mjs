@@ -5,8 +5,8 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 
-// A paragraph can legitimately span a column or page. Check its individual
-// text fragments, but require each figure, table and reference to fit intact.
+// Paragraphs and tables can span pages. Check every text fragment, table
+// segment, caption, note, figure and reference against the printable area.
 function inspectLayout() {
   const sheet = document.querySelector('.paper-sheet');
   const prose = sheet.querySelector('.paper-prose');
@@ -44,8 +44,8 @@ function inspectLayout() {
     for (const rect of range.getClientRects()) check(rect, text.data.slice(0, 40));
   }
   for (const element of prose.querySelectorAll(
-    ':scope > .react-renderer:not(.node-referencesBlock) > [data-node-view-wrapper], ' +
-    '[data-ref-header], [data-ref-item-idx], figure, table',
+    ':scope > .react-renderer:not(.node-referencesBlock,.node-academicTable) > [data-node-view-wrapper], ' +
+    '[data-ref-header], [data-ref-item-idx], figure, [data-table-caption], [data-table-note], table, table tr',
   )) {
     check(element.getBoundingClientRect(), element.textContent.slice(0, 40));
   }
@@ -76,7 +76,7 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
     // Wait for the editor's debounced resize observer and both animation frames.
     await page.waitForFunction(() => {
       const storage = document.querySelector('.paper-prose').editor.storage.academicPagination;
-      return storage.timerId === null && storage.rafId === null && storage.alignId === null;
+      return storage.timerId === null && storage.rafId === null;
     });
     const layout = await page.evaluate(inspectLayout);
     assert.deepEqual(layout.errors, [], label);
@@ -204,6 +204,45 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   }
   await chart.evaluate(image => image.decode());
   await checkLayout('After full-width image load');
+
+  // Write above an existing bibliography without waiting for resize timers.
+  // Even one stale frame can leave references painted across the page gap.
+  await page.getByRole('button', { name: 'A4', exact: true }).click();
+  await page.getByLabel('Paper Zoom Percentage').fill('100');
+  const overflow = await prose.evaluate(async el => {
+    const editor=el.editor;
+    const sheet=el.closest('.paper-sheet');
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const sentence='We analyzed temperature records taken at the station. ';
+    editor.commands.setContent({type:'doc',content:[
+      {type:'heading',attrs:{level:2},content:[{type:'text',text:'IV. Methodology'}]},
+      {type:'paragraph',content:[{type:'text',text:sentence.repeat(90)}]},
+      {type:'referencesBlock'},{type:'paragraph'}
+    ]});
+    for(let i=0;i<5;i++)await frame();
+    const errors=[];
+    for(let i=1;i<=60;i++){
+      const p=el.querySelector(':scope > p');
+      const pos=editor.view.posAtDOM(p,p.childNodes.length);
+      editor.commands.insertContentAt(pos,i%2?' site':sentence);
+      await frame();
+      const style=getComputedStyle(sheet);
+      const scale=sheet.getBoundingClientRect().width/sheet.offsetWidth;
+      const pages=[...sheet.querySelectorAll('[data-page-card]')].map(node=>{
+        const r=node.getBoundingClientRect();
+        return [r.top+parseFloat(style.paddingTop)*scale,r.bottom-parseFloat(style.paddingBottom)*scale];
+      });
+      const refs=el.querySelectorAll('[data-ref-item-idx]');
+      if(refs.length!==15)errors.push('Missing references at edit '+i);
+      for(const ref of refs){
+        const r=ref.getBoundingClientRect();
+        if(!pages.some(([a,b])=>r.top>=a-1&&r.bottom<=b+1))errors.push([i,ref.dataset.refItemIdx]);
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(overflow,[]);
+  await checkLayout('Rapid writing above existing references');
 
   await page.goto(server.resolvedUrls.local[0] + '?template=blank');
   const paper = page.locator('[data-page-card]').first();

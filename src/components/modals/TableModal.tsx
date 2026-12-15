@@ -15,6 +15,8 @@ import { toRoman } from '../../utils/academicHelpers';
 import {
   buildBodyGridMap,
   buildHeaderGrid,
+  columnWidths,
+  tableWidth,
   getHeaderColCount,
   isNumericCellValue,
   resolveTableVisual,
@@ -160,6 +162,8 @@ export const TableModal: React.FC<TableModalProps> = ({
     initialData?.stylePreset || 'booktabs'
   );
   const [span, setSpan] = useState<TableSpanMode>(initialData?.span || 'column');
+  const [widthPercent, setWidthPercent] = useState(tableWidth(initialData?.widthPercent));
+  const [widths, setWidths] = useState(initialData?.columnWidths);
   const [rowsCount, setRowsCount] = useState(initialData?.rows?.length || 4);
   const [colsCount, setColsCount] = useState(initialData?.rows?.[0]?.length || 4);
   const [hoverDims, setHoverDims] = useState<{ r: number; c: number } | null>(null);
@@ -189,6 +193,8 @@ export const TableModal: React.FC<TableModalProps> = ({
       setTitle(initialData?.title ?? 'Summary Table');
       setStylePreset(nextPreset);
       setSpan(initialData?.span || 'column');
+      setWidthPercent(tableWidth(initialData?.widthPercent));
+      setWidths(initialData?.columnWidths);
       setRowsCount(initialData?.rows?.length || 4);
       setColsCount(initialData?.rows?.[0]?.length || 4);
       setHoverDims(null);
@@ -287,6 +293,8 @@ export const TableModal: React.FC<TableModalProps> = ({
         title: title.trim(),
         stylePreset,
         span,
+        widthPercent,
+        columnWidths: widths ?? [],
         headerRows: initialData.headerRows || [],
         rows: initialData.rows,
         bodyMerges: initialData.bodyMerges || [],
@@ -311,6 +319,8 @@ export const TableModal: React.FC<TableModalProps> = ({
       title: title.trim(),
       stylePreset,
       span,
+      widthPercent,
+      columnWidths: [],
       headerRows: generated.headerRows,
       rows: generated.rows,
       bodyMerges: [],
@@ -335,6 +345,12 @@ export const TableModal: React.FC<TableModalProps> = ({
     previewStructure.headerRows,
     previewStructure.rows
   );
+  const previewWidths = columnWidths(widths, previewColCount);
+  const previewPadding = (col: number, span: number) => {
+    const narrow = span === 1 && previewWidths[col] * widthPercent / 100 < 8;
+    if (narrow) return visual.compact ? 'px-0 py-1' : 'px-0 py-1.5';
+    return visual.compact ? 'px-1.5 py-1' : 'px-2 py-1.5';
+  };
   const { placements: previewHeaderPlacements } = buildHeaderGrid(
     previewStructure.headerRows,
     previewColCount
@@ -662,6 +678,16 @@ export const TableModal: React.FC<TableModalProps> = ({
                   </div>
                 </div>
 
+                <div className="space-y-1.5">
+                  <label className="flex justify-between text-xs font-medium text-slate-700" htmlFor="table-width">
+                    Table width <span className="tabular-nums text-blue-900">{widthPercent}% of {span==='column'&&templateId==='ieee'?'column':'text area'}</span>
+                  </label>
+                  <input id="table-width" aria-label="Table width" type="range" min="50" max="100"
+                    value={widthPercent} onChange={e=>setWidthPercent(e.target.valueAsNumber)}
+                    className="w-full accent-blue-900" />
+                  {isEditing && previewColCount > 1 && <button type="button" className="text-xs font-semibold text-blue-900 hover:underline"
+                    onClick={()=>setWidths([])}>Make columns equal</button>}
+                </div>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5">
                   <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
                     <input
@@ -772,14 +798,15 @@ export const TableModal: React.FC<TableModalProps> = ({
                   ) : null}
                 </div>
 
-                <div className="overflow-x-auto">
+                <div className="mx-auto" style={{width:widthPercent+'%'}}>
                   <table
-                    className={`w-full border-collapse text-[11px] leading-snug text-slate-900 ${previewTableBorderClass}`}
+                    className={`academic-grid w-full border-collapse text-[11px] leading-snug text-slate-900 ${previewTableBorderClass}`}
                     style={{
                       fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
                       fontVariantNumeric: 'tabular-nums',
                     }}
                   >
+                    <colgroup>{previewWidths.map((width,i)=><col key={i} style={{width:width+'%'}} />)}</colgroup>
                     {previewHeaderPlacements.length > 0 && (
                       <thead>
                         {previewHeaderPlacements.map((hRow, rIdx) => {
@@ -824,7 +851,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                                     colSpan={p.colSpan}
                                     rowSpan={p.rowSpan}
                                     className={`${
-                                      visual.compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
+                                      previewPadding(p.gridCol,p.colSpan)
                                     } font-bold ${previewCellBorderClass} ${
                                       p.colSpan > 1 && visual.borders === 'booktabs'
                                         ? 'border-b border-slate-400'
@@ -894,7 +921,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                                   colSpan={anchor?.colSpan || 1}
                                   rowSpan={anchor?.rowSpan || 1}
                                   className={`${
-                                    visual.compact ? 'px-1.5 py-1' : 'px-2 py-1.5'
+                                    previewPadding(cIdx,anchor?.colSpan || 1)
                                   } ${previewCellBorderClass} ${alignClass} ${
                                     !val && !isEditing ? 'text-slate-600' : 'text-slate-800'
                                   }`}
@@ -923,9 +950,8 @@ export const TableModal: React.FC<TableModalProps> = ({
               </div>
 
               <p className="mt-2.5 text-[11px] text-slate-500 leading-relaxed">
-                Tip: After inserting, click inside any cell to type, or drag across
-                multiple cells (or Shift+Click) in either the header or body to merge
-                or split cells.
+                Drag a column divider on the paper to resize it. Text wraps automatically.
+                Drag across cells or use Shift+Click to select cells for merging.
               </p>
             </div>
           </div>

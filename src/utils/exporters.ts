@@ -10,6 +10,7 @@ import {
   ShadingType,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
@@ -32,6 +33,8 @@ import {
 import { getDesktopBridge } from './desktopBridge';
 import {
   buildBodyGridMap,
+  columnWidths,
+  tableWidth,
   getHeaderColCount,
   isNumericCellValue,
   resolveTableVisual,
@@ -822,6 +825,15 @@ export async function buildDocxBlob(
       const bodyRows = tbl.rows || [];
       const cellFormat = tableCellFormat(visual, bodyRows, Boolean(tbl.highlightLastRow));
       const colCount = getHeaderColCount(tbl.headerRows || [], bodyRows);
+      const percent = tableWidth(tbl.widthPercent);
+      // Word's grid is in twips. Its percentage width is relative to the
+      // section's text area (a single Word column in the IEEE body).
+      const gridWidth = (isIEEE ? (11906 - 2 * 936 - 360) / 2 : 11906 - 2 * 1440) * percent / 100;
+      const columns = columnWidths(tbl.columnWidths, colCount).map(w => Math.round(gridWidth * w / 100));
+      const cellRuns = (value: string, bold: boolean, color: string) =>
+        value.split(/\r?\n/).map((text, i) => new TextRun({
+          text, bold, font: fontName, size: 16, color, break: i ? 1 : undefined,
+        }));
       const { anchorMap: bodyAnchorMap, ownerMap: bodyOwnerMap } = buildBodyGridMap(
         bodyRows.length,
         colCount,
@@ -878,15 +890,7 @@ export async function buildDocxBlob(
                         visual.cellAlign === 'auto' ? 'center' : visual.cellAlign,
                         AlignmentType.CENTER
                       ),
-                      children: [
-                        new TextRun({
-                          text: cell.text,
-                          bold: true,
-                          font: fontName,
-                          size: 16,
-                          color: hTextColor,
-                        }),
-                      ],
+                      children: cellRuns(cell.text, true, hTextColor),
                     }),
                   ],
                 })
@@ -962,15 +966,7 @@ export async function buildDocxBlob(
               children: [
                 new Paragraph({
                   alignment: align,
-                  children: [
-                    new TextRun({
-                      text: val,
-                      bold: Boolean(format.fontWeight),
-                      font: fontName,
-                      size: 16,
-                      color: '000000',
-                    }),
-                  ],
+                  children: cellRuns(val, Boolean(format.fontWeight), '000000'),
                 }),
               ],
             })
@@ -987,7 +983,10 @@ export async function buildDocxBlob(
 
       bodyChildren.push(
         new Table({
-          width: { size: 100, type: WidthType.PERCENTAGE },
+          width: { size: percent, type: WidthType.PERCENTAGE },
+          alignment: AlignmentType.CENTER,
+          layout: TableLayoutType.FIXED,
+          columnWidths: columns,
           rows: docxRows,
         })
       );
@@ -1309,9 +1308,10 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
       while (flatHeaders.length < colCount) {
         flatHeaders.push(`Column ${flatHeaders.length + 1}`);
       }
-      lines.push(`| ${flatHeaders.slice(0, colCount).join(' | ')} |`);
+      const cellText = (value: string) => value.replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
+      lines.push(`| ${flatHeaders.slice(0, colCount).map(cellText).join(' | ')} |`);
       lines.push(`| ${flatHeaders.slice(0, colCount).map(() => '---').join(' | ')} |`);
-      tbl.rows.forEach((r) => lines.push(`| ${r.join(' | ')} |`));
+      tbl.rows.forEach((r) => lines.push(`| ${r.map(cellText).join(' | ')} |`));
       if (tbl.footnote) lines.push(`*${tbl.footnote}*`);
       lines.push('');
     } else if (type === 'referencesBlock') {

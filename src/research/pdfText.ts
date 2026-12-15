@@ -1,8 +1,9 @@
 import type {Section} from './sections';
 import {tokenCount} from './scoring';
 
-export type PdfLine = {text:string;x:number;y:number;size:number};
-export type PdfInput = {name:string;pages:number;empty:number;sections:Section[];words:number};
+export type PdfLine = {text:string;x:number;y:number;size:number;end?:number};
+export type PdfExclusions = Record<'tables'|'figures'|'equations'|'keywords'|'subheadings',number>;
+export type PdfInput = {name:string;pages:number;empty:number;sections:Section[];words:number;excluded:PdfExclusions};
 type Item = {str:string;transform:number[];width:number;height:number;hasEOL:boolean};
 
 // Preserve the document's content order (often already column by column).
@@ -15,24 +16,154 @@ export function linesOf(items:Item[]){
     const [, , , ,x,y]=transform;
     const size=Math.max(1,Math.abs(height));
     if(str){
-      if(!last||Math.abs(last.y-y)>.45*last.size||x<end-last.size||x-end>3*last.size){
+      if(!last||Math.abs(last.y-y)>.45*last.size||x<end-last.size||x-end>1.2*last.size){
         last={text:str,x,y,size};
         lines.push(last);
       }else{
         last.text+=(x-end>.17*size?' ':'')+str;
+        last.size=Math.max(last.size,size);
       }
       end=x+width;
+      last.end=end;
     }
     if(hasEOL)last=undefined;
   }
-  return lines.map(l=>({...l,text:l.text.normalize('NFKC').replace(/\s+/g,' ').trim()}))
-    .filter(l=>l.text&&!/^(?:page\s+)?\d+(?:\s*(?:of|\/)\s*\d+)?$/i.test(l.text));
+  return columnOrder(lines.map(l=>({...l,text:l.text.normalize('NFKC').replace(/\s+/g,' ').trim()}))
+    .filter(l=>l.text&&!/^(?:page\s+)?\d+(?:\s*(?:of|\/)\s*\d+)?$/i.test(l.text)));
 }
 
-const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|background|related work|literature review|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendix|supplementary material)\s*[:.]?$/i;
+// Only repair interleaved columns with a recurring gutter and overlapping
+// baselines. Full-width material separates independent runs on the page.
+function columnOrder(lines:PdfLine[]){
+  const left=lines.reduce((n,l)=>Math.min(n,l.x),Infinity);
+  const right=lines.reduce((n,l)=>Math.max(n,l.end!),-Infinity);
+  const width=right-left;
+  const substantial=lines.filter(l=>l.end!-l.x>width*.24);
+  const starts=substantial.map(l=>l.x).filter(x=>x>left+.45*width&&x<left+.62*width);
+  if(starts.length<3)return lines;
+  const gutter=starts.reduce((a,b)=>Math.min(a,b));
+  const ordered:PdfLine[]=[];
+  let run:PdfLine[]=[];
+  function flush(){
+    const a=run.filter(l=>l.x<gutter), b=run.filter(l=>l.x>=gutter);
+    const switches=run.filter((l,i)=>i&&(l.x<gutter)!==(run[i-1].x<gutter)).length;
+    const prose=(l:PdfLine)=>l.end!-l.x>width*.24;
+    const aligned=new Set(a.filter(prose).map(l=>Math.round(l.y/3)));
+    if(switches>=3&&b.filter(l=>prose(l)&&aligned.has(Math.round(l.y/3))).length>=3){
+      for(const l of a)ordered.push(l);
+      for(const l of b)ordered.push(l);
+    }else for(const l of run)ordered.push(l);
+    run=[];
+  }
+  for(const line of lines){
+    if(line.x<gutter&&line.end!>gutter){flush();ordered.push(line);}
+    else run.push(line);
+  }
+  flush();
+  return ordered;
+}
 
-export function pdfSections(pages:PdfLine[][]) {
+const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|(?:related work|literature review)(?: and research gaps?)?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendix|supplementary material)\s*[:.]?$/i;
+
+const table=/^table\s+(?:[ivxlcdm]+|\d+)(?:$|[.:—–-](?:\s|$))/i;
+const figure=/^fig(?:ure)?\.?\s*\d+[a-z]?(?:$|[.:—–-](?:\s|$))/i;
+const keywords=/^(?:key\s*words|index terms)\s*[:.—–-]/i;
+const subsection=/^(?:[A-Z]\.|\d+(?:\.\d+)+\.?)\s+[A-Z][^.!?]{1,78}$/;
+const marker=/^(?:[•●▪◦]|\d{1,2}\)|\([a-z\d]\))\s+/i;
+const math=/[=∑∏∫±≈≤≥∝√∇]/;
+const numbered=/\(\d+[a-z]?\)$/i;
+const sentenceEnd=/[.!?]["”)]?$/;
+const proseWord=/\b(?:are|is|was|were|we|the|our|with|where|when|for|from|and)\b/i;
+function mathFragment(text:string){
+  if(proseWord.test(text))return false;
+  const operators=text.match(/\p{Sm}/gu)?.length??0;
+  const words=text.match(/[a-z]{3,}/gi)?.length??0;
+  return words===0||operators>0&&words<=operators+1;
+}
+
+function bodySize(pages:PdfLine[][]){
+  const counts=new Map<number,number>();
+  for(const page of pages)for(const l of page){
+    const size=Math.round(l.size*2)/2;
+    counts.set(size,(counts.get(size)??0)+l.text.length);
+  }
+  return [...counts].sort((a,b)=>b[1]-a[1])[0]?.[0]??10;
+}
+
+// A caption alone isn't permission to discard the next paragraph. Look
+// for smaller type, repeated cells, or numeric rows next to the label.
+function excludedLines(lines:PdfLine[],body:number){
+  const omit=new Map<number,keyof PdfExclusions>();
+  const small=(l:PdfLine)=>l.size<body*.95;
+  const grid=(i:number)=>{
+    const l=lines[i];
+    return Math.abs(l.y-lines[i-1]?.y)<2||Math.abs(l.y-lines[i+1]?.y)<2||
+      ((l.text.match(/\d+(?:\.\d+)?/g)?.length??0)>=2&&tokenCount(l.text)<5);
+  };
+  for(const [i,line] of lines.entries()){
+    const {text,size}=line;
+    if(heading.test(text))continue;
+    if(table.test(text)){
+      omit.set(i,'tables');
+      for(let j=i+1;j<lines.length;j++){
+        const next=lines[j],gap=lines[j-1].y-next.y;
+        if(heading.test(next.text)||table.test(next.text)||figure.test(next.text)||gap< -2*size)break;
+        if(gap>4*size&&!(gap<7*size&&small(next)&&next.text.length<45&&!sentenceEnd.test(next.text)))break;
+        if(!small(next)&&!grid(j)&&!(j===i+1&&lines[j+1]&&grid(j+1)&&!sentenceEnd.test(next.text)))break;
+        omit.set(j,'tables');
+      }
+    }else if(figure.test(text)||keywords.test(text)){
+      const label=figure.test(text)?'figures':'keywords';
+      omit.set(i,label);
+      if(label==='figures'){
+        // Chart legends and axes often precede the caption in content order.
+        for(let j=i-1;j>=0&&lines[j].size<size*.95&&lines[j].text.length<48&&!omit.has(j);j--){
+          if(heading.test(lines[j].text)||sentenceEnd.test(lines[j].text))break;
+          omit.set(j,label);
+        }
+      }
+      for(let j=i+1;j<lines.length;j++){
+        const prev=lines[j-1],next=lines[j],gap=prev.y-next.y;
+        if(heading.test(next.text)||subsection.test(next.text)||figure.test(next.text)||table.test(next.text)||marker.test(next.text)||
+          gap<0||gap>1.55*size||Math.abs(next.size-size)>.08*size||next.x>prev.x+.8*size)break;
+        if((label==='keywords'||!small(line))&&sentenceEnd.test(prev.text))break;
+        if(label==='keywords'){
+          // A comma elsewhere in the keyword list cannot establish that
+          // a following line of ordinary body text is part of that list.
+          if(j>i+3||(!/[,;]$/.test(prev.text)&&!/[,;]/.test(next.text)))break;
+          if(/^[A-Z]/.test(next.text)&&proseWord.test(next.text)&&sentenceEnd.test(next.text))break;
+        }
+        omit.set(j,label);
+      }
+    }else if(!omit.has(i)&&subsection.test(text)&&(!i||lines[i-1].y-line.y>1.35*size||lines[i-1].y<line.y)){
+      omit.set(i,'subheadings');
+      const next=lines[i+1];
+      if(next&&text.length>=40&&next.text.length<=25&&Math.abs(next.x-line.x)<size*.5&&
+        !/[.!?]/.test(next.text)&&!heading.test(next.text))omit.set(i+1,'subheadings');
+    }else if(!omit.has(i)&&numbered.test(text)&&text.length<=80){
+      // A numbered display may be emitted as many separate runs, including
+      // superscripts. Stop at a prose line, even if it mentions Eq. (1).
+      let start=i;
+      while(start>0&&i-start<16&&!omit.has(start-1)&&Math.abs(lines[start-1].y-line.y)<size*3&&
+        !heading.test(lines[start-1].text)&&!sentenceEnd.test(lines[start-1].text)&&mathFragment(lines[start-1].text))start--;
+      if(mathFragment(text)&&lines.slice(start,i+1).some(l=>math.test(l.text))){
+        for(let j=start;j<=i;j++)omit.set(j,'equations');
+      }
+    }
+  }
+  for(const [i,{text}] of lines.entries()){
+    if(!omit.has(i)&&math.test(text)&&!sentenceEnd.test(text)&&mathFragment(text))omit.set(i,'equations');
+  }
+  return omit;
+}
+
+export const emptyExclusions=():PdfExclusions=>({tables:0,figures:0,equations:0,keywords:0,subheadings:0});
+export function exclusionSummary(excluded:PdfExclusions){
+  return Object.entries(excluded).filter(([,n])=>n).map(([name,n])=>n.toLocaleString()+' in '+name).join(', ');
+}
+export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
   const sections:Section[]=[];
+  const body=bodySize(pages);
   const edges=new Map<string,number>();
   for(const lines of pages){
     for(const text of new Set([lines[0]?.text,lines.at(-1)?.text])){
@@ -45,9 +176,16 @@ export function pdfSections(pages:PdfLine[][]) {
   let started=false;
   outer: for(const [index,lines] of pages.entries()){
     previous=undefined;
+    const omit=excludedLines(lines,body);
     for(const [i,line] of lines.entries()){
       let text=line.text;
       if((i===0||i===lines.length-1)&&(edges.get(text)??0)>=2)continue;
+      const label=omit.get(i);
+      if(label){
+        excluded[label]+=tokenCount(text);
+        if(label==='subheadings')previous=undefined;
+        continue;
+      }
       const inline=/^(abstract|introduction|conclusions?)\s*[:.—–-]\s*(.+)$/i.exec(text);
       const name=inline?.[1]??heading.exec(text)?.[1];
       if(name){
@@ -62,14 +200,15 @@ export function pdfSections(pages:PdfLine[][]) {
         if(!inline)continue;
         text=inline[2];
       }
-      if(/^(?:keywords|key words|index terms)\s*[:.—–-]/i.test(text))continue;
+      const list=marker.test(text);
+      if(list)text=text.replace(marker,'');
       if(!current){
         current={title,kind,pos:sections.length,text:'',ranges:[],page:index+1,paragraphPages:[]};
         sections.push(current);
       }
       const gap=previous?previous.y-line.y:0;
-      const paragraph=!current.text||(!previous||gap<0 ? /[.!?]["”)]?$/.test(current.text) :
-        gap>1.52*previous.size||(line.x-previous.x>.85*previous.size&&/[.!?]$/.test(previous.text)));
+      const paragraph=!current.text||list||(!previous||gap<0 ? sentenceEnd.test(current.text) :
+        gap>1.52*previous.size||(line.x-previous.x>.85*previous.size&&sentenceEnd.test(previous.text)));
       if(paragraph)current.paragraphPages!.push(index+1);
       if(!paragraph&&/[a-z]-$/.test(current.text)&&/^[a-z]/.test(text)){
         current.text=current.text.slice(0,-1)+text;

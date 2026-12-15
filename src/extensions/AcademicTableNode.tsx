@@ -1,7 +1,8 @@
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { tableLayoutEvent, type TableBreak } from './tablePagination';
 import {
   Plus,
   Minus,
@@ -28,6 +29,10 @@ import { getShortcutLabel, matchesShortcut } from '../utils/shortcuts';
 import {
   buildBodyGridMap,
   buildHeaderGrid,
+  columnWidths,
+  minimumColumnWidth,
+  moveDivider,
+  tableWidth,
   expandBodyRange,
   expandHeaderRange,
   getHeaderColCount,
@@ -47,6 +52,60 @@ import {
 
 interface ActiveCellRange extends TableCellRange {
   section: 'header' | 'body';
+}
+
+// The mirror gives the grid the wrapped text's intrinsic height, including
+// trailing newlines. It responds to column moves and font loads without JS.
+function TableField(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  const {className, style, ...input} = props;
+  return (
+    <div className={`table-field ${className}`} data-value={props.value} style={style}>
+      <textarea rows={1} {...input} />
+    </div>
+  );
+}
+
+function TableDividers({widths, onPreview, onCommit}:{
+  widths:number[];
+  onPreview:(next:number[]|null)=>void;
+  onCommit:(next:number[])=>void;
+}) {
+  const drag=useRef<{start:number; size:number; original:number[]} | null>(null);
+  let left=0;
+  return widths.slice(0,-1).map((width,i)=>{
+    left+=width;
+    const min=minimumColumnWidth(widths.length);
+    return <div key={i} role="separator" tabIndex={0} aria-orientation="vertical"
+      aria-label={`Resize columns ${i+1} and ${i+2}`}
+      aria-valuemin={Math.round(min)} aria-valuemax={Math.round(width+widths[i+1]-min)}
+      aria-valuenow={Math.round(width)} aria-valuetext={width.toFixed(1)+'%'}
+      className="table-divider no-print" style={{left:left+'%'}}
+      onPointerDown={e=>{
+        if(e.button!==0)return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current={start:e.clientX,size:e.currentTarget.parentElement!.getBoundingClientRect().width,original:widths};
+      }}
+      onPointerMove={e=>{
+        const d=drag.current;
+        if(!d||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+        onPreview(moveDivider(d.original,i,100*(e.clientX-d.start)/d.size));
+      }}
+      onPointerUp={e=>{
+        const d=drag.current;
+        if(!d||!e.currentTarget.hasPointerCapture(e.pointerId))return;
+        drag.current=null;
+        onPreview(null);
+        if(e.clientX!==d.start)onCommit(moveDivider(d.original,i,100*(e.clientX-d.start)/d.size));
+      }}
+      onLostPointerCapture={()=>{drag.current=null;onPreview(null);}}
+      onKeyDown={e=>{
+        if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+        e.preventDefault();
+        onCommit(moveDivider(widths,i,(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?5:1)));
+      }}
+    />;
+  });
 }
 
 const AcademicTableComponent: React.FC<NodeViewProps> = ({
@@ -70,6 +129,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   const blockKey = `table-${typeof pos === 'number' ? pos : String(node.attrs.id || '')}`;
 
   const [cellRange, setCellRange] = useState<ActiveCellRange | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [breaks, setBreaks] = useState<TableBreak[]>([]);
+  useLayoutEffect(() => {
+    const element = root.current!;
+    const layout = (event: Event) => setBreaks((event as CustomEvent<TableBreak[]>).detail);
+    element.addEventListener(tableLayoutEvent, layout);
+    return () => element.removeEventListener(tableLayoutEvent, layout);
+  }, []);
   const anchorRectRef = useRef<ActiveCellRange | null>(null);
   const isDraggingCellsRef = useRef(false);
 
@@ -116,7 +183,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       if (isMovingOutsideAnchor) {
         window.getSelection()?.removeAllRanges();
         const activeEl = document.activeElement as HTMLElement | null;
-        if (activeEl && activeEl.tagName === 'INPUT') {
+        if (activeEl?.matches('input,textarea')) {
           activeEl.blur();
         }
         setCellRange(next);
@@ -209,6 +276,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   }, [editor.state.doc, pos]);
 
   const leafColCount = getHeaderColCount(headerRows, rows);
+  const [previewWidths,setPreviewWidths]=useState<number[] | null>(null);
+  const widths=previewWidths??columnWidths(node.attrs.columnWidths,leafColCount);
+  const widthPercent=tableWidth(node.attrs.widthPercent);
   const { placements: headerPlacements } = useMemo(
     () => buildHeaderGrid(headerRows, leafColCount),
     [headerRows, leafColCount]
@@ -312,31 +382,29 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   };
 
   const addColumn = () => {
-    const nextHeaders =
-      headerRows.length === 0
-        ? []
-        : headerRows.map((row, rIdx) => {
-            if (headerRows.length > 1 && rIdx === 0) {
-              return [...row, { text: `Col ${leafColCount + 1}`, rowSpan: 2 }];
-            }
-            return [...row, { text: `Column ${leafColCount + 1}` }];
-          });
+    // One new leaf column, even when a grouped header spans several rows.
+    const nextHeaders = headerRows.map((row, i) => i ? row : [
+      ...row, { text: `Column ${leafColCount + 1}`, rowSpan: headerRows.length },
+    ]);
     const nextRows = rows.map((row) => [
       ...row,
       stylePreset === 'gap-matrix' ? '✗' : '',
     ]);
-    updateAttributes({ headerRows: nextHeaders, rows: nextRows });
+    const scale=leafColCount/(leafColCount+1);
+    updateAttributes({ headerRows: nextHeaders, rows: nextRows,
+      columnWidths:columnWidths([...widths.map(w=>w*scale),100/(leafColCount+1)],leafColCount+1) });
   };
 
   const removeColumn = () => {
     if (leafColCount <= 1) return;
     const nextRows = rows.map((row) => row.slice(0, -1));
     const nextCols = leafColCount - 1;
+    const nextWidths=columnWidths(widths,nextCols);
     const nextMerges = sanitizeBodyMerges(bodyMerges, nextRows.length, nextCols);
     setCellRange(null);
 
     if (headerRows.length === 0) {
-      updateAttributes({ rows: nextRows, bodyMerges: nextMerges });
+      updateAttributes({ rows: nextRows, bodyMerges: nextMerges, columnWidths:nextWidths });
       return;
     }
 
@@ -354,12 +422,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         );
         updateAttributes({
           headerRows: [updatedRow],
+          columnWidths:nextWidths,
           rows: nextRows,
           bodyMerges: nextMerges,
         });
       } else {
         updateAttributes({
           headerRows: [headerRows[0].slice(0, -1)],
+          columnWidths:nextWidths,
           rows: nextRows,
           bodyMerges: nextMerges,
         });
@@ -389,6 +459,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     const nextHeaders = subRow.length > 0 ? [topRow, subRow] : [topRow];
     updateAttributes({
       headerRows: nextHeaders,
+      columnWidths:nextWidths,
       rows: nextRows,
       bodyMerges: nextMerges,
     });
@@ -589,7 +660,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     if (isMovingOutsideAnchor) {
       window.getSelection()?.removeAllRanges();
       const activeEl = document.activeElement as HTMLElement | null;
-      if (activeEl && activeEl.tagName === 'INPUT') {
+      if (activeEl?.matches('input,textarea')) {
         activeEl.blur();
       }
       setCellRange(next);
@@ -638,18 +709,31 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   const cellBorderClass =
     visual.borders === 'all' ? 'border border-slate-300' : '';
 
-  const cellPadClass = visual.compact ? 'px-1 py-0.5' : 'px-1 py-1';
+  const cellPadding = (col:number, span:number) => {
+    const narrow = span===1 && widths[col]*widthPercent/100 < 8;
+    return [narrow?'px-0':'px-1',visual.compact?'py-0.5':'py-1'].join(' ');
+  };
 
   const headerShadeClass = visual.headerShade === 'accent' ? 'text-white' : 'text-slate-950';
 
+  const parts: TableBreak[] = [{ row: 0 }, ...breaks.filter(b => b.row < rows.length)];
+  // Print uses one semantic table. The print engine supplies page breaks
+  // and repeated headers using its own page dimensions.
+  const fragments = parts.map((part, i) => ({
+    ...part, end: parts[i+1]?.row ?? rows.length, print: false,
+  }));
+  if (parts.length > 1) fragments.push({ row: 0, end: rows.length, print: true });
+
   return (
     <NodeViewWrapper
-      className={`my-3 break-inside-avoid relative ${isFullSpan ? 'span-all' : ''}`}
+      className={`my-3 relative ${isFullSpan ? 'span-all' : ''}`}
       contentEditable={false}
     >
       <div
+        ref={root}
+        data-table-layout={JSON.stringify(breaks)}
         className={`relative p-1.5 rounded transition-colors ${
-          showToolbar ? 'ring-1 ring-blue-900/60 bg-blue-50/20' : ''
+          showToolbar && parts.length===1 ? 'ring-1 ring-blue-900/60 bg-blue-50/20' : ''
         }`}
         onMouseDownCapture={() => selectThisTableOnly()}
         onFocusCapture={() => selectThisTableOnly()}
@@ -852,6 +936,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
 
         {/* Academic Table Title ABOVE the table */}
         <div
+          data-table-caption=""
           className={`mb-1.5 leading-tight text-slate-950 ${
             templateId === 'ieee'
               ? 'text-center text-[8pt]'
@@ -866,7 +951,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
             title ? (
               <div
                 className={
-                  templateId === 'ieee' ? 'text-center text-[8pt]' : 'text-left italic'
+                  templateId === 'ieee' ? 'text-center text-[8pt] whitespace-pre-wrap [overflow-wrap:anywhere]' : 'text-left italic whitespace-pre-wrap [overflow-wrap:anywhere]'
                 }
                 style={
                   templateId === 'ieee' ? { fontVariant: 'small-caps' } : undefined
@@ -876,8 +961,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               </div>
             ) : null
           ) : (
-            <input
-              type="text"
+            <TableField
+              aria-label="Table title"
               value={title}
               onChange={(e) => updateAttributes({ title: e.target.value })}
               placeholder="Enter table title (optional)..."
@@ -894,14 +979,22 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         </div>
 
         {/* Table Body */}
-        <div className="overflow-x-auto">
+        {fragments.map(({row:start,end,pageGap,print})=>(
+        <React.Fragment key={print?'print':start}>
+        {pageGap!=null && <div data-pagination-spacer="true" aria-hidden="true"
+          className="pagination-page-break" style={{height:pageGap}} />}
+        <div data-table-part={print?undefined:start} style={{width:widthPercent+'%'}}
+          className={`relative mx-auto ${print?'print-only':parts.length>1?'no-print':''} ${
+            start && pageGap==null?'pagination-col-break':''
+          }`}>
           <table
-            className={`w-full border-collapse text-[8pt] leading-snug text-slate-900 ${tableBorderClass}`}
+            className={`academic-grid w-full border-collapse text-[8pt] leading-snug text-slate-900 ${tableBorderClass}`}
             style={{
               fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif',
               fontVariantNumeric: 'tabular-nums',
             }}
           >
+            <colgroup>{widths.map((w,i)=><col key={i} style={{width:w+'%'}} />)}</colgroup>
             {headerPlacements.length > 0 && (
               <thead>
                 {headerPlacements.map((hRow, rIdx) => {
@@ -974,7 +1067,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                 p.colSpan
                               )
                             }
-                            className={`${cellPadClass} font-bold relative ${cellBorderClass} ${
+                            className={`${cellPadding(p.gridCol,p.colSpan)} font-bold relative ${cellBorderClass} ${
                               p.colSpan > 1 && visual.borders === 'booktabs'
                                 ? 'border-b border-slate-400'
                                 : ''
@@ -984,18 +1077,17 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                 : ''
                             } ${alignClass}`}
                           >
-                            {isViewMode ? (
+                            {isViewMode || start>0 || print ? (
                               <span>{p.cell.text}</span>
                             ) : (
-                              <input
-                                type="text"
-                                size={1}
+                              <TableField
+                                aria-label={`Header row ${p.gridRow+1}, column ${p.gridCol+1}`}
                                 value={p.cell.text}
                                 onChange={(e) =>
                                   updateHeaderCell(p.rIdx, p.cIdx, e.target.value)
                                 }
                                 placeholder="Header"
-                                className={`w-full min-w-0 select-text bg-transparent outline-none rounded px-0.5 font-bold ${
+                                className={`w-full min-w-0 select-text bg-transparent outline-none rounded font-bold ${
                                   visual.headerShade === 'accent' && !isSelectedCell
                                     ? 'text-white caret-white placeholder:text-blue-200/60 focus:bg-blue-900'
                                     : 'text-slate-950 caret-blue-700 placeholder:text-slate-400 focus:bg-blue-50/70'
@@ -1011,7 +1103,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               </thead>
             )}
             <tbody>
-              {rows.map((row, rIdx) => {
+              {rows.slice(start,end).map((row, offset) => {
+                const rIdx = start + offset;
                 const isLastRow = rIdx === rows.length - 1;
                 const isHighlightedProposed = highlightLastRow && isLastRow;
                 const rowBorderClass =
@@ -1083,13 +1176,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           onMouseEnter={() =>
                             extendCellDrag('body', rIdx, cIdx, rowSpan, colSpan)
                           }
-                          className={`${cellPadClass} ${cellBorderClass} ${
+                          className={`${cellPadding(cIdx,colSpan)} ${cellBorderClass} ${
                             isSelectedCell
                               ? 'bg-blue-200/75 ring-2 ring-inset ring-blue-700'
                               : ''
                           } ${alignClass}`}
                         >
-                          {isViewMode ? (
+                          {isViewMode || print ? (
                             <span
                               className={`block min-h-[18px] ${
                                 isHighlightedProposed ? 'font-bold' : ''
@@ -1117,15 +1210,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                               {val.trim()}
                             </button>
                           ) : (
-                            <input
-                              type="text"
-                              size={1}
+                            <TableField
+                              aria-label={`Row ${rIdx+1}, column ${cIdx+1}`}
                               value={val}
                               onChange={(e) =>
                                 updateBodyCell(rIdx, cIdx, e.target.value)
                               }
                               placeholder="—"
-                              className={`w-full min-w-0 min-h-[18px] bg-transparent outline-none focus:bg-blue-50/70 rounded px-0.5 caret-blue-700 placeholder:text-slate-300 ${
+                              className={`w-full min-w-0 min-h-[18px] bg-transparent outline-none focus-within:bg-blue-50/70 rounded caret-blue-700 [&_textarea]:placeholder:text-slate-300 ${
                                 isHighlightedProposed ? 'font-bold' : ''
                               } ${alignClass}`}
                             />
@@ -1138,19 +1230,24 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               })}
             </tbody>
           </table>
+          {showToolbar && !print && <TableDividers widths={widths} onPreview={setPreviewWidths}
+            onCommit={next=>updateAttributes({columnWidths:next})} />}
         </div>
+        </React.Fragment>
+        ))}
 
         {/* Optional Superscript Footnote below bottom rule */}
         {(footnote || showToolbar) && (
           <div
+            data-table-note=""
             className="mt-1 text-[7.5pt] text-slate-600 italic"
             style={{ fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif' }}
           >
             {isViewMode ? (
-              <span>{footnote}</span>
+              <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{footnote}</span>
             ) : (
-              <input
-                type="text"
+              <TableField
+                aria-label="Table footnote"
                 value={footnote}
                 onChange={(e) => updateAttributes({ footnote: e.target.value })}
                 placeholder="Optional table footnote (drag across cells to merge)..."
@@ -1177,6 +1274,8 @@ export const AcademicTableNode = Node.create({
       title: { default: 'Summary Table' },
       stylePreset: { default: 'booktabs' },
       span: { default: 'column' },
+      widthPercent: { default: 100 },
+      columnWidths: { default: [] },
       headerRows: {
         default: [
           [{ text: 'Column 1' }, { text: 'Column 2' }, { text: 'Column 3' }],

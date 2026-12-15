@@ -99,6 +99,8 @@ export interface AcademicTableData {
   title: string;
   stylePreset: TableStylePreset;
   span: TableSpanMode;
+  widthPercent?: number;
+  columnWidths?: number[];
   headerRows: TableHeaderCell[][];
   rows: string[][];
   bodyMerges?: TableMergeRegion[];

@@ -1,6 +1,6 @@
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
-import { groupableWords, MIN_WORDS, type Kind } from './scoring';
+import { eligibleProse, groupableWords, MIN_WORDS, type Kind } from './scoring';
 
 export interface Section {
   title: string;
@@ -67,6 +67,19 @@ export function paragraphsOf(sections: Section[], groupShort=false): Section[] {
     });
     return groupShort ? combineShort(paragraphs) : paragraphs;
   });
+}
+
+// Preserve section boundaries for the paper check even in paragraph view.
+// Only join text the passage scan actually checked.
+export function reviewUnits(source:Section[],paragraphs:boolean,groupShort:boolean){
+  if(!paragraphs)return {units:source,parts:source};
+  const units:Section[]=[];
+  const parts=source.map(section=>{
+    const rows=paragraphsOf([section],groupShort);
+    for(const row of rows)units.push(row);
+    return {kind:section.kind,text:rows.filter(r=>eligibleProse(r.text)).map(r=>r.text).join('\n')};
+  });
+  return {units,parts};
 }
 
 function headingName(raw: string) {

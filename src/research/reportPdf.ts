@@ -3,11 +3,13 @@ import fonts from 'pdfmake/build/vfs_fonts';
 import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces';
 import type {Finding, Review} from '../components/ResearchResults';
 import {getDesktopBridge} from '../utils/desktopBridge';
-import {deepVersion, displayScore, signalFor, summarize} from './metrics';
+import {deepVersion, displayScore, patternOf, signalFor, summarize} from './metrics';
 import {patterns} from './review';
+import {paperShare} from './documentFeatures';
 import {version as comparisonVersion} from './review-calibration.json';
 import {version as networkVersion} from './deep-manifest.json';
 import {MIN_WORDS} from './scoring';
+import {exclusionSummary} from './pdfText';
 
 pdfMake.addVirtualFileSystem(fonts);
 pdfMake.setUrlAccessPolicy(() => false);
@@ -65,7 +67,7 @@ function scoreIndex(review:Review):Content {
 
 function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
-  const summary=rows.length?summarize(rows,review.words):null;
+  const summary=rows.length?summarize(rows,review.words,review.paper):null;
   const scope=review.pdf?'Imported PDF':review.selected?'Editor selection':'Editor paper';
   const versions=[
     review.standardVersion && 'Standard '+review.standardVersion,
@@ -84,7 +86,11 @@ function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
         metric('Checked words flagged',percent(summary.flaggedShare)),
       ]}]]},layout:tableLayout,
     });
-    content.push(note(count(summary.words)+' of '+count(review.words)+' words checked. The overall score weights each passage by its word count.'));
+    content.push(note(count(summary.words)+' of '+count(review.words)+' words checked. The passage average weights each passage by its word count.'));
+    if(review.paper)content.push(field('Overall calculation',
+      'Whole paper '+displayScore(review.paper.whole)+' ('+(100*paperShare)+'% weight)   /   Passage average '+
+      displayScore(summary.passageMean)+' ('+(100*(1-paperShare))+'% weight). Draft matches in '+
+      review.paper.matches+' of '+review.paper.sections+' sections. This calculation leaves individual flags unchanged.'));
     if(review.mode==='hybrid')content.push(field('Hybrid results',
       'Standard '+displayScore(summary.standard)+'   /   Deep '+displayScore(summary.deep)+'   /   Same score band on '+percent(summary.agreement)+' of checked passages.'));
     const numbers=[summary.flagged,summary.uncertain,rows.length-summary.flagged-summary.uncertain,review.findings.length-rows.length];
@@ -93,14 +99,15 @@ function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
         text:band.label+'   '+count(numbers[i]),color:band.color,bold:true,fillColor:band.tint,alignment:'center',
       }))]},layout:tableLayout,
     });
-    const matches=Object.entries(patterns).map(([id,name])=>[name,rows.filter(row=>row.comparison.match===id).length] as const)
+    const matches=Object.entries(patterns).map(([id,name])=>[name,rows.filter(row=>patternOf(row)===id).length] as const)
       .filter(([,n])=>n>0).map(([name,n])=>name+' ('+count(n)+')');
-    const unmatched=rows.filter(row=>!row.comparison.match).length;
+    const unmatched=rows.filter(row=>!patternOf(row)).length;
     if(unmatched)matches.push('No clear match ('+count(unmatched)+')');
     content.push(field('Writing patterns',matches.join('   /   ')));
     content.push(field('Share of checked words','AI-generated style '+percent(summary.directShare)+
-      '   /   Paraphrased AI style '+percent(summary.rewrittenShare)),
-      note('These shares count words in passages with a distinct pattern match. They do not estimate the probability of AI use.'));
+      '   /   Paraphrased AI style '+percent(summary.rewrittenShare)+
+      (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')),
+      note('Each matching passage contributes to only one share. These shares do not estimate the probability of AI use.'));
     if(review.findings.length>1)content.push(scoreIndex(review));
   }else{
     content.push(label('No eligible prose'),note('No score was calculated. Each passage needs at least '+MIN_WORDS+' words of English prose.'));
@@ -109,7 +116,7 @@ function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
     label('How to read this report'),
     {text:'The score measures similarity to generated writing. It cannot establish authorship, identify a model or prove misconduct.',bold:true,color:accent},
     note('Scores below 40 are lower, 40 to under 75 are uncertain and 75 or above are higher. A strong generated or rewritten match can move a lower result to uncertain.'+
-      (strict?' Stricter flags also move unsupported high scores to uncertain.':'')),
+      (strict?' Stricter flags move unsupported high scores and those needing the joint draft check to uncertain.':'')),
     note('The flagged share counts checked words in higher-signal passages. Skipped passages do not affect the score. Paragraph ranges share one score.'),
     note('N/A means there were too few examples for a measurement. Writing patterns can also reflect subject, style or translation.'),
     ...(includeText?[note('Wording effects show the change in points when a term is included. Effects overlap and should not be added together.')]:[]),
@@ -117,6 +124,7 @@ function overview(review:Review,strict:boolean,includeText:boolean):Content[] {
     note(includeText?'This copy contains manuscript headings and excerpts. Share it with care.':'Manuscript text, headings and filenames are excluded.'),
   );
   if(review.pdf)content.push(note('PDF coverage applies to extracted prose only. Scanned pages or complex layouts may leave gaps.'));
+  if(review.excluded&&exclusionSummary(review.excluded))content.push(note('Estimated words filtered out - '+exclusionSummary(review.excluded)+'.'));
   return content;
 }
 
@@ -141,17 +149,28 @@ function detail(f:Finding,index:number,withText:boolean):Content {
     const raw=signalFor(r.value);
     if(raw!==r.signal)stack.push(field('Score band changed',raw==='lower'?
       'Lower to uncertain. The writing comparison and low score disagree.':
+      r.beforeAgreement!=null&&r.beforeAgreement<75?'Higher to uncertain. Below 75 without the joint draft check.':
       'Higher to uncertain. Stricter flags found weak support for the high score.'));
     if(r.deep!=null&&r.standard!=null)stack.push(field('Model scores',
       'Standard '+displayScore(r.standard)+'   /   Deep '+displayScore(r.deep)+'   /   Hybrid uses their average.'));
-    const {match,family}=r.comparison;
+    if(r.parts>1)stack.push(field('Wording groups',r.parts+' sentence groups, weighted by word count. The writing comparison uses the whole passage.'));
+    if(r.pattern!=null){
+      const base=[r.baseStandard!=null&&'Standard '+displayScore(r.baseStandard),r.baseDeep!=null&&'Deep '+displayScore(r.baseDeep)].filter(Boolean);
+      stack.push(field('Draft comparison',displayScore(r.pattern)+' / 100. Base scores before comparison - '+base.join('   /   ')+
+        (r.supplemental?'. The combined check for generated and rewritten drafts supplied the match.':'.')+
+        ' Each lower base score is averaged with the match. Effects hold the draft checks fixed.'));
+      if(r.agreement!=null)stack.push(field('Joint draft score',displayScore(r.agreement)+' / 100. Before this step the score was '+
+        displayScore(r.beforeAgreement!)+'. The two draft checks set a minimum for each mode. They share wording features and can make the same mistake.'));
+    }
+    const match=patternOf(r);
+    const {family}=r.comparison;
     stack.push(field('Writing pattern',(match?patterns[match]:'No clear match')+
       (family?'   /   Closest abstract examples come from the '+family+' group.':'')));
     if(withText&&f.excerpt)stack.push(note('“'+clean(f.excerpt,230)+'”'));
     if(r.neuralWeight!=null)stack.push(field('Deep weights',
       Math.round(r.neuralWeight*100)+'% neural   /   '+Math.round((1-r.neuralWeight)*100)+'% wording'));
     if(r.support)stack.push(field('Deep cross-check','Combined '+displayScore(r.support.joint)+
-      '   /   Wording '+displayScore(r.support.wording)+'. Both must reach 75 for a high score.'));
+      '   /   Wording '+displayScore(r.support.wording)+'. Both must reach 75 for a high base score.'));
     const metrics:TableCell[][]=[];
     for(const [i,[name,value]] of r.style.metrics.entries()){
       const row=metrics[Math.floor(i/2)]??=[];

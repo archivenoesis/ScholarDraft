@@ -135,6 +135,10 @@ Training also uses Tamarillo, AI Text Forensics 2026 (Apache 2.0).
 https://huggingface.co/datasets/Tamarillo/ai-text-forensics-2026
 
 Source data were filtered, split and transformed into classifier weights.
+Whole-paper calibration uses TUM IDMGSP and PMC Open Access articles.
+https://huggingface.co/datasets/tum-nlp/IDMGSP
+https://pmc.ncbi.nlm.nih.gov/tools/openftlist/
+https://github.com/archivenoesis/ScholarDraft/blob/main/docs/research/documents.md
 Details, additional data sources and evaluations are listed at
 https://github.com/archivenoesis/ScholarDraft/blob/main/docs/research/review.md
 
