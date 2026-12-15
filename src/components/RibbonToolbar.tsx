@@ -1,4 +1,6 @@
+import { FONT_FAMILIES, FONT_SIZES } from '../utils/fontStyles';
 import React from 'react';
+import { numberingStyles } from '../extensions/ListNumbering';
 import { PaperPartsMenu, type RemovedParts } from './PaperPartsMenu';
 import { SelectionTools } from './SelectionTools';
 import { Editor, useEditorState } from '@tiptap/react';
@@ -44,22 +46,6 @@ interface RibbonToolbarProps {
   onInsertCitation: () => void;
 }
 
-const FONT_FAMILIES = [
-  { label: 'Times New Roman', value: '"Times New Roman", "Source Serif 4", Georgia, serif' },
-  { label: 'Georgia', value: 'Georgia, "Source Serif 4", serif' },
-  { label: 'Cambria', value: 'Cambria, "STIX Two Text", serif' },
-  { label: 'Constantia', value: 'Constantia, Georgia, serif' },
-  { label: 'EB Garamond', value: '"EB Garamond", Garamond, serif' },
-  { label: 'Libre Baskerville', value: '"Libre Baskerville", Baskerville, serif' },
-  { label: 'Palatino Linotype', value: '"Palatino Linotype", Palatino, "Book Antiqua", serif' },
-  { label: 'STIX Two Text', value: '"STIX Two Text", "Times New Roman", serif' },
-  { label: 'Source Serif 4', value: '"Source Serif 4", Georgia, serif' },
-  { label: 'Arial', value: 'Arial, "DM Sans", sans-serif' },
-  { label: 'Calibri', value: 'Calibri, Carlito, Arial, sans-serif' },
-  { label: 'Helvetica', value: 'Helvetica, Arial, sans-serif' },
-];
-
-const FONT_SIZES = ['8pt', '9pt', '10pt', '10.5pt', '11pt', '11.5pt', '12pt', '14pt', '16pt', '18pt'];
 const DEFAULT_SIZE = { ieee: '10pt', imrad: '11.5pt', slr: '10.5pt', apa: '12pt', blank: '11pt' };
 
 export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
@@ -81,6 +67,11 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   const autoIndent = useEditorState({
     editor,
     selector: ({ editor }) => editor?.state.doc.attrs.autoIndentH2,
+  });
+  const numbering = useEditorState({
+    editor,
+    selector: ({ editor }) => editor?.isActive('orderedList')
+      ? editor.getAttributes('orderedList').numbering ?? 'decimal' : '',
   });
   if (!editor) return null;
 
@@ -298,6 +289,23 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           >
             <ListOrdered className="w-3.5 h-3.5" />
           </button>
+          <select
+            aria-label="Numbering style"
+            title="Numbering style"
+            className="rounded border border-slate-200 bg-white px-1 py-1 text-xs"
+            value={numbering}
+            onChange={event => {
+              const style = event.target.value;
+              const chain = editor.chain().focus();
+              if (!editor.isActive('orderedList')) chain.toggleOrderedList();
+              chain.updateAttributes('orderedList', {
+                numbering: style === 'decimal' ? null : style,
+              }).run();
+            }}
+          >
+            <option value="" disabled hidden>1.</option>
+            {numberingStyles.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
         </div>
       </div>
 

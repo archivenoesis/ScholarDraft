@@ -18,6 +18,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 
 import { PaperEditorProvider, RefPaginationPlan } from './context/PaperContext';
 import { FontSize } from './extensions/FontSize';
+import { normalizeFonts, normalizePastedFonts } from './utils/fontStyles';
 import { PaperHeaderNode } from './extensions/PaperHeaderNode';
 import { AbstractBlockNode } from './extensions/AbstractBlockNode';
 import { AcademicFigureNode } from './extensions/AcademicFigureNode';
@@ -29,6 +30,7 @@ import {
 import { CitationNode } from './extensions/CitationNode';
 import { ReferencesBlockNode } from './extensions/ReferencesBlockNode';
 import { PaginationExtension } from './extensions/PaginationExtension';
+import { ListNumbering } from './extensions/ListNumbering';
 
 import { TopBar } from './components/TopBar';
 import { RibbonToolbar } from './components/RibbonToolbar';
@@ -334,9 +336,11 @@ export default function App() {
       CitationNode,
       ReferencesBlockNode,
       PaginationExtension,
+      ListNumbering,
     ],
     content: editorJson,
     editorProps: {
+      transformPasted: normalizePastedFonts,
       attributes: {
         class: 'paper-prose focus:outline-none',
         spellcheck: 'true',
@@ -1009,8 +1013,10 @@ export default function App() {
     previousFingerprint?: string,
   ) => {
     if (!editor || editor.isDestroyed) return;
+    let doc;
     try {
-      editor.schema.nodeFromJSON(parsed.editorJson).check();
+      doc = editor.schema.nodeFromJSON(parsed.editorJson);
+      doc.check();
     } catch {
       window.alert('This project contains unsupported or invalid paper content.');
       return;
@@ -1029,7 +1035,7 @@ export default function App() {
     }
     const id = existingId ?? `paper-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
     const state = { ...parsed, references: normalizeReferenceIds(parsed.references), lastSavedAt: new Date().toISOString() };
-    state.editorJson = editor.schema.nodeFromJSON(state.editorJson).toJSON();
+    state.editorJson = doc.copy(normalizeFonts(doc.content)).toJSON();
     const fingerprint = existingId ? previousFingerprint : fileName ? fileFingerprint(state) : undefined;
     setSavedFingerprint(fingerprint ?? null);
     const count = analyzeDocument(state.editorJson, state.references, state.templateId).wordCount;

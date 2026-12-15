@@ -244,6 +244,26 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   assert.deepEqual(overflow,[]);
   await checkLayout('Rapid writing above existing references');
 
+  await prose.evaluate(el => {
+    const paragraph = text => ({type:'paragraph',content:[{type:'text',text}]});
+    const item = text => ({type:'listItem',content:[paragraph(text)]});
+    const content = Array.from({length:16}, (_,i) => item(('Item ' + i + ' with supporting details. ').repeat(12)));
+    content[2].content.push({type:'bulletList',content:[item('Nested detail')]});
+    el.editor.commands.setContent({type:'doc',content:[
+      paragraph('Introduction. '.repeat(65)),
+      {type:'orderedList',attrs:{start:5},content},
+    ]});
+    el.editor.commands.setTextSelection(el.editor.view.posAtDOM(el.querySelector('li p'),0));
+  });
+  await page.getByLabel('Numbering style').selectOption('dot-paren');
+  await prose.locator('ol[data-numbering="dot-paren"] .pagination-page-break').first().waitFor();
+  await checkLayout('Numbering across columns and pages');
+  assert.equal(await prose.locator('ol').getAttribute('start'), '5');
+  assert.equal(await prose.locator('ol ul li').textContent(), 'Nested detail');
+  await page.emulateMedia({media:'print'});
+  assert.equal(await page.locator('.paper-sheet').evaluate(el => getComputedStyle(el).transform), 'none');
+  await page.emulateMedia({media:'screen'});
+
   await page.goto(server.resolvedUrls.local[0] + '?template=blank');
   const paper = page.locator('[data-page-card]').first();
   const paragraph = prose.locator(':scope > p').first();

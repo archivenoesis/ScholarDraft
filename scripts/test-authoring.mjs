@@ -201,6 +201,23 @@ test('charts, table styles and text formatting survive editing and export', asyn
   }
   await page.getByLabel('Font Size', { exact: true }).selectOption('14pt');
   await page.waitForFunction(() => localStorage.getItem('scholardraft_active_doc_v4')?.includes('14pt'));
+  const pasted = await editor.evaluate(el => {
+    const p = el.querySelector(':scope > p');
+    el.editor.commands.setTextSelection(el.editor.view.posAtDOM(p, p.childNodes.length));
+    el.editor.view.pasteHTML(
+      '<strong><span style="font-family:LMRoman10;font-size:9.96264pt">FallbackText</span></strong>' +
+      '<span style="font-family:Arial;font-size:16px">SupportedText</span>' +
+      '<em><span style="font-family:CMR10;font-size:11pt">MixedText</span></em>'
+    );
+    return el.editor.getJSON().content.find(n => n.type === 'paragraph').content.slice(-3);
+  });
+  assert.deepEqual(pasted[0].marks, [{type:'bold'}]);
+  assert.match(pasted[1].marks[0].attrs.fontFamily, /^Arial,/);
+  assert.equal(pasted[1].marks[0].attrs.fontSize, '12pt');
+  assert.ok(pasted[2].marks.some(mark => mark.type === 'italic'));
+  assert.deepEqual(pasted[2].marks.find(mark => mark.type === 'textStyle').attrs,
+    {fontFamily:null,fontSize:'11pt'});
+  await page.waitForFunction(() => localStorage.getItem('scholardraft_active_doc_v4')?.includes('MixedText'));
   const encoded = await page.evaluate(async () => {
     const { buildDocxBlob } = await import('/src/utils/exporters.ts');
     const state = JSON.parse(localStorage.getItem('scholardraft_active_doc_v4'));
@@ -213,6 +230,8 @@ test('charts, table styles and text formatting survive editing and export', asyn
   });
   const files = unzipSync(Buffer.from(encoded, 'base64'));
   const xml = new TextDecoder().decode(files['word/document.xml']);
+  assert.match(xml, /FallbackText/);
+  assert.doesNotMatch(xml, /LMRoman10|CMR10/);
   assert.match(xml,/w:tblLayout w:type="fixed"/);
   // Word encodes percentage widths in fiftieths of a percent.
   assert.match(xml, /<w:tblW w:type="pct" w:w="4250"/);

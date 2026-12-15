@@ -31,6 +31,7 @@ interface FlowItem {
   element: HTMLElement;
   pos: number;
   nodeSize: number;
+  breakBefore?: { pos: number; nodeSize: number };
   gap: number;
   height: number;
   spanAll: boolean;
@@ -66,12 +67,13 @@ function collectFlowItems(editor: Editor, twoColumns: boolean, scale: number): F
     if (!(outer instanceof HTMLElement)) return;
     const block = outer.querySelector<HTMLElement>(':scope > [data-node-view-wrapper]') ?? outer;
 
-    const add = (element: HTMLElement, keepWithNext: boolean, refIndex?: number) => {
+    const add = (element: HTMLElement, keepWithNext: boolean, refIndex?: number,
+      position = pos, size = node.nodeSize) => {
       const rect = element.getBoundingClientRect();
       items.push({
         element,
-        pos,
-        nodeSize: node.nodeSize,
+        pos: position,
+        nodeSize: size,
         gap: (rect.top - previousBottom) / scale,
         height: rect.height / scale,
         spanAll: twoColumns && getComputedStyle(element).columnSpan === 'all',
@@ -83,6 +85,25 @@ function collectFlowItems(editor: Editor, twoColumns: boolean, scale: number): F
       previousBottom = rect.bottom;
     };
 
+    if (node.type.name === 'orderedList' || node.type.name === 'bulletList') {
+      // Measure each paragraph and embedded block in place. Break before the
+      // item for its first paragraph so its marker travels with the text.
+      node.descendants((child, offset, parent, index) => {
+        if (['orderedList', 'bulletList', 'listItem'].includes(child.type.name)) return true;
+        const position = pos + 1 + offset;
+        const dom = editor.view.nodeDOM(position);
+        if (dom instanceof HTMLElement) {
+          add(dom, child.type.name === 'heading', undefined, position, child.nodeSize);
+          if (!index && parent?.type.name === 'listItem') {
+            items[items.length - 1].breakBefore = offset === 1
+              ? { pos, nodeSize: node.nodeSize }
+              : { pos: position - 1, nodeSize: parent.nodeSize };
+          }
+        }
+        return false;
+      });
+      return;
+    }
     if (node.type.name === 'referencesBlock') {
       const heading = block.querySelector<HTMLElement>('[data-ref-header]');
       const entries = block.querySelectorAll<HTMLElement>('[data-ref-item-idx]');
@@ -180,8 +201,8 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
       else plan.pageBreaks.push({ beforeIdx: item.refIndex, spacerHeightPx: pageGap });
     } else {
       breaks.push({
-        pos: inlinePos ?? item.pos,
-        nodeSize: inlinePos === undefined ? item.nodeSize : 0,
+        pos: inlinePos ?? item.breakBefore?.pos ?? item.pos,
+        nodeSize: inlinePos === undefined ? (item.breakBefore ?? item).nodeSize : 0,
         pageGap,
       });
     }

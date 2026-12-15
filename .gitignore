@@ -5,6 +5,7 @@ dist/
 dist-pages/
 release/
 coverage/
+/output/
 .DS_Store
 *.log
 .env*

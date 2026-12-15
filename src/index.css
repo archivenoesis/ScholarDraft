@@ -363,6 +363,16 @@
   margin: 4pt 0 6pt 0;
 }
 
+.paper-prose ol[data-numbering] { padding-left: 2.25em; }
+.paper-prose ol[data-numbering="paren"] > li::marker { content: counter(list-item) ") "; }
+.paper-prose ol[data-numbering="dot-paren"] > li::marker { content: counter(list-item) ".) "; }
+.paper-prose ol[data-numbering="round"] > li::marker { content: "(" counter(list-item) ") "; }
+.paper-prose ol[data-numbering="square"] > li::marker { content: "[" counter(list-item) "] "; }
+.paper-prose ol[data-numbering="alpha"] > li::marker { content: counter(list-item, lower-alpha) ") "; }
+.paper-prose ol[data-numbering="upper-alpha"] { list-style-type: upper-alpha; }
+.paper-prose ol[data-numbering="roman"] { list-style-type: lower-roman; }
+.paper-prose ol[data-numbering="upper-roman"] { list-style-type: upper-roman; }
+
 .paper-prose li p {
   text-indent: 0 !important;
   margin-bottom: 2pt !important;
@@ -628,6 +638,7 @@
   }
 
   .paper-sheet {
+    transform: none !important;
     background: #ffffff !important;
     box-shadow: none !important;
     border: none !important;
@@ -649,7 +660,8 @@
   .academic-grid tr {
     break-inside: avoid;
   }
-  [data-table-layout] > :has(+ [data-table-part]) {
+  [data-table-caption] {
+    break-inside: avoid;
     break-after: avoid;
   }
 
