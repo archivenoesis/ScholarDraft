@@ -10,6 +10,16 @@ Public web builds need no engine access. The desktop release is prepared with a 
 
 ## Interpreting results
 
+### Version 1.7.1
+
+Enhanced Standard flagged 10,081 of 12,547 directly generated passages (80.35%) and 95 of 10,415 human passages from sources dated before 2022 (0.91%). Excluding 280 passages dated by arXiv submission identifiers left 92 flags in 10,135 human passages. None of 20 additional human papers published in 2018–2020 was flagged.
+
+Most of the improvement came from GPT-3 after training on a separate partition of the same archive. Detection on other generators was 7,776 of 10,145 (76.65%). False positives reached 23 of 1,301 (1.77%) in a human subset selected by machine-learning keywords.
+
+The checker flagged 128 of 137 substantially paraphrased Phi-4 passages and 21 of 25 previously examined rewritten AI papers. Eight papers contributed to earlier training. We counted edited writing separately. These development results cannot establish performance on unfamiliar generators, rewriters or subject areas.
+
+### Earlier evaluations
+
 This is an experimental English drafting aid. A high result cannot establish authorship. On the [45,943-passage comparison](current-benchmark.json), Enhanced Standard flagged 59.66% of generated samples and 1.92% of historical human samples. It flagged 38.79% of a separate group of 1,191 contemporary human-labelled abstracts where actual AI use is unknown. The passage results do not evaluate whole-paper scoring, Deep or Hybrid.
 
 The overall paper result can be high even when every passage scores lower. With Enhanced draft check enabled, recurring sentence patterns in separate parts of a paper can set a minimum score of 75. The report also shows the weighted score before that step. A 75/100 signal does not mean that 75% of the paper was written by AI.
