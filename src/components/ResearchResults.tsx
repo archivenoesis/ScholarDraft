@@ -1,3 +1,4 @@
+import {reviewInContext, type PaperContext} from '../research/paperContext';
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
 import {ArrowUpRight, Download, FileDown, Highlighter} from 'lucide-react';
@@ -12,8 +13,8 @@ import {saveCheckReport} from '../research/reportPdf';
 import {version as comparisonVersion} from '../research/review-calibration.json';
 import {paperShare,type DocumentScore} from '../research/documentFeatures';
 
-export type Finding = Omit<Section,'text'> & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string};
-export type Review = {selected:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};
+export type Finding = Omit<Section,'text'> & PaperContext & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string};
+export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};
 
 function PatternComparison({result}:{result:Measurement}){
   const match=patternOf(result);
@@ -42,8 +43,8 @@ const mixedEvidence=(r:Measurement)=>r.signal==='uncertain'&&signalFor(r.value)=
 // evidence, filenames and repeated phrases can all contain manuscript text.
 function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict:boolean) {
   const {mode,selected,findings,standardVersion}=review;
-  const rows=findings.map(({kind,result,paragraph,endParagraph,page},index)=>({
-    Scope:review.pdf?'PDF':selected?'Selection':'Paper',
+  const rows=findings.map(({kind,result,paragraph,endParagraph,page,withoutSection,spanMatch},index)=>({
+    Scope:review.pdf?'PDF':review.sectionOnly?'Section':selected?'Selection':'Paper',
     Unit:endParagraph?'Paragraph group':review.paragraphs?'Paragraph':'Section',
     Paragraph:paragraph??'',
     'Last paragraph':endParagraph??paragraph??'',
@@ -69,6 +70,8 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Combined Deep signal before wording check':result?.support?displayScore(result.support.joint):'',
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
+    'Paper without this section':withoutSection==null?'':displayScore(withoutSection),
+    'Overlaps sustained draft pattern':spanMatch?'Yes':'',
     'Whole-paper signal (0-100)':review.paper?displayScore(review.paper.whole):'',
     'Enhanced paper match':review.paper?.enhancedPaper?.name??'',
     'Enhanced paper signal':review.paper?.enhancedPaper?displayScore(review.paper.enhancedPaper.points):'',
@@ -188,7 +191,7 @@ function Details({result:r}:{result:Measurement}) {
   </details>;
 }
 
-export function ResearchResults({review,editor,archived=false}:{review:Review;editor:Editor;archived?:boolean}) {
+export function ResearchResults({review,editor,archived=false}:{review:Review;editor?:Editor;archived?:boolean}) {
   const [mark,setMark]=useState(false);
   const [focus,setFocus]=useState<Section['ranges']>();
   const [higherOnly,setHigherOnly]=useState(false);
@@ -219,18 +222,19 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
     }
   };
   const mixed=rows.filter(mixedEvidence).length;
-  const filtered=findings.filter(({result})=>(!higherOnly||result?.signal==='higher')&&
+  const related=findings.filter(row=>reviewInContext(row,review.paper));
+  const filtered=pattern==='context'?related:findings.filter(({result})=>(!higherOnly||result?.signal==='higher')&&
     (!pattern||result&&(pattern==='mixed'?mixedEvidence(result):patternOf(result)===pattern)));
   const counts=Object.entries(patterns).map(([id,label])=>({
     id,label,n:rows.filter(r=>patternOf(r)===id).length,
   }));
   useEffect(()=>{
-    if(archived||pdf||(!mark&&!focus))return;
+    if(!editor||archived||pdf||(!mark&&!focus))return;
     markSections(editor,mark?findings:findings.filter(f=>f.ranges===focus),focus);
     return ()=>markSections(editor,[]);
   },[editor,archived,mark,findings,pdf,focus]);
   const jump=(pos:number,ranges:Section['ranges'])=>{
-    if(editor.isDestroyed)return;
+    if(!editor||editor.isDestroyed)return;
     setFocus(focus===ranges?undefined:ranges);
     if(focus===ranges)return;
     const element=editor.view.nodeDOM(pos);
@@ -241,7 +245,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
   return <div className="space-y-2.5 tabular-nums">
     <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
       <div className="flex justify-between items-center">
-        <h4 className="font-semibold">{pdf?'PDF':selected?'Selection':'Paper'} results</h4>
+        <h4 className="font-semibold">{pdf?'PDF':review.sectionOnly?'Section':selected?'Selection':'Paper'} results</h4>
         <span className="text-blue-200 capitalize">{mode}</span>
       </div>
       {summary?<><div className="mt-2 flex items-baseline gap-1">
@@ -251,13 +255,15 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
       <div className="my-3 rounded-full h-1.5 bg-white/20 overflow-hidden"><div className="h-full rounded-full bg-cyan-300" style={{width:summary.score+'%'}} /></div>
       <dl className="text-[11px] grid grid-cols-2 gap-x-2 gap-y-1.5">
         {review.paper&&<>
-          <div><dt className="text-blue-200">Whole paper · {100*paperShare}%</dt><dd className="font-semibold">{displayScore(review.paper.whole)}/100</dd></div>
+          <div><dt className="text-blue-200">Base paper score · {100*paperShare}%</dt><dd className="font-semibold">{displayScore(review.paper.whole)}/100</dd></div>
           <div><dt className="text-blue-200">Passage average · {100*(1-paperShare)}%</dt><dd className="font-semibold">{displayScore(summary.passageMean)}/100</dd></div>
           {review.paper.enhancedPaper&&<div className="col-span-2 text-blue-50 border-t border-white/20 pt-2">
             <strong>Enhanced paper match · {review.paper.enhancedPaper.name}</strong>
             <p>Reading the eligible sections together gave {displayScore(review.paper.enhancedPaper.points)}/100. This sets a minimum for each mode after weighting. Before this step the score was {displayScore(review.paper.enhancedPaper.prior)}/100.</p>
           </div>}
-          <div className="col-span-2 text-blue-100">The paper check found draft matches in {review.paper.matches} of {review.paper.sections} sections. Passage flags are separate.</div>
+          <div className="col-span-2 text-blue-100">{summary.score>=75&&!summary.flagged
+            ?'Paper-level flag only. No individual passage reached a high flag. The paper score is not a percentage of AI-written words.'
+            :'The base comparison found draft matches in '+review.paper.matches+' of '+review.paper.sections+' sections. Passage flags are separate.'}</div>
         </>}
         {mode==='hybrid'&&<>
           <div><dt className="text-blue-200">Standard</dt><dd className="font-semibold">{displayScore(summary.standard)}/100</dd></div>
@@ -265,7 +271,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
           <div className="col-span-2 flex justify-between"><dt className="text-blue-200">{unit[0].toUpperCase()+unit.slice(1)} agreement</dt><dd>{percent(summary.agreement)}</dd></div>
         </>}
         <div><dt className="text-blue-200">Prose coverage</dt><dd className="font-semibold">{percent(summary.coverage)}</dd></div>
-        <div><dt className="text-blue-200">In flagged {unit}s</dt><dd className="font-semibold">{percent(summary.flaggedShare)}</dd></div>
+        <div><dt className="text-blue-200">Flagged individually</dt><dd className="font-semibold">{percent(summary.flaggedShare)}</dd></div>
       </dl>
       <div className="mt-2 border-t border-white/20 pt-2 text-[11px]">
         <p className="font-semibold">Writing patterns by checked word count</p>
@@ -281,6 +287,11 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
+      {related.length>0&&<button type="button" aria-pressed={pattern==='context'}
+        className="w-full rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs font-semibold text-amber-950 aria-pressed:bg-amber-100"
+        onClick={()=>{setPattern(pattern==='context'?'':'context');setHigherOnly(false);}}>
+        {pattern==='context'?'Show all '+unit+'s':'Review paper match ('+related.length+' '+unit+(related.length===1?'':'s')+')'}
+      </button>}
       <p>{summary.flagged} of {rows.length} checked {unit}s with higher signal. {summary.uncertain} uncertain · {findings.length-rows.length} skipped.</p>
       <div className="rounded-md border border-slate-200 px-2.5 py-2 text-[11px]">
         <label className="flex items-center gap-2 font-semibold text-slate-900">
@@ -293,6 +304,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
         <select className="w-full rounded-md border border-slate-200 bg-white p-1.5 text-slate-800" id="pattern-filter"
           value={pattern} onChange={e=>{setPattern(e.target.value);setHigherOnly(false);}}>
           <option value="">All {unit}s ({findings.length})</option>
+          {related.length>0&&<option value="context">Paper match ({related.length})</option>}
           {mixed>0&&<option value="mixed">Mixed evidence ({mixed})</option>}
           {counts.map(({id,label,n})=><option key={id} value={id} disabled={!n}>{label} ({n})</option>)}
         </select>
@@ -325,7 +337,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
       </button>}
     </div>
     {focus&&<button type="button" className="font-semibold text-blue-900" onClick={()=>setFocus(undefined)}>Clear passage highlight</button>}
-    {filtered.map(({title,kind,pos,ranges,result,reason,paragraph,endParagraph,page,excerpt})=>{
+    {filtered.map(({title,kind,pos,ranges,result,reason,paragraph,endParagraph,page,excerpt,withoutSection,spanMatch})=>{
       const [label,tone]=labels[result?.signal??'skipped'];
       const name=title+(paragraph?' · ¶'+paragraph:'')+(endParagraph?'–'+endParagraph:'');
       const included=[...new Set(ranges.map(r=>r.subsection).filter(Boolean))];
@@ -333,17 +345,34 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
         <button type="button" disabled={pdf||archived} aria-pressed={pdf||archived?undefined:focus===ranges} aria-label={pdf||archived?undefined:'Jump to '+name} className="block w-full text-left space-y-1.5 group disabled:cursor-default" onClick={()=>jump(pos,ranges)}>
           <span className="flex gap-1 items-center text-slate-900 font-semibold">
             <span className={'break-words min-w-0 '+(pdf?'':'group-hover:underline')}>{name}</span>{!pdf&&!archived&&<ArrowUpRight size={12} className="shrink-0"/>}
-            {result&&<span className="ml-auto whitespace-nowrap text-blue-950">{displayScore(result.value)}<span className="text-[10px] text-slate-500">/100</span></span>}
+            {result&&!review.paper&&<span className="ml-auto whitespace-nowrap text-blue-950">{displayScore(result.value)}<span className="text-[10px] text-slate-500">/100</span></span>}
           </span>
           {page&&<span className="block text-[10px]">Starts on page {page}</span>}
           {included.length>0&&<span className="block break-words text-[11px]">Includes {included.join(' · ')}</span>}
           {endParagraph&&<span className="block text-[11px]">These paragraphs share one score.</span>}
           <span className="flex items-center gap-1.5 text-[11px]">
-            <span className={'rounded px-1.5 py-0.5 font-medium '+tone}>{label}</span>
+            {(!result||!review.paper)&&<span className={'rounded px-1.5 py-0.5 font-medium '+tone}>{label}</span>}
             {result?result.words+' words':reason}
           </span>
           {result&&kind==='body'&&<span className="block text-[10px]">Exploratory · General prose</span>}
         </button>
+        {result&&review.paper&&<div className="mt-2 space-y-1.5 text-[11px] text-slate-700">
+          <div className="grid grid-cols-2 gap-2">
+            <div className={'rounded-md px-2 py-1.5 '+tone}>
+              <div className="font-medium">This {unit} alone</div>
+              <strong className="text-base">{displayScore(result.value)}</strong> / 100
+              <div>{label}</div>
+            </div>
+            <div className={'rounded-md px-2 py-1.5 '+labels[signalFor(review.paper.score)][1]}>
+              <div className="font-medium">Paper overall</div>
+              <strong className="text-base">{displayScore(review.paper.score)}</strong> / 100
+              <div>{labels[signalFor(review.paper.score)][0]}</div>
+            </div>
+          </div>
+          {spanMatch&&<p className="font-medium text-amber-900">This {unit} overlaps the matching stretch of text.</p>}
+          {withoutSection!=null&&<p>Without this section, the paper scores <strong>{displayScore(withoutSection)}/100</strong>{review.paper.score>=75&&withoutSection<75?', below the high threshold.':'.'}</p>}
+          {review.paper.score>=75&&result.signal!=='higher'&&!spanMatch&&<p>This {unit} alone was not flagged.</p>}
+        </div>}
         {(pdf||archived)&&excerpt&&<details className="mt-1.5 text-[11px]">
           <summary className="cursor-pointer text-blue-900 font-semibold">Read {pdf?'PDF':'saved'} {unit}</summary>
           <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>

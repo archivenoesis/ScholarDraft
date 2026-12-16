@@ -6,6 +6,7 @@ import {getDesktopBridge} from '../utils/desktopBridge';
 import {deepVersion, displayScore, patternOf, signalFor, summarize} from './metrics';
 import {patterns} from './review';
 import {paperShare} from './documentFeatures';
+import {reviewInContext} from './paperContext';
 import {version as comparisonVersion} from './review-calibration.json';
 import {version as networkVersion} from './deep-manifest.json';
 import {MIN_WORDS} from './scoring';
@@ -54,7 +55,7 @@ function scoreIndex(review:Review):Content {
   const hybrid=review.mode==='hybrid';
   const source=review.findings.some(f=>f.page||f.paragraph);
   const checked=review.findings.reduce((s,f)=>s+(f.result?.words??0),0);
-  const body:TableCell[][]=[headingCells(['Passage',source?'Source':'Weight','Words',...(hybrid?['Standard','Deep']:[]),'Score','Signal','Report p.'])];
+  const body:TableCell[][]=[headingCells(['Passage',source?'Source':'Weight','Words',...(hybrid?['Standard','Deep']:[]),review.paper?'Alone':'Score',...(review.paper?['Paper']:[]),'Signal','Report p.'])];
   review.findings.forEach((f,i)=>{
     const r=f.result;
     const band=bands[r?.signal??'skipped'];
@@ -67,16 +68,17 @@ function scoreIndex(review:Review):Content {
       {text:numberOf(i)+'   '+titleCase(f.kind),linkToDestination:anchor(i),bold:true,color:accent,fillColor},
       ...values.map(text=>({text,fillColor})),
       {text:r?displayScore(r.value):'—',bold:true,fillColor},
+      ...(review.paper?[{text:r?displayScore(review.paper.score):'—',color:bands[signalFor(review.paper.score)].color,fillColor}]:[]),
       {text:band.label,bold:true,color:band.color,fillColor:band.tint},
       {pageReference:anchor(i),alignment:'center',color:accent,fillColor},
     ]);
   });
   return {stack:[
     {text:'Passage index',id:'index',fontSize:13,bold:true,margin:[0,13,0,3]},
-    {text:'Select a passage to open its evidence. '+(source?'Source gives the starting page or paragraph.':'Weight is the passage’s share of checked words.'),
+    {text:(review.paper?'Alone and Signal refer to the passage. Paper repeats the overall score for context. ':'Select a passage to open its evidence. ')+(source?'Source gives the starting page or paragraph.':'Weight is the passage’s share of checked words.'),
       color:slate,fontSize:9,margin:[0,0,0,6]},
     {table:{headerRows:1,keepWithHeaderRows:1,dontBreakRows:true,
-      widths:['*',source?72:52,39,...(hybrid?[48,33]:[]),35,52,44],body},layout:{...compact,paddingTop:()=>6,paddingBottom:()=>6},fontSize:9},
+      widths:['*',source?72:52,39,...(hybrid?[48,33]:[]),35,...(review.paper?[34]:[]),45,39],body},layout:{...compact,paddingTop:()=>6,paddingBottom:()=>6},fontSize:9},
   ]};
 }
 
@@ -114,18 +116,25 @@ function priorities(review:Review,s:Summary):Content {
   scored.sort((a,b)=>priority[b.r.signal]-priority[a.r.signal]||b.r.value-a.r.value);
   const {i,r}=scored[0];
   const target='passage '+numberOf(i);
-  const action=r.signal==='higher'?'Start with '+target+' ('+score(r.value)+'). Compare the claims with the cited sources and your draft notes.'
+  const action=review.paper&&s.score>=75&&!s.flagged?'Paper-level flag only. No passage was flagged individually. The overall result cannot identify which text was AI-written.'
+    :r.signal==='higher'?'Start with '+target+' ('+score(r.value)+'). Compare the claims with the cited sources and your draft notes.'
     :r.signal==='uncertain'?'No passages were flagged. Review '+target+' first to see why the result is uncertain.'
     :'Every checked passage is in the lower band. A low reading can still miss generated text.';
-  const notes:Content[]=[{text:action,bold:true,color:ink,linkToDestination:anchor(i)}];
+  const related=review.findings.flatMap((row,index)=>reviewInContext(row,review.paper)?[index]:[]);
+  const notes:Content[]=[{text:action,bold:true,color:ink,linkToDestination:anchor(s.flagged?i:related[0]??i)}];
+  if(related.length){
+    notes.push({text:['Review the paper match in ',...related.map((index,j)=>({
+      text:(j?', ':'')+numberOf(index),bold:true,color:accent,linkToDestination:anchor(index),
+    })),'. These passages overlap a match or bring the paper above the flag threshold.'],fontSize:9.5,margin:[0,4,0,0]});
+  }
   if(review.paper){
     const diff=s.score-s.passageMean;
     const enhancedPaper=review.paper.enhancedPaper;
     if(enhancedPaper)notes.push(note('Enhanced paper match — '+enhancedPaper.name+'. Combined prose signal '+displayScore(enhancedPaper.points)+'/100 sets a minimum for each mode after weighting. Before this comparison the overall score was '+displayScore(enhancedPaper.prior)+'/100. Passage flags are separate.'));
-    notes.push(note('Whole paper '+displayScore(review.paper.whole)+' ('+100*paperShare+'% weight)   /   Passage average '+
+    notes.push(note('Base paper score '+displayScore(review.paper.whole)+' ('+100*paperShare+'% weight)   /   Passage average '+
       displayScore(s.passageMean)+' ('+100*(1-paperShare)+'% weight). '+
       (Math.abs(diff)<.05?'The readings agree within 0.1 points.':'The overall score is '+Math.abs(diff).toFixed(1)+' points '+(diff>0?'above':'below')+' the passage average.')+
-      ' The whole-paper check found draft matches in '+review.paper.matches+' of '+review.paper.sections+' sections.'));
+      ' The base comparison found draft matches in '+review.paper.matches+' of '+review.paper.sections+' sections.'));
   }else notes.push(note('The overall score is the word-weighted passage average. '+(review.selected?
     'Selections do not use a whole-paper check.':'No whole-paper reading was available for this scan.')));
   if(review.mode==='hybrid'){
@@ -142,7 +151,7 @@ function priorities(review:Review,s:Summary):Content {
 function overview(review:Review,strict:boolean):Content[] {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
-  const scope=review.pdf?'Imported PDF':review.selected?'Editor selection':'Editor paper';
+  const scope=review.pdf?'Imported PDF':review.sectionOnly?'Editor section':review.selected?'Editor selection':'Editor paper';
   const content:Content[]=[
     {text:'AI Check report',fontSize:26,bold:true,color:charcoal,id:'overview'},
     {text:[scope,titleCase(review.mode),review.paragraphs?'Paragraphs':'Sections',
@@ -152,7 +161,7 @@ function overview(review:Review,strict:boolean):Content[] {
     content.push({
       table:{widths:['*'],body:[[{fillColor:charcoal,margin:[5,7,5,7],columns:[
         metric('Overall signal',score(summary.score)),metric('Prose coverage',percent(summary.coverage)),
-        metric('Checked words flagged',percent(summary.flaggedShare)),
+        metric('Words in flagged passages',percent(summary.flaggedShare)),
       ]}]]},layout:tableLayout,
     },note(count(summary.words)+' of '+count(review.words)+' words checked in '+count(rows.length)+' of '+count(review.findings.length)+' passages. '+
         'The passage average weights each passage by its checked word count.'),
@@ -212,7 +221,8 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
     field('Score bands','Lower is below 40. Uncertain is 40 to under 75. Higher starts at 75. Grouped paragraphs share one score. Skipped text does not affect the score.'),
     field('Mixed evidence','A strong generated or rewritten match moves a lower reading to uncertain. '+(strict?
       'Stricter flags also move higher readings to uncertain if the comparison is weak or the joint or enhanced draft check was needed to reach 75.':'Stricter flags were off.')),
-    note('A whole-paper reading requires at least three distinct eligible sections. It can change the overall score without changing passage flags.'),
+    ...(review.paper?[note('The Paper column repeats the overall score for context. It is not the percentage of AI-written words. Alone and Signal describe only the individual passage.')]:[]),
+    ...(review.findings.some(row=>row.withoutSection!=null)?[note('Removing a section changes the length and context of the paper. The recalculated score shows sensitivity to that change, not who wrote the section.')]:[]),
     label('Passage comparison'),
     note('Each measured passage counts once, regardless of length. The median is the middle reading, or the average of the two middle readings.'),
     {table:{widths:['*',65,55,55,55],body:comparisons},layout:tableLayout,fontSize:9,margin:[0,7,0,0]},
@@ -223,7 +233,7 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
   ]};
 }
 
-function detail(f:Finding,index:number,withText:boolean):Content {
+function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):Content {
   const r=f.result;
   const band=bands[r?.signal??'skipped'];
   const location=[
@@ -242,6 +252,10 @@ function detail(f:Finding,index:number,withText:boolean):Content {
   if(withText&&f.title)stack.push(field('Heading',clean(f.title,85)));
   if(!r)stack.push(field('Skipped',f.reason??'Insufficient prose'));
   else {
+    if(paper)stack.push(field('Paper context','Paper overall '+score(paper.score)+'   /   This passage alone '+score(r.value)+'. '+
+      (f.withoutSection!=null?'Without this section the paper scores '+score(f.withoutSection)+'. ':'')+
+      (f.spanMatch?'This passage overlaps a sustained draft pattern that may cross a section break.':
+        paper.score>=75&&r.signal!=='higher'?'The high paper score does not flag this passage.':'')));
     if(r.extra)stack.push(field('Enhanced draft check',r.extra.name+'. Signal before this comparison '+displayScore(r.extra.prior)+'/100. Edited human writing can also match.'));
     const raw=signalFor(r.value);
     if(raw!==r.signal)stack.push(field('Score band changed',raw==='lower'?
@@ -321,9 +335,9 @@ export function reportDefinition(review:Review,strict:boolean,includeText:boolea
       ...overview(review,strict),
       ...(review.findings.some(f=>f.result)?[
         {text:'Passage evidence',fontSize:20,bold:true,pageBreak:'before' as const},
-        ...review.findings.map((f,i)=>detail(f,i,includeText)),
+        ...review.findings.map((f,i)=>detail(f,i,includeText,review.paper)),
         guide(review,strict,includeText),
-      ]:review.findings.map((f,i)=>detail(f,i,includeText))),
+      ]:review.findings.map((f,i)=>detail(f,i,includeText,review.paper))),
     ],
   };
 }

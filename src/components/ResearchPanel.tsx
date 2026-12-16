@@ -1,9 +1,10 @@
+import {explainPaper} from '../research/paperContext';
 import { summarize, displayScore } from '../research/metrics';
 import { reviewHistory } from '../research/history';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { Download, FileText, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
+import { Download, CloudUpload, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
 import type { TemplateId } from '../types/paper';
 import { getModelBytes, modelStorage, verifyModel, MODEL_BYTES, MODEL_FILE } from '../research/install';
 import { MIN_WORDS, featuresFor, tokenCount, skippedReason, type Model } from '../research/scoring';
@@ -33,7 +34,19 @@ function bodySelected(editor: Editor) {
 const primary = 'w-full flex items-center justify-center gap-2 rounded-lg bg-blue-950 hover:bg-blue-900 text-white font-semibold py-2.5 disabled:opacity-60';
 const secondary = 'w-full flex items-center justify-center gap-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-800 font-medium py-2';
 
-export default function ResearchPanel({ editor, template, project }: { project:string; editor: Editor; template: TemplateId }) {
+type PanelProps =
+  | {home:true;initialFile?:File;editor?:never;project?:never;template?:never}
+  | {home?:false;initialFile?:never;editor:Editor;project:string;template:TemplateId};
+export default function ResearchPanel({editor,template,project,home,initialFile}:PanelProps) {
+  const pending=useRef(initialFile);
+  const [dragging,setDragging]=useState(false);
+  const [choices,setChoices]=useState<string[]>([]);
+  const [sectionIndex,setSectionIndex]=useState(-1);
+  const picker=useRef<HTMLDetailsElement>(null);
+  const resetPicker=()=>{
+    setSectionIndex(-1);
+    if(picker.current)picker.current.open=false;
+  };
   const [mode,setMode] = useState<Mode>('standard');
   const [installed,setInstalled] = useState(false);
   const [deepError,setDeepError] = useState('');
@@ -53,12 +66,16 @@ export default function ResearchPanel({ editor, template, project }: { project:s
   }),[history]);
   const [past,setPast] = useState<Review>();
   const refresh = (change?:Review|string) => {
-    void reviewHistory(project,change).then(setHistory).catch(()=>setHistoryError(true));
+    void reviewHistory(project??'home:pdf',change).then(setHistory).catch(()=>setHistoryError(true));
   };
   useEffect(()=>{ refresh(); },[project]);
   const [review, setReview] = useState<Review>();
+  const reportCard=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(home&&(review||past))reportCard.current?.scrollIntoView({block:'nearest'});
+  },[home,review,past]);
   const [stale, setStale] = useState(false);
-  const [hasSelection, setHasSelection] = useState(bodySelected(editor));
+  const [hasSelection, setHasSelection] = useState(editor?bodySelected(editor):false);
   const file = useRef<HTMLInputElement>(null);
   const pdfFile = useRef<HTMLInputElement>(null);
   const [pdf,setPdf] = useState<PdfInput>();
@@ -66,7 +83,7 @@ export default function ResearchPanel({ editor, template, project }: { project:s
   const [paragraphs,setParagraphs] = useState(false);
   const [splitSubsections,setSplitSubsections] = useState(false);
   const [groupShort,setGroupShort] = useState(true);
-  const checkingPdf = useRef(false);
+
   const lifetime = useRef(new AbortController());
   const scan = useRef(0);
 
@@ -76,16 +93,18 @@ export default function ResearchPanel({ editor, template, project }: { project:s
     const { signal } = controller;
     void deepStore('has').then(found=>{if(!signal.aborted)setInstalled(!!found);})
       .catch(()=>{if(!signal.aborted)setDeepError('Enable local storage to use Deep Check.');});
-    const updateSelection = () => setHasSelection(bodySelected(editor));
+    const updateSelection = () => setHasSelection(!!editor&&bodySelected(editor));
     const invalidate = ({ transaction }: { transaction: { docChanged: boolean } }) => {
-      if (!transaction.docChanged || scan.current === 0 || checkingPdf.current) return;
+      if (!transaction.docChanged) return;
+      if(picker.current?.open)resetPicker();
+      if(scan.current===0)return;
       job.current?.abort();
       scan.current++;
       setReview(undefined);
       setStale(true);
     };
-    editor.on('transaction', invalidate);
-    editor.on('selectionUpdate', updateSelection);
+    editor?.on('transaction', invalidate);
+    editor?.on('selectionUpdate', updateSelection);
     void (async () => {
       try {
         const bytes = await modelStorage('read');
@@ -102,8 +121,8 @@ export default function ResearchPanel({ editor, template, project }: { project:s
     return () => {
       controller.abort();
       job.current?.abort();
-      editor.off('transaction', invalidate);
-      editor.off('selectionUpdate', updateSelection);
+      editor?.off('transaction', invalidate);
+      editor?.off('selectionUpdate', updateSelection);
     };
   }, [editor]);
 
@@ -163,7 +182,9 @@ export default function ResearchPanel({ editor, template, project }: { project:s
   };
 
   const importPdf=async(input:File)=>{
-    if(busy)return;
+    if(!home||busy||job.current)return;
+    setPast(undefined);
+    setPdf(undefined);
     const controller=new AbortController();
     job.current=controller;
     clearResults();
@@ -212,14 +233,21 @@ export default function ResearchPanel({ editor, template, project }: { project:s
     }
   };
 
-  const check = async (selected:boolean) => {
-    if(editor.isDestroyed||busy)return;
+  useEffect(()=>{
+    if(!busy&&pending.current){
+      const input=pending.current;
+      pending.current=undefined;
+      void importPdf(input);
+    }
+  },[busy]);
+
+  const check = async (selected:boolean,index?:number) => {
+    if(busy||editor?.isDestroyed||(!editor&&!pdf))return;
     const controller=new AbortController();
     job.current=controller;
     const {signal}=controller;
     const id=++scan.current;
-    checkingPdf.current=!!pdf;
-    const {doc,selection}=editor.state;
+
     setWorking(true);
     setBusy('Preparing sections…');
     setStale(false);
@@ -229,7 +257,9 @@ export default function ResearchPanel({ editor, template, project }: { project:s
     try {
       const findings:Finding[]=[];
       let words=0;
-      const source=pdf?.sections??sectionsOf(doc,template,selected?selection:undefined,splitSubsections);
+      const all=editor?sectionsOf(editor.state.doc,template,selected?editor.state.selection:undefined,splitSubsections):pdf!.sections;
+      if(index!=null&&!all[index])throw Error('Choose a section again.');
+      const source=index==null?all:[all[index]];
       const {units:sections,parts}=reviewUnits(source,paragraphs,groupShort);
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
@@ -258,10 +288,14 @@ export default function ResearchPanel({ editor, template, project }: { project:s
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       signal.throwIfAborted();
-      const paper=selected||(previous&&mode!=='deep')?undefined:
+      const paper=index!=null||selected||(previous&&mode!=='deep')?undefined:
         scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]),documentModel);
+      if(paper?.enhancedPaper&&paper.score>=75){
+        setBusy('Comparing sections with the full paper…');
+        await explainPaper(paper,sections,findings,paragraphs,documentModel,signal);
+      }
       if(id===scan.current&&!signal.aborted){
-        const report:Review={findings,words,selected,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
+        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:previous?'v1':'v2'};
         setReview(report);
         setPast(undefined);
@@ -275,56 +309,42 @@ export default function ResearchPanel({ editor, template, project }: { project:s
     }
   };
 
-  const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
-  return (
-    <section aria-label="Research AI Check" className="flex-1 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-slate-600 space-y-4">
-      <div>
-        <div className="flex items-center gap-2 mb-1">
-          <ScanText size={17} className="text-blue-950" />
-          <h3 className="font-display font-semibold text-sm text-slate-950">Research AI Check</h3>
-          <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider text-slate-500">Beta</span>
-        </div>
-        {!review && <p>Compare English prose with patterns learned from human and AI-generated research writing.</p>}
-      </div>
-
-      {historyError&&<p role="alert">Could not access check history. Export your report before editing.</p>}
-      {!!history.length&&<details className="rounded-lg border border-slate-200 p-2.5">
-        <summary className="cursor-pointer font-semibold text-blue-950">Check history ({history.length})</summary>
-        <div className="max-h-56 overflow-auto divide-y divide-slate-200">
-          {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-2 py-2">
-            <button type="button" className="flex-1 text-left text-blue-900 hover:underline" onClick={()=>setPast(item)}>
-              {new Date(item.checkedAt).toLocaleString()}<br/>
-              {item.pdf?'PDF':item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
-              {score!=null&&<strong className="block">Signal {score}/100</strong>}
-            </button>
-            <button type="button" className="text-red-700" onClick={()=>{
-              if(!confirm('Delete this saved check?'))return;
-              refresh(item.checkedAt);
-              if(past?.checkedAt===item.checkedAt)setPast(undefined);
-            }}>Delete</button>
-          </div>)}
-        </div>
-      </details>}
+  const results=<>
       {past&&<div className="space-y-2">
         <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close saved report</button>
         <p>Saved {new Date(past.checkedAt).toLocaleString()}. This report may differ from the current text.</p>
         <ResearchResults key={past.checkedAt} review={past} editor={editor} archived/>
       </div>}
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
-        <input hidden type="file" ref={pdfFile} accept=".pdf,application/pdf" aria-label="PDF to check"
-          onChange={event=>{
-            const input=event.target.files?.[0];
-            event.target.value='';
-            if(input)void importPdf(input);
-          }}/>
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-slate-900">{pdf?'Imported PDF':'Editor text'}</span>
-          {pdf?<button type="button" disabled={!!busy} className="flex items-center gap-1 text-blue-900 disabled:opacity-50"
-            onClick={()=>{clearResults();setPdf(undefined);}}><X size={13}/>Remove PDF</button>:
-            <button type="button" disabled={!!busy} className="flex items-center gap-1 font-semibold text-blue-900 disabled:opacity-50"
-              onClick={()=>pdfFile.current?.click()}><FileText size={14}/>Import PDF</button>}
-        </div>
-        {pdf&&<div className="space-y-1.5 text-[11px]">
+
+      {review&&!past&&<ResearchResults review={review} editor={editor}/>}
+  </>;
+  const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
+  return (
+    <section aria-label="Research AI Check" className={home?'mx-auto max-w-6xl px-5 py-10 text-sm leading-relaxed text-slate-600':'flex-1 overflow-y-auto px-4 py-4 text-xs leading-relaxed text-slate-600'}>
+      {home&&<div className="mb-7">
+        <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-950">Check a PDF</h1>
+        <p className="mt-2">Review English research writing on this device without opening a project.</p>
+      </div>}
+      <div className={home?'grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_20rem]':''}>
+      {home&&<div className="space-y-5 min-w-0">
+        <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
+          <input hidden type="file" ref={pdfFile} accept=".pdf,application/pdf" aria-label="PDF to check"
+            onChange={e=>{const input=e.target.files?.[0];e.target.value='';if(input)void importPdf(input);}}/>
+          <div onDragOver={e=>{e.preventDefault();if(!busy)setDragging(true);}}
+            onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDragging(false);}}
+            onDrop={e=>{e.preventDefault();setDragging(false);const input=e.dataTransfer.files[0];if(input)void importPdf(input);}}
+            className={'flex flex-col items-center text-center rounded-xl border-2 border-dashed px-4 '+(dragging?'bg-blue-100 border-blue-600 ':'bg-slate-50 border-slate-300 ')+(pdf?'py-4':'py-14')}>
+            {!pdf&&<><div className="rounded-2xl bg-blue-100 p-4 mb-4 text-blue-900"><CloudUpload size={32}/></div>
+              <h2 className="text-xl font-semibold text-blue-950">Drop a PDF here</h2>
+              <p className="mt-1 mb-5 text-xs">Selectable text · Up to 50 MB</p></>}
+            <div className="flex gap-3">
+              <button type="button" className="rounded-lg bg-blue-900 px-5 py-2.5 text-white font-semibold hover:bg-blue-800 disabled:opacity-50" disabled={!!busy}
+                onClick={()=>pdfFile.current?.click()}>{pdf?'Replace PDF':'Choose PDF'}</button>
+              {pdf&&<button type="button" disabled={!!busy} className="flex items-center gap-1 text-blue-900"
+                onClick={()=>{clearResults();setPdf(undefined);setPast(undefined);}}><X size={14}/>Remove PDF</button>}
+            </div>
+          </div>
+        {pdf&&<div className="mt-4 space-y-2 text-sm">
           <p className="break-all font-medium text-slate-800">{pdf.name}</p>
           <p>{pdf.pages} {pdf.pages===1?'page':'pages'} · {pdf.words.toLocaleString()} words extracted</p>
           {exclusionSummary(pdf.excluded)&&<p>Estimated words filtered out · {exclusionSummary(pdf.excluded)}. Check the preview for omissions.</p>}
@@ -336,18 +356,69 @@ export default function ResearchPanel({ editor, template, project }: { project:s
                 <p className="whitespace-pre-wrap break-words">{s.text}</p></div>)}
             </div>
           </details>
-          <p>Check column order and spacing. Your open paper stays unchanged.</p>
+          <p>Check column order and spacing. Only the extracted text is checked.</p>
         </div>}
+
+        </div>
+        {(past||review)&&<div ref={reportCard} className="bg-white rounded-2xl shadow-sm border border-slate-200 p-5">{results}</div>}
+      </div>}
+      <div className={home?'space-y-4 rounded-2xl bg-white border border-slate-200 p-5 shadow-sm min-w-0 text-xs':'space-y-4'}>
+      <div>
+        <div className="flex items-center gap-2 mb-1">
+          <ScanText size={17} className="text-blue-950" />
+          <h3 className="font-display font-semibold text-sm text-slate-950">{home?'Check settings':'Research AI Check'}</h3>
+          <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider text-slate-500">Beta</span>
+        </div>
+        {!home&&!review && <p>Compare English prose with patterns learned from human and AI-generated research writing.</p>}
+      </div>
+
+      {!home&&past&&results}
+      {historyError&&<p role="alert">Could not access check history. Export your report before editing.</p>}
+      {!!history.length&&<details className="rounded-lg border border-slate-200 p-2.5">
+        <summary className="cursor-pointer font-semibold text-blue-950">Check history ({history.length})</summary>
+        <div className="max-h-56 overflow-auto divide-y divide-slate-200">
+          {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-2 py-2">
+            <button type="button" className="min-w-0 flex-1 break-words text-left text-blue-900 hover:underline" onClick={()=>setPast(item)}>
+              {new Date(item.checkedAt).toLocaleString()}<br/>
+              {item.pdf?'PDF':item.sectionOnly?(item.findings[0]?.title||'Section'):item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
+              {score!=null&&<strong className="block">Signal {score}/100</strong>}
+            </button>
+            <button type="button" className="text-red-700" onClick={()=>{
+              if(!confirm('Delete this saved check?'))return;
+              refresh(item.checkedAt);
+              if(past?.checkedAt===item.checkedAt)setPast(undefined);
+            }}>Delete</button>
+          </div>)}
+        </div>
+      </details>}
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
+        {editor&&<details ref={picker} onToggle={e=>{
+          if(e.currentTarget.open){
+            setChoices(sectionsOf(editor.state.doc,template,undefined,splitSubsections).map(s=>s.title));
+            setSectionIndex(-1);
+          }
+        }}>
+          <summary className="font-semibold text-blue-950 cursor-pointer">Check one section</summary>
+          {choices.length?<div className="mt-2 space-y-2">
+            <select aria-label="Section to check" className="w-full rounded-md border border-slate-300 p-2 bg-white"
+              disabled={!!busy} value={sectionIndex} onChange={e=>setSectionIndex(Number(e.target.value))}>
+              <option value={-1}>Choose a section</option>
+              {choices.map((title,i)=><option key={i} value={i}>{i+1}. {title}</option>)}
+            </select>
+            <button type="button" disabled={!ready||sectionIndex<0||!!busy} className={primary}
+              onClick={()=>check(false,sectionIndex)}>Check section</button>
+          </div>:<p>Add text under a heading to check a section.</p>}
+        </details>}
         <div role="group" aria-label="Check by" className="grid grid-cols-2 rounded-md border border-slate-200 p-0.5 gap-1 text-[11px]">
           {['Sections','Paragraphs'].map((label,i)=><button type="button" key={label} disabled={!!busy}
             className="rounded py-1 font-medium aria-pressed:bg-white aria-pressed:text-blue-950 aria-pressed:shadow-xs"
             aria-pressed={paragraphs===!!i} onClick={()=>{clearResults();setParagraphs(!!i);}}>{label}</button>)}
         </div>
-        {!pdf&&<label className="flex items-center gap-2 text-[11px] font-medium text-slate-900">
+        {!home&&<label className="flex items-center gap-2 text-[11px] font-medium text-slate-900">
           <input type="checkbox" disabled={!!busy} checked={splitSubsections}
-            onChange={e=>{clearResults();setSplitSubsections(e.target.checked);}}/>Show subsections separately
+            onChange={e=>{clearResults();resetPicker();setSplitSubsections(e.target.checked);}}/>Show subsections separately
         </label>}
-        {!pdf&&!paragraphs&&<p className="text-[11px]">Numbered and bulleted items count as prose. {splitSubsections?'Each subsection needs 80 words for its own score.':'Subsections share their parent score.'}</p>}
+        {!home&&!paragraphs&&<p className="text-[11px]">Numbered and bulleted items count as prose. {splitSubsections?'Each subsection needs 80 words for its own score.':'Subsections share their parent score.'}</p>}
         {paragraphs&&<div className="text-[11px]">
           <label className="flex items-center gap-2 font-medium text-slate-900">
             <input type="checkbox" disabled={!!busy} checked={groupShort}
@@ -374,7 +445,7 @@ export default function ResearchPanel({ editor, template, project }: { project:s
             onChange={e=>{clearResults();setEnhanced(e.target.checked);}}/>Enhanced draft check
         </label>
         <p className="text-[11px]">Looks for patterns in newer AI drafts and humanized text. Heavily edited human writing can also match. Switch off for the earlier scoring method.</p>
-        <p className="text-[11px] mt-1">Completed checks and excerpts, including PDF text, stay in this project’s history on this device. They are excluded from project files.</p>
+        <p className="text-[11px] mt-1">{home?'PDF checks and extracted text stay in AI Check history on this device. Delete saved checks to clear them.':'Checks and excerpts stay in this project’s local history. To check a PDF, return to Home and open AI Check.'}</p>
       </div>}
 
       {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}
@@ -405,14 +476,15 @@ export default function ResearchPanel({ editor, template, project }: { project:s
           <p className="text-[11px]">Optional English model. You can also save the <a href={deepURL} target="_blank" rel="noreferrer" className="underline text-blue-900">GitHub release ZIP</a> and import it without extracting.</p>
         </div>}
         {ready&&<div className="space-y-2">
-          <button type="button" className={primary} onClick={()=>check(false)}>{pdf?'Check PDF':'Check paper'}</button>
-          {!pdf&&hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
+          <button type="button" className={primary} disabled={home&&!pdf} onClick={()=>check(false)}>{home?'Check PDF':'Check paper'}</button>
+          {!home&&hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
           {stale&&<p>Text changed. Open Check history for earlier reports or run a new check.</p>}
         </div>}
       </>}
 
 
-      {review&&!past&&<ResearchResults review={review} editor={editor}/>}
+
+      {!home&&!past&&results}
       {!busy&&((mode!=='deep'&&model)||(mode!=='standard'&&installed))&&
         <div className="space-y-1 text-[11px] text-slate-500">
           {mode!=='deep'&&model&&<div className="flex justify-between items-center"><span>{previous?'English v1 · On device':'English v2 · On device'}</span>
@@ -427,7 +499,7 @@ export default function ResearchPanel({ editor, template, project }: { project:s
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
         <p>Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The passage average weights each score by its checked word count.</p>
-        <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. For 1,000 to 20,000 checked words, an enhanced match across all eligible sections can raise the weighted score. The combined whole-paper comparison uses three models together. It is experimental and can flag human writing. Passage flags stay separate. Selections and papers without a whole-paper reading use the passage average alone.</p>
+        <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. For 1,000 to 20,000 checked words, an enhanced match across all eligible sections can raise the weighted score. The combined whole-paper comparison uses three models together. It is experimental and can flag human writing. For a high enhanced match, each checked passage shows the paper score alongside its own score. A sustained draft pattern means two overlapping 150-word samples matched, sometimes across a section break. For 4–10 sections and up to 5,000 checked words, the checker can also show how the result changes without each section. At least 1,000 checked words must remain. Selections and papers without a whole-paper reading use the passage average alone.</p>
         <p>The paper check uses wording across the checked text and the passage average. Deep also uses neural evidence. When two or more sections match draft patterns, a second check measures how consistently those patterns recur. The stronger reading supplies the whole-paper score.</p>
         <p>Whole-paper and passage results can disagree, especially with a mixture of original and generated sections. Inspect individual passages before drawing conclusions.</p>
         <p>For long introductions and body text with a draft signal, the checker averages wording features across sentence groups. A separate check looks for wording shared by generated and rewritten drafts.</p>
@@ -456,9 +528,11 @@ export default function ResearchPanel({ editor, template, project }: { project:s
         <p>Uncertain scores count as unflagged. AI-revised passages include edits and paraphrases. The recent publications were labeled human, but their actual AI use is unknown.</p>
         <p><strong>What we missed.</strong> The checker missed {count(benchmark.labels.Generated.notFlagged)} AI passages, especially older GPT-3 abstracts. It falsely flagged {count(benchmark.labels.Human.high)} human passages. Human introductions had the highest false-positive rate ({benchmark.sections['Human/introduction'].highPct}%).</p>
         <p><strong>Stricter flags</strong> cut human false positives to {benchmark.labels.Human.strictPct}% but caught only {benchmark.labels.Generated.strictPct}% of AI passages.</p>
-        <p><strong>What we’re improving.</strong> We’re working on heavily rewritten AI drafts and reducing false flags on human introductions. In a separate test, the checker missed all three new full-paper rewrites.</p>
+        <p><strong>What we’re improving.</strong> We’re working on heavily rewritten AI drafts and reducing false flags on human introductions. An experimental check across section breaks caught one of three previously missed full-paper rewrites in development.</p>
         <p>Use flags to guide review. A score cannot establish authorship.</p>
       </details>
+      </div>
+      </div>
     </section>
   );
 }

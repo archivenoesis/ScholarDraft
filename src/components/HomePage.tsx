@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import logo from '../scholardraft.svg';
-import { Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Pin, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ScanText, UploadCloud, Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Pin, Search, Trash2 } from 'lucide-react';
 import type { SavedPaperEntry } from '../utils/localLibrary';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
+
+const ResearchPanel = React.lazy(()=>import('./ResearchPanel'));
 
 interface HomePageProps {
   savedPapers: SavedPaperEntry[];
@@ -19,6 +21,8 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
 const pinKey = 'scholardraft_pinned_projects_v1';
 
 export function HomePage(props: HomePageProps) {
+  const [checker,setChecker]=useState<true|File>();
+  const [dragging,setDragging]=useState(false);
   const [query, setQuery] = useState('');
   const [menu, setMenu] = useState<string | null>(null);
   const [pins, setPins] = useState<string[]>(() => {
@@ -39,17 +43,23 @@ export function HomePage(props: HomePageProps) {
 
   return (
     <main className="h-screen overflow-y-auto bg-slate-50 text-slate-900"
+      onDragOver={e=>e.preventDefault()} onDrop={e=>e.preventDefault()}
       onClick={() => setMenu(null)} onKeyDown={e => { if (e.key === 'Escape') setMenu(null); }}>
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-3">
           <img src={logo} alt="" width={36} height={36} />
           <span className="font-display text-lg font-bold tracking-tight">ScholarDraft</span>
-          <span className="border-l border-slate-200 pl-3 text-sm text-slate-500">Home</span>
+          <span className="border-l border-slate-200 pl-3 text-sm text-slate-500">{checker?'AI Check':'Home'}</span>
+          {checker&&<button className="ml-auto flex items-center gap-2 text-sm font-medium text-blue-900 hover:underline" onClick={()=>setChecker(undefined)}>
+            <ArrowLeft size={16}/> Back to projects
+          </button>}
         </div>
       </header>
-      <div className="max-w-5xl mx-auto px-6 pt-10 sm:pt-16 pb-40">
+      {checker?<React.Suspense fallback={<p role="status" className="p-10 text-center">Opening AI Check…</p>}>
+        <ResearchPanel home initialFile={checker===true?undefined:checker}/>
+      </React.Suspense>:<div className="max-w-5xl mx-auto px-6 pt-10 sm:pt-16 pb-40">
         <h1 className="font-display text-3xl font-semibold tracking-tight">Your projects</h1>
-        <div className="flex flex-wrap gap-3 mt-6 mb-12 text-sm font-medium">
+        <div className="flex flex-wrap gap-3 mt-6 mb-7 text-sm font-medium">
           <button onClick={props.onStartNewPaper} className="flex gap-2 items-center rounded-lg px-5 py-3 bg-blue-900 text-white hover:bg-blue-800 shadow-sm">
             <FilePlus2 size={18}/> New Project
           </button>
@@ -60,6 +70,16 @@ export function HomePage(props: HomePageProps) {
             <FileCode2 size={17}/> Import LaTeX
           </button>
         </div>
+        <button type="button" aria-label="AI Check" onClick={()=>setChecker(true)}
+          onDragOver={e=>{e.preventDefault();setDragging(true);}}
+          onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDragging(false);}}
+          onDrop={e=>{e.preventDefault();setDragging(false);if(e.dataTransfer.files.length)setChecker(e.dataTransfer.files[0]);}}
+          className={'mb-10 w-full rounded-xl border px-5 py-4 text-left flex items-center gap-4 transition-colors '+(dragging?'bg-blue-100 border-blue-700':'border-blue-200 bg-blue-50 hover:bg-blue-100')}>
+          <span className="rounded-lg bg-blue-950 text-white p-3">{dragging?<UploadCloud/>:<ScanText/>}</span>
+          <span className="flex-1"><strong className="block text-blue-950">AI Check</strong>
+            <span className="text-sm text-slate-600">Drop a PDF here or open the checker to choose a file.</span></span>
+          <ArrowRight size={20} className="text-blue-900"/>
+        </button>
         <section aria-label="Recent Projects">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h2 className="flex items-center gap-2 font-semibold"><Clock3 size={17} className="text-slate-500"/> Recent Projects</h2>
@@ -115,7 +135,7 @@ export function HomePage(props: HomePageProps) {
             })}
           </div>
         </section>
-      </div>
+      </div>}
     </main>
   );
 }
