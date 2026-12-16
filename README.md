@@ -29,7 +29,7 @@ Open **AI Check** in the editor's right sidebar. Models are optional. Choose a m
 
 | Mode | Installation | Use |
 | --- | --- | --- |
-| Standard | **Download model** or import [English v2](https://github.com/archivenoesis/ScholarDraft/releases/download/engine-1c52427cb950/english-v2.sdmodel) (1.34 MB) | Fast default with wording effects |
+| Standard | **Download model** or import [English v2](https://github.com/archivenoesis/ScholarDraft/releases/download/engine-30305ede004e/english-v2.sdmodel) (1.34 MB) | Fast default with wording effects |
 | Deep | **Download Deep** or **Import Deep ZIP** with the [separate model release](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) (101.3 MB) | Deep 1.2 checks passages and wording, with separate checks for conclusions and body text. Existing 1.0.0 packages work unchanged. |
 | Hybrid | Install both | Compare both scores, their average and section agreement |
 

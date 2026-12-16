@@ -2,7 +2,7 @@ ScholarDraft AI Check
 
 Enhanced draft comparisons
 The bundled quantized classifiers were derived from the following sources.
-Scientific weights and paired examples from VoightKampffLabs v6 (CC BY 4.0)
+Scientific and sentence comparison weights use examples from VoightKampffLabs v6 (CC BY 4.0)
 https://huggingface.co/datasets/VoightKampffLabs/slop-detect-dataset-v6
 https://creativecommons.org/licenses/by/4.0/
 

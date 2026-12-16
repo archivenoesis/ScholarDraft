@@ -1,6 +1,12 @@
 import {execFileSync} from 'node:child_process';
 const files=execFileSync('git',['ls-files','-z'],{encoding:'utf8'}).split('\0');
-const blocked=/^(?:models\/|coverage\/|output\/|release\/|dist(?:-pages)?\/|scripts\/research\/(?!(?:mirror|package-deep)\.mjs$)|HANDOFF\.md|src\/research\/(?:offline\.mjs|(?:scoring|metrics|resilience|enhancedReading|review|rewriteProfile|paperContext|documentFeatures)\.ts|contrast\.mjs|.*(?:calibration|comparison|resilience)\.json))|\.(?:onnx|sdmodel|wasm|safetensors|parquet|jsonl|bundle)$/i;
-const bad=files.filter(f=>blocked.test(f));
+// Explicitly allow editor integration files so newly added engine modules and
+// classifier tables cannot slip through just because they have new names.
+const editorFiles=new Set([
+  'deep-manifest.json','deep.ts','history.ts','inference.worker.ts','install.ts',
+  'neural.ts','offline.d.mts','pdf.ts','pdfText.ts','reportPdf.ts','sections.ts',
+].map(name=>'src/research/'+name));
+const blocked=/^(?:models\/|coverage\/|output\/|release\/|dist(?:-pages)?\/|scripts\/research\/(?!(?:mirror|package-deep)\.mjs$)|HANDOFF\.md|(?:compile|runtime|feature-key)\.mjs$|core\.c$|entry\.ts$)|\.(?:onnx|sdmodel|wasm|safetensors|parquet|jsonl|bundle)$/i;
+const bad=files.filter(f=>blocked.test(f)||(/^src\/research\//i.test(f)&&!editorFiles.has(f)));
 if(bad.length)throw Error('Remove private or generated files from Git: '+bad.join(', '));
 console.log('Public source boundary checked.');
