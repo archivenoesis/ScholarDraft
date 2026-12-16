@@ -1,0 +1,46 @@
+// Public interface of the separately installed, hash-pinned offline module.
+import type {NeuralResult} from './neural';
+export type Kind='abstract'|'introduction'|'body'|'conclusion';
+export type Signal='higher'|'uncertain'|'lower';
+export type Mode='standard'|'deep'|'hybrid';
+export interface Model {readonly format:'scholardraft-ensemble-v1'|'scholardraft-ensemble-v2'}
+export type PaperContext={withoutSection?:number;spanMatch?:boolean};
+type Part={kind:Kind;text:string};
+type Match='direct'|'edited'|'rewritten'|'ambiguous';
+type Comparison={match:Match|null;support:boolean;family?:string};
+type Effect={phrase:string;delta:number};
+type Extra={name:string;points:number;prior:number;conflict?:boolean;span?:{start:number;end:number}};
+export interface Measurement {
+  words:number;value:number;signal:Signal;parts:number;comparison:Comparison;
+  enhanced:boolean;standard?:number;deep?:number;extra?:Extra;
+  pattern?:number;supplemental?:boolean;agreement?:number;beforeAgreement?:number;
+  baseStandard?:number;baseDeep?:number;neuralMargin?:number;neuralWeight?:number;
+  influences:Effect[];deepInfluences:Effect[];windows:number;
+  support?:{kind:Kind;share:number;joint:number;wording:number};
+  evidence:{text:string;points:number;delta:number|null}[];
+  style:{sentences:number;metrics:[string,number|null,string][];phrases:[string,number][]};
+}
+export interface DocumentScore {
+  score:number;standard?:number;deep?:number;whole:number;recurring?:number;
+  enhancedPaper?:Extra;sections:number;matches:number;
+}
+export const MIN_WORDS:number,paperShare:number,deepVersion:string,comparisonVersion:string;
+export const patterns:Record<Match|'combined',string>;
+export function decodeStandard(bytes:Uint8Array):Model;
+export function tokenCount(text:string):number;
+export function skippedReason(text:string):string;
+export function eligibleProse(text:string):{tokens:string[]}|null;
+export function groupableWords(text:string):number;
+export function displayScore(value:number):string;
+export function signalFor(value:number):Signal;
+export function patternOf(row:Measurement):Match|'combined'|null;
+export function reviewBand(raw:Signal,comparison:Comparison,strict:boolean,before?:number,enhanced?:number):Signal;
+export function reviewInContext(row:PaperContext,paper?:DocumentScore):boolean;
+export function measure(text:string,kind:Kind,model?:Model,neural?:NeuralResult,enhanced?:boolean):Measurement|null;
+export function scoreDocument(parts:Part[],rows:Measurement[]):DocumentScore|undefined;
+export function explainPaper(paper:DocumentScore,units:Part[],findings:(PaperContext & {result:Measurement|null})[],paragraphs:boolean,signal:AbortSignal):Promise<void>;
+export function summarize(rows:Measurement[],words:number,paper?:DocumentScore):{
+  score:number;passageMean:number;standard:number;deep:number;words:number;flagged:number;
+  uncertain:number;directShare:number;rewrittenShare:number;combinedShare:number;
+  coverage:number;flaggedShare:number;agreement:number;
+};

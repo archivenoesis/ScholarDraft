@@ -2,7 +2,7 @@ import {Extension, type Editor} from '@tiptap/core';
 import {Plugin,PluginKey} from '@tiptap/pm/state';
 import {Decoration,DecorationSet} from '@tiptap/pm/view';
 import type {Section} from '../research/sections';
-import type {Signal} from '../research/scoring';
+import type {Signal} from '../research/offline.mjs';
 
 const marks = new PluginKey<DecorationSet>('researchHighlights');
 export const ResearchHighlights=Extension.create({

@@ -1,4 +1,4 @@
-import {reviewInContext, type PaperContext} from '../research/paperContext';
+import {reviewInContext, type PaperContext} from '../research/offline.mjs';
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
 import {ArrowUpRight, Download, FileDown, Highlighter} from 'lucide-react';
@@ -6,12 +6,12 @@ import {unparse} from 'papaparse';
 import spec from '../research/deep-manifest.json';
 import type {Section} from '../research/sections';
 import type {PdfExclusions} from '../research/pdfText';
-import {deepVersion,displayScore,patternOf,signalFor,summarize, type Mode, type Measurement} from '../research/metrics';
+import {deepVersion,displayScore,patternOf,signalFor,summarize, type Mode, type Measurement} from '../research/offline.mjs';
 import {markSections} from '../extensions/ResearchHighlights';
-import {patterns,reviewBand} from '../research/review';
+import {patterns,reviewBand} from '../research/offline.mjs';
 import {saveCheckReport} from '../research/reportPdf';
-import {version as comparisonVersion} from '../research/review-calibration.json';
-import {paperShare,type DocumentScore} from '../research/documentFeatures';
+import {comparisonVersion} from '../research/offline.mjs';
+import {paperShare,type DocumentScore} from '../research/offline.mjs';
 
 export type Finding = Omit<Section,'text'> & PaperContext & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string};
 export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};

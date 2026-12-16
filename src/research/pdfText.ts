@@ -1,5 +1,5 @@
 import type {Section} from './sections';
-import {tokenCount} from './scoring';
+import {tokenCount} from './offline.mjs';
 
 export type PdfLine = {text:string;x:number;y:number;size:number;end?:number};
 export type PdfExclusions = Record<'tables'|'figures'|'equations'|'keywords'|'subheadings',number>;

@@ -1,5 +1,7 @@
 # ScholarDraft
 
+For a source build, run `npm run engine:install` after installing dependencies. See [offline setup and verification](docs/research/overview.md).
+
 WYSIWYG academic research paper editor for **Windows, macOS, Linux**, and the web—supporting IEEE Two-Column, IMRaD, APA 7th, and Systematic Literature Review templates, KaTeX math, live references, `.docx` export, and direct device filesystem storage.
 
 ---
@@ -27,7 +29,7 @@ Open **AI Check** in the editor's right sidebar. Models are optional. Choose a m
 
 | Mode | Installation | Use |
 | --- | --- | --- |
-| Standard | **Download model** or import [English v2](models/research-en-v2.json) (2.58 MB) | Fast default with wording effects |
+| Standard | **Download model** or import [English v2](https://github.com/archivenoesis/ScholarDraft/releases/download/engine-1c52427cb950/english-v2.sdmodel) (1.34 MB) | Fast default with wording effects |
 | Deep | **Download Deep** or **Import Deep ZIP** with the [separate model release](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) (101.3 MB) | Deep 1.2 checks passages and wording, with separate checks for conclusions and body text. Existing 1.0.0 packages work unchanged. |
 | Hybrid | Install both | Compare both scores, their average and section agreement |
 
@@ -37,15 +39,15 @@ Inside a project, **AI Check** reviews the current paper. Open **Check one secti
 
 For another document, return to **Home**. Drop a PDF onto **AI Check** or open it and click **Choose PDF**. The checker reads selectable text locally and keeps its own history separate from projects. Review **Preview extracted text** for column order and spacing, then choose **Check PDF**. Scanned pages need OCR first. **Remove PDF** clears the current input. Completed checks can retain PDF text and excerpts in **Check history** on this device. Remove saved reports there to clear them. History stays out of exported project files. Switch between **Sections** and **Paragraphs** for any source. Adjacent short paragraphs in the same section can share one score to reach 80 English words.
 
-Choose **Export detailed PDF** after a check to save a searchable report. Reports include every passage, skipped items, model scores and writing measurements. **Include headings and excerpts in PDF** adds manuscript text and wording examples. It starts off. The CSV always excludes manuscript text. See [how often each mode flags generated and human writing](docs/research/accuracy.md).
+Choose **Export detailed PDF** after a check to save a searchable report. Reports include every passage, skipped items, model scores and writing measurements. **Include headings and excerpts in PDF** adds manuscript text and wording examples. It starts off. The CSV always excludes manuscript text. See [how often each mode flags generated and human writing](docs/research/overview.md).
 
-Experimental comparisons show similarities to generated drafts, AI-polished human writing and rewritten AI text. When both draft checks support a match, their joint score can raise the result. The checks use the same words and can make the same mistake. Turn on **Stricter flags** to mark high results uncertain when support is weak or when only the joint check lifted them to 75. The numbers stay the same. See [detection rates and human false alarms](docs/research/agreement.md). These signals cannot recover a passage’s editing history.
+Experimental comparisons show similarities to generated drafts, AI-polished human writing and rewritten AI text. When both draft checks support a match, their joint score can raise the result. The checks use the same words and can make the same mistake. Turn on **Stricter flags** to mark high results uncertain when support is weak or when only the joint check lifted them to 75. The numbers stay the same. See [detection rates and human false alarms](docs/research/overview.md). These signals cannot recover a passage’s editing history.
 
-Open **Benchmark** at the bottom of AI Check for the [45,943-passage evaluation](docs/research/current-benchmark.md). With **Enhanced draft check** on, Standard flagged 59.66% of generated passages and 1.92% of human passages. Heavy rewrites and human introductions remain challenging.
+Open **Benchmark** at the bottom of AI Check for the [45,943-passage evaluation](docs/research/overview.md). With **Enhanced draft check** on, Standard flagged 59.66% of generated passages and 1.92% of human passages. Heavy rewrites and human introductions remain challenging.
 
-For papers and PDFs with at least three distinct eligible sections, the overall score now combines a **whole-paper check** (75%) with the word-weighted passage average (25%). For 1,000–20,000 checked words an enhanced comparison can raise the combined score. Each section shows its standalone score alongside the overall paper score. When only the paper is flagged, the sidebar and PDF say so. **Review paper match** filters the list to passages that overlap a sustained match or whose removal brings the score below 75, when this information is available. [How paper context works](docs/research/paper-context.md). Individual passage flags stay separate. Selections, short papers, papers with duplicate sections and checks that use the older Standard v1 model keep the passage average. See [whole-paper results, false alarms and limitations](docs/research/documents.md).
+For papers and PDFs with at least three distinct eligible sections, the overall score now combines a **whole-paper check** (75%) with the word-weighted passage average (25%). For 1,000–20,000 checked words an enhanced comparison can raise the combined score. Each section shows its standalone score alongside the overall paper score. When only the paper is flagged, the sidebar and PDF say so. **Review paper match** filters the list to passages that overlap a sustained match or whose removal brings the score below 75, when this information is available. [How paper context works](docs/research/overview.md). Individual passage flags stay separate. Selections, short papers, papers with duplicate sections and checks that use the older Standard v1 model keep the passage average. See [whole-paper results, false alarms and limitations](docs/research/overview.md).
 
-This experimental English checker runs locally on demand. Its 0–100 score measures similarity to generated examples. Human writing can trigger high scores, and generated writing can go undetected. See [mode comparison and offline setup](docs/research/deep.md) and [Standard results with original article links](docs/research/comparison.md). AI Check is available starting with ScholarDraft 1.4.0.
+This experimental English checker runs locally on demand. Its 0–100 score measures similarity to generated examples. Human writing can trigger high scores, and generated writing can go undetected. See [mode comparison and offline setup](docs/research/overview.md) and [Standard results with original article links](docs/research/overview.md). AI Check is available starting with ScholarDraft 1.4.0.
 
 ## Charts, tables and fonts
 

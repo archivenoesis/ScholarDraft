@@ -1,6 +1,6 @@
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
-import { eligibleProse, groupableWords, MIN_WORDS, type Kind } from './scoring';
+import { eligibleProse, groupableWords, MIN_WORDS, type Kind } from './offline.mjs';
 
 export interface Section {
   title: string;

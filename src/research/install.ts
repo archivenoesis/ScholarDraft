@@ -1,18 +1,21 @@
-import type { Model } from './scoring';
+import {decodeStandard,type Model} from './offline.mjs';
+import manifest from '../../engine.json' with {type:'json'};
 
-export const MODEL_FILE = 'research-en-v2.json';
-export const MODEL_BYTES = 2580859;
-export const MODEL_HASH = 'd27a6772b9cf63a0bc2e08bbccb90a011c0a5261298804eb4cdc26df716bdb6f';
+export const {name:MODEL_FILE,bytes:MODEL_BYTES,sha256:MODEL_HASH}=manifest.standard;
+const legacyHash='d27a6772b9cf63a0bc2e08bbccb90a011c0a5261298804eb4cdc26df716bdb6f';
+const legacyFile='research-en-v2.json';
 const invalid = 'This file does not match the verified English v2 model. Choose ' + MODEL_FILE + '.';
 const previousFile = 'research-en-v1.json';
 
 export async function verifyModel(bytes: ArrayBuffer, allowPrevious = false): Promise<Model> {
   const previous = allowPrevious && bytes.byteLength === 2017321;
-  if (!previous && bytes.byteLength !== MODEL_BYTES) throw Error(invalid);
-  const hash = previous ? '4ed47701caf902d9fc33aa068203f3d9f816062cb3b590c52aa33e2728bde490' : MODEL_HASH;
+  const legacy=bytes.byteLength===2580859;
+  if (!previous && !legacy && bytes.byteLength !== MODEL_BYTES) throw Error(invalid);
+  const hash = previous ? '4ed47701caf902d9fc33aa068203f3d9f816062cb3b590c52aa33e2728bde490' : legacy ? legacyHash : MODEL_HASH;
   if (!globalThis.crypto?.subtle) throw Error('Use localhost, HTTPS or the desktop app to verify model files.');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== hash) throw Error(invalid);
+  if(!previous&&!legacy)return decodeStandard(new Uint8Array(bytes));
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
@@ -20,7 +23,7 @@ export async function verifyModel(bytes: ArrayBuffer, allowPrevious = false): Pr
 // current URL, cookies or any user input in the request.
 export async function getModelBytes(file: File | undefined, signal: AbortSignal) {
   if (file) {
-    if (file.size !== MODEL_BYTES) throw Error(invalid);
+    if (file.size !== MODEL_BYTES && file.size !== 2580859) throw Error(invalid);
     return file.arrayBuffer();
   }
   const url = location.protocol === 'file:'
@@ -58,10 +61,11 @@ export function modelStorage(action: 'read' | 'remove' | ArrayBuffer): Promise<A
         const store = tx.objectStore('models');
         // Replace the previous version only after the user installs a verified
         // upgrade. Remove both versions when the user chooses to uninstall.
+        const legacy = action === 'read' ? store.get(legacyFile) : store.delete(legacyFile);
         const previous = action === 'read' ? store.get(previousFile) : store.delete(previousFile);
         const request = action === 'read' ? store.get(MODEL_FILE)
           : action === 'remove' ? store.delete(MODEL_FILE) : store.put(action, MODEL_FILE);
-        tx.oncomplete = () => resolve(action === 'read' ? request.result ?? previous.result : undefined);
+        tx.oncomplete = () => resolve(action === 'read' ? request.result ?? legacy.result ?? previous.result : undefined);
         tx.onabort = () => reject(tx.error);
       } catch (error) {
         reject(error);

@@ -16,8 +16,8 @@ https://creativecommons.org/licenses/by-sa/4.0/
 General comparison training also used Tamarillo AI Text Forensics 2026 and DetectRL.
 https://huggingface.co/datasets/Tamarillo/ai-text-forensics-2026
 https://github.com/NLP2CT/DetectRL
-Training, changes and further credits
-https://github.com/archivenoesis/ScholarDraft/blob/v1.5.3/docs/research/resilience.md
+Further credits
+https://github.com/archivenoesis/ScholarDraft/blob/main/docs/research/overview.md
 
 pdfmake - Local PDF report generation
 https://github.com/bpampuch/pdfmake

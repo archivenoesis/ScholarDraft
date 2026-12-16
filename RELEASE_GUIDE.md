@@ -8,6 +8,8 @@ Use Node.js 22.13+ or 24 with npm and Chrome. Run the following from the project
 
 ```sh
 npm ci --legacy-peer-deps
+npm run check:public
+npm run engine:install
 npm run lint
 npm run test:platforms
 npm run test:research
@@ -42,7 +44,7 @@ Review the current branch and outstanding changes. The following commands assume
 
 ```sh
 git status --short --branch
-git add -- .gitattributes .github README.md RELEASE_GUIDE.md electron-builder.yml electron package.json package-lock.json models public/ai-check-notices.txt docs/research scripts/research scripts/test-research.mjs scripts/test-review.mjs scripts/test-deep.mjs scripts/check-report.mjs scripts/test-release.mjs scripts/test-platforms.mjs scripts/publish-platform.mjs scripts/test-authoring.mjs scripts/test-pagination.mjs scripts/test-table-flow.mjs src tsconfig.json vite.config.ts
+git add -- .gitattributes .github README.md RELEASE_GUIDE.md electron-builder.yml electron package.json package-lock.json engine.json scripts/install-engine.mjs scripts/check-public.mjs public/ai-check-notices.txt docs/research scripts/research scripts/test-research.mjs scripts/test-review.mjs scripts/test-deep.mjs scripts/check-report.mjs scripts/test-release.mjs scripts/test-platforms.mjs scripts/publish-platform.mjs scripts/test-authoring.mjs scripts/test-pagination.mjs scripts/test-table-flow.mjs src tsconfig.json vite.config.ts
 git diff --cached --stat
 git diff --cached --check
 ```

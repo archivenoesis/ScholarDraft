@@ -43,6 +43,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --no-audit --no-fund --legacy-peer-deps
+      - run: npm run check:public
+      - run: npm run engine:install
       - run: npm run test:platforms
       - run: npm run build:electron
       - run: npm run test:release -- --desktop

@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import { createHash } from 'node:crypto';
+import engine from './engine.json' with {type:'json'};
 import spec from './src/research/deep-manifest.json' with {type:'json'};
 import { downloadModel } from './electron/deep-model.cjs';
 
@@ -55,7 +56,7 @@ export default defineConfig(({ mode }) => {
           for (const file of Object.keys(bundle)) {
             if (/^assets\/ort-wasm-simd-threaded-[\w-]+\.wasm$/.test(file)) delete bundle[file];
           }
-          const fileName = 'models/research-en-v2.json';
+          const fileName = 'models/'+engine.standard.name;
           if (mode !== 'desktop' && fs.existsSync(fileName)) {
             this.emitFile({ type: 'asset', fileName, source: fs.readFileSync(fileName) });
           }

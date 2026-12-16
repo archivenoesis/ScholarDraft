@@ -1,8 +1,2 @@
-models/*.json -text
-src/research/deep-calibration.json -text
-src/research/prose-calibration.json -text
-src/research/review-calibration.json -text
-src/research/draft-comparison.json -text
-src/research/document-calibration.json -text
 docs/research/*.json text eol=lf
 docs/research/*.md text eol=lf

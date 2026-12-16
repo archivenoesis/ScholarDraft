@@ -10,3 +10,10 @@ coverage/
 *.log
 .env*
 !.env.example
+/models/
+/src/research/offline.mjs*
+/HANDOFF.md
+*.sdmodel
+*.bundle
+*.onnx
+*.safetensors

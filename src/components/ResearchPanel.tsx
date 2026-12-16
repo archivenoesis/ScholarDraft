@@ -1,5 +1,5 @@
-import {explainPaper} from '../research/paperContext';
-import { summarize, displayScore } from '../research/metrics';
+import {explainPaper} from '../research/offline.mjs';
+import { summarize, displayScore } from '../research/offline.mjs';
 import { reviewHistory } from '../research/history';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
@@ -7,16 +7,15 @@ import { TextSelection } from '@tiptap/pm/state';
 import { Download, CloudUpload, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
 import type { TemplateId } from '../types/paper';
 import { getModelBytes, modelStorage, verifyModel, MODEL_BYTES, MODEL_FILE } from '../research/install';
-import { MIN_WORDS, featuresFor, tokenCount, skippedReason, type Model } from '../research/scoring';
+import { MIN_WORDS, eligibleProse, tokenCount, skippedReason, type Model } from '../research/offline.mjs';
 import { reviewUnits, sectionsOf } from '../research/sections';
-import {paperShare,scoreDocument} from '../research/documentFeatures';
-import documentModel from '../research/document-calibration.json';
+import {paperShare,scoreDocument} from '../research/offline.mjs';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
 import benchmark from '../../docs/research/current-benchmark.json';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
 import spec from '../research/deep-manifest.json';
-import { deepVersion, measure, type Mode } from '../research/metrics';
+import { deepVersion, measure, type Mode } from '../research/offline.mjs';
 import { ResearchResults, type Review, type Finding } from './ResearchResults';
 const benchmarkRows = [
   ['AI-generated', benchmark.labels.Generated],
@@ -263,8 +262,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       const {units:sections,parts}=reviewUnits(source,paragraphs,groupShort);
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
-        const sample=featuresFor(text);
-        const wordCount=sample?.words??tokenCount(text);
+        const sample=eligibleProse(text);
+        const wordCount=sample?.tokens.length??tokenCount(text);
         words+=wordCount;
         if(!sample){
           findings.push({...section,result:null,reason:skippedReason(text),skippedWords:wordCount});
@@ -289,10 +288,10 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       }
       signal.throwIfAborted();
       const paper=index!=null||selected||(previous&&mode!=='deep')?undefined:
-        scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]),documentModel);
+        scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]));
       if(paper?.enhancedPaper&&paper.score>=75){
         setBusy('Comparing sections with the full paper…');
-        await explainPaper(paper,sections,findings,paragraphs,documentModel,signal);
+        await explainPaper(paper,sections,findings,paragraphs,signal);
       }
       if(id===scan.current&&!signal.aborted){
         const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
@@ -459,7 +458,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           <button type="button" className={previous?secondary:primary} onClick={()=>install()}>
             <Download size={14}/>{previous?'Update to English v2':'Download model'} · {(MODEL_BYTES/1000000).toFixed(2)} MB
           </button>
-          <input hidden type="file" accept=".json" ref={file} aria-label="Local model file" onChange={e=>{
+          <input hidden type="file" accept=".sdmodel,.json" ref={file} aria-label="Local model file" onChange={e=>{
             const selected=e.target.files?.[0];e.target.value='';if(selected)void install(selected);
           }}/>
           <button type="button" className={secondary} onClick={()=>file.current?.click()}><FileUp size={14}/>Import model file</button>

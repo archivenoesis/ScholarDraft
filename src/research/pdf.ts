@@ -1,7 +1,7 @@
 import {getDocument, PDFWorker} from 'pdfjs-dist/legacy/build/pdf.mjs';
 import PdfWorker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&inline';
 import {emptyExclusions,linesOf,pdfSections,type PdfInput,type PdfLine} from './pdfText';
-import {tokenCount} from './scoring';
+import {tokenCount} from './offline.mjs';
 
 class PdfProblem extends Error {}
 
