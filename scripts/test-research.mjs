@@ -3,7 +3,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { Schema } from '@tiptap/pm/model';
 import { chromium } from 'playwright-core';
-import { createServer } from 'vite';
+import { once } from 'node:events';
+import express from 'express';
 import { MODEL_FILE, verifyModel } from '../src/research/install.ts';
 import { sectionsOf, paragraphsOf } from '../src/research/sections.ts';
 const path = 'models/' + MODEL_FILE;
@@ -72,9 +73,11 @@ test('section extraction respects hidden fields, subsections, ranges and non-pro
 });
 
 test('AI Check is optional and local on all five templates', async t => {
-  const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } });
-  t.after(() => server.close());
-  await server.listen();
+  const app=express();
+  app.use(express.static('dist-desktop'));
+  const server=app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close();});
   const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'chrome' });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1480, height: 900 } });
@@ -88,25 +91,17 @@ test('AI Check is optional and local on all five templates', async t => {
   const panel = page.getByRole('region', { name: 'Research AI Check' });
   const downloads = () => requests.filter(r => r.url().includes(MODEL_FILE));
   const open = async template => {
-    await page.goto(server.resolvedUrls.local[0] + '?template=' + template);
+    await page.goto('http://127.0.0.1:'+server.address().port+'/' + '?template=' + template);
     await editor.waitFor({timeout:60000});
     await button('AI Check').click();
     await panel.waitFor();
   };
   const setDoc = async doc => editor.evaluate((el, d) => { el.editor.commands.setContent(d); }, doc);
   const json = () => editor.evaluate(el => el.editor.getJSON());
-  const importFile = panel.getByLabel('Local model file');
   await open('ieee');
-  await button('Import model file').waitFor();
-  assert.equal(downloads().length, 0);
-  await importFile.setInputFiles({ name: 'invalid.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
-  await panel.getByRole('alert').waitFor();
-  assert.equal(downloads().length, 0);
-  await panel.getByRole('button', { name: /^Download model/ }).click();
   await button('Check paper').waitFor();
-  assert.equal(downloads().length, 1);
-  assert.equal(downloads()[0].headers().referer, undefined);
-  assert.equal(downloads()[0].method(), 'GET');
+  assert.equal(await panel.getByLabel('Local model file').count(),0);
+  assert.equal(downloads().length,0);
   await editor.evaluate((el,words)=>el.editor.commands.setContent(
     '<h2>I. Introduction</h2><p>Our contributions follow.</p><ol>'+('<li><p>'+words+'</p></li>').repeat(4)+
     '</ol><h3>A. Design</h3><p>'+words.repeat(4)+'</p><h2>II. Methods</h2><p>Other text.</p>'),
@@ -146,7 +141,7 @@ test('AI Check is optional and local on all five templates', async t => {
     assert.deepEqual(requests.slice(last).filter(r => ['xhr','fetch','websocket','ping'].includes(r.resourceType())).map(r => r.url()), []);
     await page.context().setOffline(false);
   }
-  assert.equal(downloads().length, 1);
+  assert.equal(downloads().length, 0);
   await setDoc(documentOf(p(prose),p('unselected')));
   await panel.getByText(/Text changed/).waitFor();
   const history = panel.locator('details').filter({has:page.getByText(/^Check history/)});
@@ -168,14 +163,8 @@ test('AI Check is optional and local on all five templates', async t => {
   await panel.getByRole('row').filter({hasText:'Human-written'}).getByText('1.92%').waitFor();
   await panel.getByText(/missed 5,061 AI passages/).waitFor();
   await panel.getByText(/heavily rewritten AI drafts/).waitFor();
-  await button('Remove model').click();
-  await button('Import model file').waitFor();
-  await open('blank');
-  await button('Import model file').waitFor();
-  await importFile.setInputFiles(path);
-  await button('Check paper').waitFor();
   await open('blank');
   await panel.getByText('English v2 · On device').waitFor();
-  assert.equal(downloads().length, 1);
+  assert.equal(downloads().length, 0);
   assert.deepEqual(errors, []);
 });

@@ -1,79 +1,56 @@
-# Releasing ScholarDraft 1.6.0
+# Publishing ScholarDraft Desktop
 
-The app version is `1.6.0` and the Git tag is `v1.6.0`. Read the [release notes](.github/releases/v1.6.0.md) before tagging.
+The browser and desktop releases are separate. A push to main deploys the website and browser editor. AI Check is built only for desktop. An app version tag starts native installer jobs. The public repository tracks the two input checksums in `engine.json` and the checksum of the integrated desktop build in `desktop-build.json`. Neither file supplies a model.
 
-## Check the build
+## Browser only
 
-Use Node.js 22.13+ or 24 with npm and Chrome. Run the following from the project root. The mirror command downloads the verified 101.3 MB ZIP used by the offline Deep test. If that file is already in `release/models/`, you can skip the download.
+From the editor directory, use Node 24 and npm. For a clean checkout run `npm ci --legacy-peer-deps`. These commands work without the private engine.
 
-```sh
-npm ci --legacy-peer-deps
-npm run check:public
-npm run engine:install
-npm run lint
-npm run test:platforms
-npm run test:research
-npm run research:mirror
-npm run build:electron
-npm run test:release -- --desktop
+```powershell
+npm run build
+npm run test:web
 npm run build:pages
 npx vite build --base=./ --outDir dist-pages/editor
 npm run test:release -- --pages
-npm run build
-npm run test:review
-npm run test:deep
-npm run test:writing
-npm run test:projects
-npm run test:authoring
-npm run test:pagination
-npm run test:table-flow
-npm run test:typing
-npm run test:references
 ```
 
-The final web build keeps `dist/` available to VS Code Live Server. To test the Windows installer locally, run `npm run desktop:win`. If a sync client locks the packaging directory, run the following in PowerShell to use a fresh temporary folder. Both commands keep publishing disabled.
+Review the changes and push to main. Check the Pages deployment and open the [web editor](https://archivenoesis.github.io/ScholarDraft/editor/). AI Check should direct users to Desktop. Never deploy the repository root or any desktop output to a static web host.
+
+## Prepare an official desktop update
+
+1. Work on a trusted checkout. Pick a new unused app version. Run `npm version minor --no-git-tag-version` for a feature release or `npm version patch --no-git-tag-version` for a fix. The command updates the package and lockfile. Write release notes in `.github/releases/vX.Y.Z.md` and update the three manual workflow defaults.
+2. Obtain the verified private desktop build. For an editor-only update, reuse the same approved pair and the current engine.json. For a new engine, first test it in the private development project. Copy only its checksum manifest into the editor's engine.json. The maintainer's private guide covers compilation and testing.
+3. Set the local path in PowerShell and run the following in the editor directory. The installer verifies hashes and places the two distribution inputs in ignored paths. The Standard model is included in the application. Deep and Hybrid continue to use the optional [Deep package](docs/research/model-release.md).
 
 ```powershell
-$output = Join-Path $env:TEMP ("ScholarDraft-" + [guid]::NewGuid())
-npm run desktop:win -- "--config.directories.output=$output"
+$env:SCHOLARDRAFT_ENGINE_DIR = 'C:\path\to\verified\build'
+npm run engine:install
+npm run lint
+npm run desktop:prepare
+npm run test:research
+npm run test:review
+npm run test:platforms
+node scripts/desktop-bundle.mjs verify
 ```
 
-## Publish the app
+For the offline neural suite, place the verified Deep ZIP in `release/models` and run `npm run test:deep`. Test the desktop interface with `npm run desktop:dev`. Run the browser checks as well. Verify that nothing private is staged with `git diff --cached --stat` and `npm run check:public`.
 
-Review the current branch and outstanding changes. The following commands assume the release is on `main` and all changes in the named paths belong to this release. Exclude unrelated changes. Keep generated folders, local datasets, build logs and the model ZIP out of Git.
+4. Review and commit the source changes, release notes, version files and both checksum manifests. Never add a model, deployment archive, source map or generated code to Git. Push main. The working tree must be clean. The tested archive must still be in the ignored build directory. If the app source changes, prepare and test it again.
+5. With GitHub CLI signed in to a maintainer account or a write-authorized GH_TOKEN, stage the complete desktop renderer. Use the same computer as the preparation step. The script writes a temporary unpublished packaging draft in the editor repository, then downloads and verifies it. The draft is visible to repository writers. **Never publish that draft.** No standalone AI package is required.
 
-```sh
-git status --short --branch
-git add -- .gitattributes .github README.md RELEASE_GUIDE.md electron-builder.yml electron package.json package-lock.json engine.json scripts/install-engine.mjs scripts/check-public.mjs public/ai-check-notices.txt docs/research scripts/research scripts/test-research.mjs scripts/test-review.mjs scripts/test-deep.mjs scripts/check-report.mjs scripts/test-release.mjs scripts/test-platforms.mjs scripts/publish-platform.mjs scripts/test-authoring.mjs scripts/test-pagination.mjs scripts/test-table-flow.mjs src tsconfig.json vite.config.ts
-git diff --cached --stat
-git diff --cached --check
+```powershell
+npm run desktop:stage
+if ($LASTEXITCODE) { throw 'Staging failed' }
+$tag = 'v' + (Get-Content package.json -Raw | ConvertFrom-Json).version
+git tag $tag
+if ($LASTEXITCODE) { throw 'Tag already exists or was not created' }
+git push origin $tag
 ```
 
-Check `git ls-remote origin refs/heads/main refs/tags/v1.6.0` and the published releases first. Retrying an old run rebuilds that run’s commit. Verify the tagged commit and use a new version for changes after publication.
+## Confirm publication and clean up
 
-For a new tag only, commit the reviewed files, create the app tag on that commit and push both refs together.
+Follow [Actions](https://github.com/archivenoesis/ScholarDraft/actions). Each native job verifies the staged application against the app tag and digest, builds installers and publishes its own platform files. The first completed job creates the public version. Other platforms keep their previous feeds until their builds finish. The overview picks the newest complete download set per platform.
 
-```sh
-git commit -m "Release ScholarDraft v1.6.0"
-git tag -a v1.6.0 -m "ScholarDraft v1.6.0"
-git push --atomic origin main v1.6.0
-```
+Check all three installers and update feeds on the [release page](https://github.com/archivenoesis/ScholarDraft/releases/latest). To retry one platform, run that workflow against the same tag while its staging draft exists. Keep the tag fixed. Use a new version for changed content. After all three jobs succeed, run `npm run desktop:finish`. This checks for the complete public installer set and removes only this version's temporary packaging draft. Retain the verified build privately for future use.
 
-Follow the deployment and each platform in [GitHub Actions](https://github.com/archivenoesis/ScholarDraft/actions).
-
-- **Deploy GitHub Pages** publishes the [overview](https://archivenoesis.github.io/ScholarDraft/) and [web editor](https://archivenoesis.github.io/ScholarDraft/editor/). It serves Standard v2 on demand and tries to mirror the verified Deep ZIP. If the mirror is unavailable, the editor still supports manual ZIP import.
-- [Release Windows](https://github.com/archivenoesis/ScholarDraft/actions/workflows/release-windows.yml) builds x64 installer and portable EXEs and publishes `latest.yml`.
-- [Release Linux](https://github.com/archivenoesis/ScholarDraft/actions/workflows/release-linux.yml) builds the x64 AppImage, DEB and tar.gz packages and publishes `latest-linux.yml`.
-- [Release macOS](https://github.com/archivenoesis/ScholarDraft/actions/workflows/release-macos.yml) builds Intel and Apple silicon DMGs and ZIPs and publishes `latest-mac.yml`.
-
-The three workflows call `release.yml` separately. Each publish job needs only its own build. Completed jobs take turns updating the same GitHub release. The first creates a draft, uploads its files, carries forward available update feeds from earlier versions for other platforms, then publishes. Subsequent jobs upload only their own files and replace their own feed last. The [download cards](https://archivenoesis.github.io/ScholarDraft/#downloads) use the newest complete set of assets for each platform.
-
-## Retry one platform
-
-Open that platform’s workflow, select **Run workflow** on `main` and enter the existing tag, such as `v1.6.0`. The workflow checks out the tagged commit. For a Mac capacity issue, choose a different Mac runner in the dropdown. A completed, published platform is skipped on retry. Published installers must keep the same bytes. Use a new version for changes. Keep the current tag and release in place while other platforms finish.
-
-Confirm the release is marked latest, the overview links to it and the editor opens. Check model installation after Pages deployment because the desktop Standard download uses the published web asset. If a job fails, fix the cause or rerun the failed job before announcing the release.
-
-## Model versioning
-
-Deep 1.2 uses the existing [model-deep-en-1.0.0](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) package. The scoring changes ship in the app. The matching offline engine assets must be available and verified before the app tag is pushed. The separate Deep model workflow is only for changes to the ZIP itself.
+A desktop package can be inspected by its recipients. No publishing method can make offline code secret. Keep training data and development sources private.

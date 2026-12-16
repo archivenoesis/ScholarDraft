@@ -749,7 +749,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
           <div className="md:col-span-3 p-6 rounded-xl border border-slate-200 bg-white space-y-2.5">
             <div className="text-xs font-semibold text-blue-900">
-              05. Optional AI Check · Beta
+              05. AI Check · Desktop only
             </div>
             <h3 className="text-lg font-bold text-slate-950">
               Review English writing on your device
@@ -757,7 +757,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             <p className="text-sm text-slate-600 leading-relaxed max-w-3xl">
               Check a paper, a selection or a searchable PDF by section or paragraph.
               Compare wording with generated, AI-edited and rewritten examples.
-              Models install separately and scans run locally. Scores can be wrong
+              Standard works offline in the desktop app. Deep and Hybrid use an optional download. Scores can be wrong
               and cannot establish authorship or identify which tools a writer used.
             </p>
           </div>

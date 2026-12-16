@@ -6,7 +6,8 @@ import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { Download, CloudUpload, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
 import type { TemplateId } from '../types/paper';
-import { getModelBytes, modelStorage, verifyModel, MODEL_BYTES, MODEL_FILE } from '../research/install';
+import { verifyModel } from '../research/install';
+import bundledStandard from '../../models/english-v2.sdmodel?inline';
 import { MIN_WORDS, eligibleProse, tokenCount, skippedReason, type Model } from '../research/offline.mjs';
 import { reviewUnits, sectionsOf } from '../research/sections';
 import {paperShare,scoreDocument} from '../research/offline.mjs';
@@ -53,8 +54,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   const deepFile = useRef<HTMLInputElement>(null);
   const job = useRef<AbortController | null>(null);
   const [model, setModel] = useState<Model>();
-  const previous = model?.format === 'scholardraft-ensemble-v1';
-  const [busy, setBusy] = useState('Checking local storage…');
+  const [busy, setBusy] = useState('Verifying the bundled model…');
   const [error, setError] = useState('');
   const [history,setHistory] = useState<Review[]>([]);
   const [historyError,setHistoryError] = useState(false);
@@ -75,7 +75,6 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   },[home,review,past]);
   const [stale, setStale] = useState(false);
   const [hasSelection, setHasSelection] = useState(editor?bodySelected(editor):false);
-  const file = useRef<HTMLInputElement>(null);
   const pdfFile = useRef<HTMLInputElement>(null);
   const [pdf,setPdf] = useState<PdfInput>();
   const [enhanced,setEnhanced]=useState(true);
@@ -106,13 +105,11 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     editor?.on('selectionUpdate', updateSelection);
     void (async () => {
       try {
-        const bytes = await modelStorage('read');
-        if (bytes) {
-          const installed = await verifyModel(bytes, true);
-          if (!signal.aborted) setModel(installed);
-        }
+        const bytes = Uint8Array.from(atob(bundledStandard.split(',')[1]), c => c.charCodeAt(0));
+        const bundled = await verifyModel(bytes.buffer);
+        if (!signal.aborted) setModel(bundled);
       } catch {
-        if (!signal.aborted) setError('Cannot load the local model. Check browser storage or reinstall the file.');
+        if (!signal.aborted) setError('The bundled English model failed verification. Reinstall ScholarDraft Desktop.');
       } finally {
         if (!signal.aborted) setBusy('');
       }
@@ -124,49 +121,6 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       editor?.off('selectionUpdate', updateSelection);
     };
   }, [editor]);
-
-  const install = async (local?: File) => {
-    const { signal } = lifetime.current;
-    setBusy(local ? 'Verifying model…' : 'Downloading and verifying…');
-    setError('');
-    try {
-      const bytes = await getModelBytes(local, signal);
-      const verified = await verifyModel(bytes);
-      if (signal.aborted) return;
-      try {
-        await modelStorage(bytes);
-      } catch {
-        setError('Local storage is unavailable. The model will be available until you close this panel.');
-      }
-      if (!signal.aborted) {
-        setReview(undefined);
-        setStale(false);
-        scan.current = 0;
-        setModel(verified);
-      }
-    } catch (e) {
-      if (!signal.aborted) setError(e instanceof Error && !(e instanceof TypeError)
-        ? e.message : 'Download unavailable. Try again or import the model file.');
-    } finally {
-      if (!signal.aborted) setBusy('');
-    }
-  };
-
-  const remove = async () => {
-    setBusy('Removing model…');
-    setError('');
-    try {
-      await modelStorage('remove');
-      scan.current = 0;
-      setModel(undefined);
-      setReview(undefined);
-      setStale(false);
-    } catch {
-      setError('Could not remove the saved file. Check local storage permissions and try again.');
-    } finally {
-      setBusy('');
-    }
-  };
 
   const clearResults=()=>{
     scan.current=0;
@@ -287,7 +241,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       signal.throwIfAborted();
-      const paper=index!=null||selected||(previous&&mode!=='deep')?undefined:
+      const paper=index!=null||selected?undefined:
         scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]));
       if(paper?.enhancedPaper&&paper.score>=75){
         setBusy('Comparing sections with the full paper…');
@@ -295,7 +249,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       }
       if(id===scan.current&&!signal.aborted){
         const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
-        standardVersion:mode==='deep'?undefined:previous?'v1':'v2'};
+        standardVersion:mode==='deep'?undefined:'v2'};
         setReview(report);
         setPast(undefined);
         refresh(report);
@@ -454,16 +408,6 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <p role="status">{busy}</p>
         {working&&<button type="button" className="text-blue-950 font-semibold" onClick={()=>job.current?.abort()}>Cancel</button>}
       </div>:<>
-        {mode!=='deep'&&(!model||previous)&&<div className="space-y-2">
-          <button type="button" className={previous?secondary:primary} onClick={()=>install()}>
-            <Download size={14}/>{previous?'Update to English v2':'Download model'} · {(MODEL_BYTES/1000000).toFixed(2)} MB
-          </button>
-          <input hidden type="file" accept=".sdmodel,.json" ref={file} aria-label="Local model file" onChange={e=>{
-            const selected=e.target.files?.[0];e.target.value='';if(selected)void install(selected);
-          }}/>
-          <button type="button" className={secondary} onClick={()=>file.current?.click()}><FileUp size={14}/>Import model file</button>
-          <p className="text-[11px]">Standard · {MODEL_FILE}</p>
-        </div>}
         {mode!=='standard'&&!installed&&<div className="space-y-2">
           <button type="button" className={primary} onClick={()=>manageDeep('download')}>
             <Download size={14}/> Download Deep · {(spec.bytes/1000000).toFixed(1)} MB
@@ -486,8 +430,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       {!home&&!past&&results}
       {!busy&&((mode!=='deep'&&model)||(mode!=='standard'&&installed))&&
         <div className="space-y-1 text-[11px] text-slate-500">
-          {mode!=='deep'&&model&&<div className="flex justify-between items-center"><span>{previous?'English v1 · On device':'English v2 · On device'}</span>
-            <button type="button" className="flex items-center gap-1 hover:underline" onClick={remove}><Trash2 size={11}/>Remove model</button></div>}
+          {mode!=='deep'&&model&&<span>English v2 · On device</span>}
           {mode!=='standard'&&installed&&<div className="flex justify-between items-center"><span>Deep {deepVersion} · Model {spec.version}</span>
             <button type="button" className="flex items-center gap-1 hover:underline" onClick={()=>manageDeep('remove')}><Trash2 size={11}/>Remove Deep</button></div>}
         </div>}
@@ -527,7 +470,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <p>Uncertain scores count as unflagged. AI-revised passages include edits and paraphrases. The recent publications were labeled human, but their actual AI use is unknown.</p>
         <p><strong>What we missed.</strong> The checker missed {count(benchmark.labels.Generated.notFlagged)} AI passages, especially older GPT-3 abstracts. It falsely flagged {count(benchmark.labels.Human.high)} human passages. Human introductions had the highest false-positive rate ({benchmark.sections['Human/introduction'].highPct}%).</p>
         <p><strong>Stricter flags</strong> cut human false positives to {benchmark.labels.Human.strictPct}% but caught only {benchmark.labels.Generated.strictPct}% of AI passages.</p>
-        <p><strong>What we’re improving.</strong> We’re working on heavily rewritten AI drafts and reducing false flags on human introductions. An experimental check across section breaks caught one of three previously missed full-paper rewrites in development.</p>
+        <p><strong>What we’re improving.</strong> We’re working on heavily rewritten AI drafts and reducing false flags on human introductions. A match across different passage lengths can raise the paper score to 75 even when individual passages score low.</p>
         <p>Use flags to guide review. A score cannot establish authorship.</p>
       </details>
       </div>

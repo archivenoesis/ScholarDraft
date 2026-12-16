@@ -5,8 +5,10 @@ directories:
   buildResources: electron
   output: release
 files:
-  - dist/**/*
-  - "!dist/models/**"
+  - from: dist-desktop
+    to: dist
+    filter:
+      - "**/*"
   - electron/**/*
   - src/research/deep-manifest.json
   - package.json

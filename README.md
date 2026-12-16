@@ -1,6 +1,6 @@
 # ScholarDraft
 
-For a source build, run `npm run engine:install` after installing dependencies. See [offline setup and verification](docs/research/overview.md).
+The browser editor builds from this public repository. [Download ScholarDraft Desktop](https://github.com/archivenoesis/ScholarDraft/releases/latest) for offline AI Check. See [release instructions](RELEASE_GUIDE.md).
 
 WYSIWYG academic research paper editor for **Windows, macOS, Linux**, and the web—supporting IEEE Two-Column, IMRaD, APA 7th, and Systematic Literature Review templates, KaTeX math, live references, `.docx` export, and direct device filesystem storage.
 
@@ -23,17 +23,17 @@ Open **References → Check citations & references**. Select a finding to jump t
 
 Run `npm run test:references` to test the checker with simulated registry responses and Chrome.
 
-## Optional research AI check
+## AI Check on desktop
 
-Open **AI Check** in the editor's right sidebar. Models are optional. Choose a mode and install it once on this device.
+Open **AI Check** on the desktop Home screen for a PDF or in a project's sidebar for text. In the web editor, save your project to a file and open it on desktop. Browser check history stays in that browser.
 
 | Mode | Installation | Use |
 | --- | --- | --- |
-| Standard | **Download model** or import [English v2](https://github.com/archivenoesis/ScholarDraft/releases/download/engine-30305ede004e/english-v2.sdmodel) (1.34 MB) | Fast default with wording effects |
+| Standard | Included with the desktop app | Fast offline check with wording effects |
 | Deep | **Download Deep** or **Import Deep ZIP** with the [separate model release](https://github.com/archivenoesis/ScholarDraft/releases/tag/model-deep-en-1.0.0) (101.3 MB) | Deep 1.2 checks passages and wording, with separate checks for conclusions and body text. Existing 1.0.0 packages work unchanged. |
-| Hybrid | Install both | Compare both scores, their average and section agreement |
+| Hybrid | Add Deep | Compare both scores, their average and section agreement |
 
-Choose **Check paper** or select body text and choose **Check selection**. Expand **Why this score?** for wording consistency, repeated phrases and other measurements. Jump to a section, highlight results temporarily, or **Export scores (.csv)** without including manuscript text. **Remove model** and **Remove Deep** delete the respective local copies.
+Choose **Check paper** or select body text and choose **Check selection**. Expand **Why this score?** for wording consistency, repeated phrases and other measurements. Jump to a section, highlight results temporarily, or **Export scores (.csv)** without including manuscript text. **Remove Deep** deletes the optional package. Standard is part of the application.
 
 Inside a project, **AI Check** reviews the current paper. Open **Check one section**, choose a heading, and click **Check section** to review just that section. You can also highlight text and use **Check selection**.
 
@@ -45,9 +45,9 @@ Experimental comparisons show similarities to generated drafts, AI-polished huma
 
 Open **Benchmark** at the bottom of AI Check for the [45,943-passage evaluation](docs/research/overview.md). With **Enhanced draft check** on, Standard flagged 59.66% of generated passages and 1.92% of human passages. Heavy rewrites and human introductions remain challenging.
 
-For papers and PDFs with at least three distinct eligible sections, the overall score now combines a **whole-paper check** (75%) with the word-weighted passage average (25%). For 1,000–20,000 checked words an enhanced comparison can raise the combined score. Each section shows its standalone score alongside the overall paper score. When only the paper is flagged, the sidebar and PDF say so. **Review paper match** filters the list to passages that overlap a sustained match or whose removal brings the score below 75, when this information is available. [How paper context works](docs/research/overview.md). Individual passage flags stay separate. Selections, short papers, papers with duplicate sections and checks that use the older Standard v1 model keep the passage average. See [whole-paper results, false alarms and limitations](docs/research/overview.md).
+For papers and PDFs with at least three distinct eligible sections, the overall score now combines a **whole-paper check** (75%) with the word-weighted passage average (25%). For 1,000–20,000 checked words an enhanced comparison can raise the combined score. Each section shows its standalone score alongside the overall paper score. When only the paper is flagged, the sidebar and PDF say so. **Review paper match** filters the list to passages that overlap a sustained match or whose removal brings the score below 75, when this information is available. [How paper context works](docs/research/overview.md). Individual passage flags stay separate. Selections, short papers and papers with duplicate sections keep the passage average. See [whole-paper results, false alarms and limitations](docs/research/overview.md).
 
-This experimental English checker runs locally on demand. Its 0–100 score measures similarity to generated examples. Human writing can trigger high scores, and generated writing can go undetected. See [mode comparison and offline setup](docs/research/overview.md) and [Standard results with original article links](docs/research/overview.md). AI Check is available starting with ScholarDraft 1.4.0.
+This experimental English checker runs locally on demand. Its 0–100 score measures similarity to generated examples. Human writing can trigger high scores, and generated writing can go undetected. See [mode comparison and offline setup](docs/research/overview.md) and [Standard results with original article links](docs/research/overview.md). Starting with ScholarDraft 1.7.0, AI Check runs exclusively on desktop.
 
 ## Charts, tables and fonts
 

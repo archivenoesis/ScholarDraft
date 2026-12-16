@@ -11,7 +11,7 @@ import {checkReport} from './check-report.mjs';
 import spec from '../src/research/deep-manifest.json' with {type:'json'};
 test('offline Deep and Hybrid scans, explanations, temporary highlights and model lifecycle', {timeout:160000}, async t=>{
   const app=express();
-  app.use('/editor',express.static(process.env.DEEP_DIR??'dist'));
+  app.use('/editor',express.static(process.env.DEEP_DIR??'dist-desktop'));
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(()=>{server.closeAllConnections();server.close();});
@@ -70,7 +70,7 @@ test('offline Deep and Hybrid scans, explanations, temporary highlights and mode
   await editor.locator('[class*="research-"]').first().waitFor();
   assert.deepEqual(await editor.evaluate(el=>el.editor.getJSON()),doc);
   await button('Hybrid').click();
-  await panel.getByLabel('Local model file').setInputFiles('models/english-v2.sdmodel');
+  await panel.getByText('English v2 · On device').waitFor();
   await button('Check paper').click();
   await finished();
   await panel.getByText('Section agreement').waitFor();
@@ -119,9 +119,25 @@ test('offline Deep and Hybrid scans, explanations, temporary highlights and mode
   assert.deepEqual(requests.slice(sent).filter(u=>/^https?:/.test(u)),[]);
   await page.context().setOffline(false);
   await button('Remove Deep').click();
+  // Test the Electron bridge without a browser-facing model mirror.
+  const bridgeFile=await page.evaluateHandle(()=>{
+    const input=document.createElement('input');
+    input.type='file';
+    return input;
+  });
+  await bridgeFile.asElement().setInputFiles(asset);
+  await bridgeFile.evaluate(input=>{
+    const zip=input.files[0];
+    window.scholarDesktop={downloadDeepModel:async progress=>{
+      const bytes=await zip.arrayBuffer();
+      progress(100);
+      return bytes;
+    }};
+  });
+  await bridgeFile.dispose();
   await panel.getByRole('button',{name:/^Download Deep/}).click();
-  await button('Check paper').waitFor({timeout:40000});
-  assert.equal(requests.filter(u=>u.endsWith(base)).length,1);
+  await button('Check paper').waitFor({timeout:60000});
+  assert.equal(requests.filter(u=>u.endsWith(base)).length,0);
   await button('Remove Deep').click();
   await button('Standard').click();
   await button('Check paper').waitFor();

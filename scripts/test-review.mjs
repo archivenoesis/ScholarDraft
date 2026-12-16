@@ -101,7 +101,7 @@ test('PDF lines, continued paragraphs, repeated headers and bibliography',()=>{
 
 test('PDF and paragraph review stay local, separate from the editor and out of CSV text', {timeout:160000},async t=>{
   const app=express();
-  app.use('/editor',express.static(process.env.DEEP_DIR??'dist'));
+  app.use('/editor',express.static(process.env.DEEP_DIR??'dist-desktop'));
   const server=app.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(()=>{server.closeAllConnections();server.close()});
@@ -133,7 +133,7 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   const doc=()=>editor.evaluate(el=>el.editor.getJSON());
   const before=await doc();
   await button('AI Check').click();
-  await panel.getByLabel('Local model file').setInputFiles('models/english-v2.sdmodel');
+  await panel.getByText('English v2 · On device').waitFor();
   await editor.evaluate((el,text)=>el.editor.commands.setContent('<h2>Introduction</h2><p>'+text+'</p><p>Second paragraph.</p><h2>Methods</h2><p>Other section.</p>'),sample);
   await button('Check paper').click();
   await button('Jump to Introduction').click();

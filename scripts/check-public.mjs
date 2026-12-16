@@ -6,7 +6,7 @@ const editorFiles=new Set([
   'deep-manifest.json','deep.ts','history.ts','inference.worker.ts','install.ts',
   'neural.ts','offline.d.mts','pdf.ts','pdfText.ts','reportPdf.ts','sections.ts',
 ].map(name=>'src/research/'+name));
-const blocked=/^(?:models\/|coverage\/|output\/|release\/|dist(?:-pages)?\/|scripts\/research\/(?!(?:mirror|package-deep)\.mjs$)|HANDOFF\.md|(?:compile|runtime|feature-key)\.mjs$|core\.c$|entry\.ts$)|\.(?:onnx|sdmodel|wasm|safetensors|parquet|jsonl|bundle)$/i;
+const blocked=/^(?:models\/|build\/|coverage\/|output\/|release\/|dist(?:-pages|-desktop)?\/|scripts\/research\/(?!(?:mirror|package-deep)\.mjs$)|HANDOFF\.md|(?:compile|runtime|feature-key)\.mjs$|core\.c$|entry\.ts$)|\.(?:onnx|sdmodel|wasm|safetensors|parquet|jsonl|bundle|zip|map)$/i;
 const bad=files.filter(f=>blocked.test(f)||(/^src\/research\//i.test(f)&&!editorFiles.has(f)));
 if(bad.length)throw Error('Remove private or generated files from Git: '+bad.join(', '));
 console.log('Public source boundary checked.');

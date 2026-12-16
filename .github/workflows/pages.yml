@@ -31,12 +31,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund --legacy-peer-deps
       - run: npm run check:public
-      - run: npm run engine:install
-
-      - name: Fetch verified optional Deep model for browser installs
-        continue-on-error: true
-        run: npm run research:mirror
-
       - name: Build GitHub Pages Overview + Live Web Editor
         env:
           VITE_GITHUB_REPO: ${{ github.repository }}

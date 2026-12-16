@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {once} from 'node:events';
+import express from 'express';
+import {chromium} from 'playwright-core';
+
+test('Browser offers the desktop app without loading AI Check or accepting PDF drops',async t=>{
+  const server=express().use('/editor',express.static(process.env.WEB_DIR || 'dist')).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>{server.closeAllConnections();server.close()});
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const urls=[],errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('request',r=>urls.push(r.url()));
+  await page.route('https://**/*',r=>r.abort());
+  const root='http://127.0.0.1:'+server.address().port+'/editor/';
+  const notice=page.getByRole('complementary',{name:'AI Check for desktop'});
+  const link=notice.getByRole('link',{name:'Download desktop app'});
+  await page.goto(root);
+  await notice.waitFor();
+  assert.match(await link.getAttribute('href'),/ScholarDraft\/#downloads$/);
+  assert.equal(await page.getByLabel('PDF to check').count(),0);
+  await page.goto(root+'?template=blank');
+  await page.locator('.paper-prose').waitFor();
+  await page.getByRole('button',{name:'AI Check',exact:true}).click();
+  await link.waitFor();
+  assert.equal(await page.getByRole('region',{name:'Research AI Check'}).count(),0);
+  assert.deepEqual(urls.filter(u=>/ResearchPanel-|\.onnx|\.sdmodel|\/models\/|offline\.mjs|wasm-simd|model-deep-en/.test(u)),[]);
+  assert.deepEqual(errors,[]);
+});

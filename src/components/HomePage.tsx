@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, ScanText, UploadCloud, Clock3, Download, FileCod
 import type { SavedPaperEntry } from '../utils/localLibrary';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
 
-const ResearchPanel = React.lazy(()=>import('./ResearchPanel'));
+import ResearchPanel, { desktopChecks, DesktopNotice } from './CheckEntry';
 
 interface HomePageProps {
   savedPapers: SavedPaperEntry[];
@@ -70,7 +70,7 @@ export function HomePage(props: HomePageProps) {
             <FileCode2 size={17}/> Import LaTeX
           </button>
         </div>
-        <button type="button" aria-label="AI Check" onClick={()=>setChecker(true)}
+        {desktopChecks ? <button type="button" aria-label="AI Check" onClick={()=>setChecker(true)}
           onDragOver={e=>{e.preventDefault();setDragging(true);}}
           onDragLeave={e=>{if(!(e.relatedTarget instanceof Node)||!e.currentTarget.contains(e.relatedTarget))setDragging(false);}}
           onDrop={e=>{e.preventDefault();setDragging(false);if(e.dataTransfer.files.length)setChecker(e.dataTransfer.files[0]);}}
@@ -79,7 +79,7 @@ export function HomePage(props: HomePageProps) {
           <span className="flex-1"><strong className="block text-blue-950">AI Check</strong>
             <span className="text-sm text-slate-600">Drop a PDF here or open the checker to choose a file.</span></span>
           <ArrowRight size={20} className="text-blue-900"/>
-        </button>
+        </button> : <DesktopNotice home />}
         <section aria-label="Recent Projects">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <h2 className="flex items-center gap-2 font-semibold"><Clock3 size={17} className="text-slate-500"/> Recent Projects</h2>

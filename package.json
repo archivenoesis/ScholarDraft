@@ -1,17 +1,17 @@
 {
   "name": "scholardraft",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "WYSIWYG academic research paper editor for desktop and web",
   "author": "ScholarDraft <support@scholardraft.app>",
   "main": "electron/main.cjs",
   "type": "module",
   "scripts": {
-    "dev": "vite --port=3000 --host=0.0.0.0",
+    "dev": "vite --port=3000 --host=127.0.0.1",
     "build": "vite build",
     "build:electron": "vite build --base=./ --mode desktop",
     "build:pages": "vite build --config vite.pages.config.ts",
-    "desktop:dev": "node scripts/desktop-dev.mjs",
+    "desktop:dev": "npm run build:electron && electron .",
     "desktop:build": "npm run build:electron && electron-builder --publish never",
     "desktop:win": "npm run build:electron && electron-builder --win --x64 --publish never",
     "desktop:mac": "npm run build:electron && electron-builder --mac --x64 --arm64 --publish never",
@@ -30,15 +30,16 @@
     "test:release": "node --import tsx scripts/test-release.mjs",
     "test:platforms": "node --import tsx --test scripts/test-platforms.mjs",
     "research:package": "node scripts/research/package-deep.mjs",
-    "research:mirror": "node scripts/research/mirror.mjs",
     "clean": "rm -rf dist dist-pages release server.js",
     "lint": "tsc --noEmit",
     "engine:install": "node scripts/install-engine.mjs",
     "engine:check": "node scripts/install-engine.mjs --check",
     "check:public": "node scripts/check-public.mjs",
-    "predev": "npm run engine:check",
-    "prebuild": "npm run engine:check",
-    "prebuild:electron": "npm run engine:check"
+    "prebuild:electron": "npm run engine:check",
+    "test:web": "node --test scripts/test-web.mjs",
+    "desktop:prepare": "npm run check:public && npm run build:electron && npm run test:release -- --desktop && node scripts/desktop-bundle.mjs prepare",
+    "desktop:stage": "node scripts/desktop-bundle.mjs stage",
+    "desktop:finish": "node scripts/desktop-bundle.mjs finish"
   },
   "dependencies": {
     "electron-updater": "^6.6.2"

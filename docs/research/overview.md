@@ -1,14 +1,12 @@
 # Offline AI Check
 
-The editor contains the interface, document extraction, PDF and CSV reporting, and local storage. The separately distributed scoring module runs in the browser or desktop process. A normal Git clone contains neither the module nor the Standard model. Anyone with a copy of a distributed app or package can inspect it. Checksums detect changed files when the manifest is trusted.
+ScholarDraft Desktop includes the scoring engine and Standard English model. Open AI Check and use Standard offline, including on a fresh installation. Deep and Hybrid need the optional [Deep English package](model-release.md). Text is processed on your device. Project and PDF check histories are stored separately.
 
-## Setting up a build
+The web editor does not download or run AI Check. Browser projects can be saved to a file and opened in the desktop app. Local browser check histories remain in their original profile. A new installation of an older desktop version may still look for a Standard model on the website. Upgrade to 1.7.0 or use that version's original verified import file.
 
-Run `npm ci --legacy-peer-deps` followed by `npm run engine:install`. This fetches the two assets listed in [engine.json](../../engine.json) from the engine-only prerelease and verifies their sizes and SHA-256 hashes. To prepare a build without network access, first install dependencies and point `SCHOLARDRAFT_ENGINE_DIR` at a folder containing both pinned assets. Reuse the same install command. It checks existing files before trying to obtain replacements. Use `npm run engine:check` for verification without any downloads. Never commit generated assets or source maps.
+## Building the editor
 
-Use `npm run build` for web or `npm run build:electron` for desktop. For the optional Deep model mirror, see [Deep installation](model-release.md). Deep uses a separately verified third-party network and runtime. The app does not require an AI service. Install or import a model before disconnecting. Browser users need to load the editor first. The installed desktop app works from local files.
-
-The updated checker reads its binary English v2 model and previously verified v2 JSON files. Existing v1 installations retain the upgrade option. Earlier desktop versions require their original JSON for manual installation. The new package cannot be imported into an old app. Older source snapshots that originally contained the scoring implementation are historical records and may no longer build independently.
+Public web builds need no engine access. The desktop release is prepared with a verified private build. See [release instructions](../../RELEASE_GUIDE.md). The published desktop application can be inspected by its users.
 
 ## Interpreting results
 
@@ -16,7 +14,9 @@ This is an experimental English drafting aid. A high result cannot establish aut
 
 The overall paper result can be high even when every passage scores lower. With Enhanced draft check enabled, recurring sentence patterns in separate parts of a paper can set a minimum score of 75. The report also shows the weighted score before that step. A 75/100 signal does not mean that 75% of the paper was written by AI.
 
-In a small whole-paper comparison, high flags rose from 6 to 9 of 14 heavily rewritten AI drafts in each mode. The three additional flags were on examples inspected during development. Both fresh rewrites remained uncertain. The examples share a rewriter and largely cover related topics. The three modes use the same paper comparison and are not independent tests.
+In 1.7.0, the whole-paper comparison also checks whether a longer passage retains the signal and a separate region supports it. High flags on 14 previously examined heavy rewrites went from 9 to 11. On five new condensed rewrites written after the build was fixed, the number rose from 2 to 3. One assistant wrote all five and four cover similar training tasks. The three modes share this rule. These counts cannot predict accuracy on independent sources or rewriters.
+
+One of 1,002 additional human-labelled technical section sets moved from high to uncertain. It helped shape the safeguard for conflicting evidence. No set scored high overall after the change, although 18 still contained at least one high passage.
 
 Enhanced Standard yielded no high paper flags on 964 historical human originals or 179 lightly edited versions. One original was uncertain. Most originals were biomedical articles, 31 contributed to fitting the new comparison, and edits reused source papers. Results on other subjects and contemporary drafts may differ.
 

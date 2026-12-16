@@ -23,25 +23,7 @@ export async function downloadDeep(file:File|undefined,signal:AbortSignal,progre
     try {return await window.scholarDesktop.downloadDeepModel(progress);}
     finally {signal.removeEventListener('abort',cancel);}
   }
-  // GitHub's release redirect doesn't allow browser cross-origin fetches.
-  // The web deployment mirrors the pinned ZIP under its own editor path.
-  const request={credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',signal} as const;
-  const response=await fetch(new URL('./models/'+spec.filename,location.href),request);
-  if (!response.ok || !response.body) throw Error('Model download unavailable. Import the ZIP below.');
-  const reader=response.body.getReader();
-  const buffer=new Uint8Array(spec.bytes);
-  let offset=0, last=0;
-  while(true) {
-    const {done,value}=await reader.read();
-    if(done)break;
-    if(offset+value.length>spec.bytes) { await reader.cancel(); throw Error(invalid); }
-    buffer.set(value,offset);
-    offset+=value.length;
-    const percent=Math.floor(offset*100/spec.bytes);
-    if(percent!==last){progress(percent);last=percent;}
-  }
-  if(offset!==spec.bytes)throw Error(invalid);
-  return buffer.buffer;
+  throw Error('Open the desktop app to download Deep, or import a verified ZIP.');
 }
 
 // Keep the large model on disk until Deep or Hybrid is explicitly run.

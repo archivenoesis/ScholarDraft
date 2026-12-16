@@ -1,4 +1,5 @@
 import { PaperAssets, isInlineEdit } from './extensions/PaperAssets';
+import ResearchPanel from './components/CheckEntry';
 import { reviewHistory } from './research/history';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor } from '@tiptap/react';
@@ -120,7 +121,6 @@ import {
 
 const STORAGE_KEY = 'scholardraft_active_doc_v4';
 const ChartModal = React.lazy(() => import('./components/modals/ChartModal'));
-const ResearchPanel = React.lazy(() => import('./components/ResearchPanel'));
 const LIBRARY_CLEARED_KEY = 'scholardraft_library_cleared_v1';
 const CUSTOM_TEMPLATE_KEY = 'scholardraft_custom_template_v1';
 

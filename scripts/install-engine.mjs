@@ -1,27 +1,27 @@
-// Install only the pinned distribution. Never run unverified downloaded code.
-import {createHash} from 'node:crypto';
-import {existsSync,readFileSync,mkdirSync,writeFileSync,renameSync} from 'node:fs';
-import {dirname,join} from 'node:path';
-import manifest from '../engine.json' with {type:'json'};
+// Offline maintainer step. No public source or URL for the private build.
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+import expected from '../engine.json' with { type:'json' };
 
-const url='https://github.com/archivenoesis/ScholarDraft/releases/download/'+manifest.tag+'/';
-const valid=(bytes,asset)=>bytes.length===asset.bytes&&createHash('sha256').update(bytes).digest('hex')===asset.sha256;
-for(const [folder,asset] of [['src/research',manifest.engine],['models',manifest.standard]]){
-  const path=join(folder,asset.name);
-  if(existsSync(path)&&valid(readFileSync(path),asset))continue;
-  if(process.argv.includes('--check'))throw Error('Run npm run engine:install first. Missing or changed '+path);
-  let bytes;
-  if(process.env.SCHOLARDRAFT_ENGINE_DIR){
-    bytes=readFileSync(join(process.env.SCHOLARDRAFT_ENGINE_DIR,asset.name));
-  }else{
-    const res=await fetch(url+asset.name,{signal:AbortSignal.timeout(120000)});
-    if(!res.ok)throw Error('Cannot fetch '+asset.name+' ('+res.status+')');
-    bytes=Buffer.from(await res.arrayBuffer());
-  }
-  if(!valid(bytes,asset))throw Error('Invalid engine asset '+asset.name);
-  mkdirSync(dirname(path),{recursive:true});
+const source = process.env.SCHOLARDRAFT_ENGINE_DIR;
+const verifyOnly = process.argv.includes('--check');
+if (!verifyOnly && !source) throw Error('Set SCHOLARDRAFT_ENGINE_DIR to the verified private build directory.');
+const inputs = [['src/research',expected.engine,'offline.mjs'],['models',expected.standard,'english-v2.sdmodel']];
+const files = inputs.map(([folder,asset,name])=>{
+  if (asset.name !== name) throw Error('Unexpected asset name');
+  const path = join(folder,name);
+  const input = verifyOnly ? path : join(source,name);
+  if (!existsSync(input)) throw Error('Missing desktop file '+name+'. See RELEASE_GUIDE.md for desktop builds.');
+  const bytes = readFileSync(input);
+  if (bytes.length!==asset.bytes || createHash('sha256').update(bytes).digest('hex')!==asset.sha256)
+    throw Error('Wrong desktop engine version for '+name+'. Check engine.json and your private build.');
+  return {path,folder,bytes};
+});
+if (!verifyOnly) for(const {path,folder,bytes} of files) {
+  mkdirSync(folder,{recursive:true});
   const tmp=path+'.'+process.pid+'.tmp';
   writeFileSync(tmp,bytes,{flag:'wx'});
   renameSync(tmp,path);
 }
-console.log('Verified offline AI Check package',manifest.tag);
+console.log('Verified desktop AI Check',expected.engine.sha256.slice(0,12));

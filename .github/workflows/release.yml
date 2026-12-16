@@ -21,7 +21,7 @@ jobs:
   build:
     runs-on: ${{ inputs.runner }}
     permissions:
-      contents: read
+      contents: write
     outputs:
       commit: ${{ steps.source.outputs.commit }}
     steps:
@@ -44,9 +44,11 @@ jobs:
           node-version: 22
       - run: npm ci --no-audit --no-fund --legacy-peer-deps
       - run: npm run check:public
-      - run: npm run engine:install
+      - name: Verify the privately built desktop application
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/desktop-bundle.mjs restore
       - run: npm run test:platforms
-      - run: npm run build:electron
       - run: npm run test:release -- --desktop
       - name: Package installers
         env:
