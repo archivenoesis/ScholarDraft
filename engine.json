@@ -1,0 +1,13 @@
+{
+  "engine": {
+    "name": "offline.mjs",
+    "bytes": 3553909,
+    "sha256": "1c52427cb950b0159ae11f7051c7798e0004dd4a31b85d25a71d00d9f9d62f01"
+  },
+  "standard": {
+    "name": "english-v2.sdmodel",
+    "bytes": 1344838,
+    "sha256": "f8bdfc39710f2d6243408cd18bd5973ed9a0b583b1556868a8bfacf63fc17f94"
+  },
+  "tag": "engine-1c52427cb950"
+}
