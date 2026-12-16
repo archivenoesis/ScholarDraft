@@ -10,6 +10,7 @@ import {deepVersion,displayScore,patternOf,signalFor,summarize, type Mode, type 
 import {markSections} from '../extensions/ResearchHighlights';
 import {patterns,reviewBand} from '../research/offline.mjs';
 import {saveCheckReport} from '../research/reportPdf';
+import {styleSummary,styleNote} from '../research/styleSummary';
 import {comparisonVersion} from '../research/offline.mjs';
 import {paperShare,type DocumentScore} from '../research/offline.mjs';
 
@@ -18,13 +19,15 @@ export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPag
 
 function PatternComparison({result}:{result:Measurement}){
   const match=patternOf(result);
+  const {label}=styleSummary(result.value,[result]);
   const {family}=result.comparison;
   return <div className="mt-2 rounded-md bg-slate-50 px-2 py-1.5 text-[11px]">
     <h5 className="font-medium text-slate-500">Writing patterns · Experimental</h5>
-    <p className="font-semibold text-slate-900">{match?patterns[match]:'No clear match'}</p>
+    <p className="font-semibold text-slate-900">{label||(match?patterns[match]:'No clear match')}</p>
+    {label&&match&&<p>Closest pattern · {patterns[match]}</p>}
     {match==='combined'&&<p>The combined check found a strong match but could not distinguish the two styles.</p>}
     {family&&<p className="mt-1">Closest abstract examples · <strong>{family}</strong>. Other models can write similarly.</p>}
-    {match==='rewritten'&&<p>Similar to AI drafts rephrased by another model or a “humanizer”. Ordinary revisions can also match.</p>}
+    {match==='rewritten'&&<p>Unedited AI drafts and ordinary human revisions can also match this pattern.</p>}
     {match==='edited'&&<p>Similar to human text polished by AI. Editing history cannot be recovered from wording alone.</p>}
     {match==='ambiguous'&&<p>Several comparisons were strong. There is no clear distinction.</p>}
   </div>;
@@ -43,6 +46,7 @@ const mixedEvidence=(r:Measurement)=>r.signal==='uncertain'&&signalFor(r.value)=
 // evidence, filenames and repeated phrases can all contain manuscript text.
 function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict:boolean) {
   const {mode,selected,findings,standardVersion}=review;
+  const style=styleSummary(summary.score,findings.flatMap(f=>f.result?[f.result]:[]),review.paper);
   const rows=findings.map(({kind,result,paragraph,endParagraph,page,withoutSection,spanMatch},index)=>({
     Scope:review.pdf?'PDF':review.sectionOnly?'Section':selected?'Selection':'Paper',
     Unit:endParagraph?'Paragraph group':review.paragraphs?'Paragraph':'Section',
@@ -70,6 +74,9 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Combined Deep signal before wording check':result?.support?displayScore(result.support.joint):'',
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
+    'Overall interpretation at 75 or higher':style.label,
+    'Passage interpretation at 75 or higher':result?styleSummary(result.value,[result]).label:'',
+    'Flagged words without a style match (%)':style.unclassifiedShare.toFixed(1),
     'Paper without this section':withoutSection==null?'':displayScore(withoutSection),
     'Overlaps sustained draft pattern':spanMatch?'Yes':'',
     'Whole-paper signal (0-100)':review.paper?displayScore(review.paper.whole):'',
@@ -210,6 +217,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
   }),[review,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
+  const style=styleSummary(summary?.score??0,rows,review.paper);
   const exportReport=async()=>{
     setExportError('');
     setExporting(true);
@@ -252,6 +260,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
         <strong className="text-[32px] tracking-tight leading-none">{displayScore(summary.score)}</strong>
         <span className="text-blue-200">/ 100</span><span className="ml-auto text-[11px]">AI signal</span>
       </div>
+      {style.label&&<p className="mt-2 text-sm font-semibold text-amber-100">{style.label} <span className="text-xs font-normal">· 75+ signal</span></p>}
       <div className="my-3 rounded-full h-1.5 bg-white/20 overflow-hidden"><div className="h-full rounded-full bg-cyan-300" style={{width:summary.score+'%'}} /></div>
       <dl className="text-[11px] grid grid-cols-2 gap-x-2 gap-y-1.5">
         {review.paper&&<>
@@ -279,8 +288,9 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
           <div className="flex justify-between"><dt>AI-generated style</dt><dd>{percent(summary.directShare)}</dd></div>
           <div className="flex justify-between"><dt>Paraphrased AI style</dt><dd>{percent(summary.rewrittenShare)}</dd></div>
           {summary.combinedShare>0&&<div className="flex justify-between"><dt>Generated or rewritten</dt><dd>{percent(summary.combinedShare)}</dd></div>}
+          {style.unclassifiedShare>0&&<div className="flex justify-between"><dt>Flagged without a style match</dt><dd>{percent(style.unclassifiedShare)}</dd></div>}
         </dl>
-        <p className="mt-1 text-blue-100">These shares count words in matching passages. They cannot establish the probability of AI use.</p>
+        <p className="mt-1 text-blue-100">{styleNote}</p>
       </div>
       <p className="mt-2 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked. Scores measure similarity and cannot prove authorship.</p>
       {signalFor(summary.score)==='lower'&&<p className="mt-2 text-xs font-medium">A low score cannot rule out AI use. Even fully generated writing can score below 40.{pdf&&' Check the PDF preview for missing sections, tables or chart labels mixed into the prose.'}</p>}

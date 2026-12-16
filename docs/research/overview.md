@@ -10,6 +10,23 @@ Public web builds need no engine access. The desktop release is prepared with a 
 
 ## Interpreting results
 
+### Version 1.7.2
+
+The overall score measures similarity on a 0–100 scale. At 75 or higher, the report describes the signal. A specific direct or rewritten label requires high-signal passages of that style covering more than half the checked words. Conflicting evidence, editing patterns and stricter flags can leave the style uncertain. The word percentages count passage matches separately. A whole-paper flag alone assigns no words to either style. A direct AI draft can resemble a rewrite.
+
+Enhanced Standard development results at the same threshold follow. Human sources predate 2022.
+
+| Passages | Flagged | Unflagged | Flag rate |
+| --- | ---: | ---: | ---: |
+| Human | 90 | 10,325 | 0.86% |
+| Direct AI | 10,676 | 1,871 | 85.09% |
+| Phi-4 rewrites of AI drafts | 128 | 9 | 93.43% |
+| Mixed revisions | 1,489 | 6,216 | 19.33% |
+
+Most of the direct gain came from one source. Other direct sources lost 14 detections in total. The machine-learning keyword subset had a 1.23% human flag rate. Mixed revisions include edited human work and rose from 18.08% flagged. None of 400 separate pre-2022 human passages or 50 pre-2022 human papers was flagged.
+
+In a separate test of 500 [AgentAlphaXiv](https://huggingface.co/datasets/alphaXiv/AgentAlphaXiv) papers, 487 originals and 475 lightly edited versions were flagged. TextHumanize and HumanOR preserved a median 97.6% of distinct adjacent word pairs. This test tells us little about substantial rewrites. These development results do not predict accuracy on a particular paper.
+
 ### Version 1.7.1
 
 Enhanced Standard flagged 10,081 of 12,547 directly generated passages (80.35%) and 95 of 10,415 human passages from sources dated before 2022 (0.91%). Excluding 280 passages dated by arXiv submission identifiers left 92 flags in 10,135 human passages. None of 20 additional human papers published in 2018–2020 was flagged.

@@ -1,7 +1,7 @@
 {
   "name": "scholardraft",
   "private": true,
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "WYSIWYG academic research paper editor for desktop and web",
   "author": "ScholarDraft <support@scholardraft.app>",
   "main": "electron/main.cjs",
@@ -25,7 +25,7 @@
     "test:projects": "node --test scripts/test-projects.mjs",
     "test:writing": "node --test scripts/test-writing.mjs",
     "test:research": "node --import tsx --test scripts/test-research.mjs",
-    "test:review": "node --import tsx --test scripts/test-review.mjs",
+    "test:review": "node --import tsx --test scripts/test-review.mjs scripts/test-style-summary.mjs",
     "test:deep": "node --import tsx --test scripts/test-deep.mjs",
     "test:release": "node --import tsx scripts/test-release.mjs",
     "test:platforms": "node --import tsx --test scripts/test-platforms.mjs",

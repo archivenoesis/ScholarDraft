@@ -168,6 +168,10 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   const [scores]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
   const exportedScores=Papa.parse(readFileSync(await scores.path(),'utf8'),{header:true}).data;
   assert.equal(exportedScores[0]['Checked words matching rewritten AI drafts (%)'],share);
+  const interpretation='Likely rewritten AI-generated style';
+  assert.equal(exportedScores[1]['Passage interpretation at 75 or higher'],interpretation);
+  assert.ok(complete.includes(interpretation));
+  assert.ok((await panel.innerText()).includes(interpretation));
   assert.ok(+exportedScores[1]['Draft comparison (0-100)']>=75);
   assert.ok(complete.includes('Draft comparison '+exportedScores[1]['Draft comparison (0-100)']));
   assert.ok(+exportedScores[1]['Joint draft score (0-100)']>=75);

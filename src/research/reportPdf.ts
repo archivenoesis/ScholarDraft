@@ -4,6 +4,7 @@ import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces'
 import type {Finding, Review} from '../components/ResearchResults';
 import {getDesktopBridge} from '../utils/desktopBridge';
 import {deepVersion, displayScore, patternOf, signalFor, summarize} from './offline.mjs';
+import {styleSummary,styleNote} from './styleSummary';
 import {patterns} from './offline.mjs';
 import {paperShare} from './offline.mjs';
 import {reviewInContext} from './offline.mjs';
@@ -158,6 +159,7 @@ function overview(review:Review,strict:boolean):Content[] {
       'Stricter flags '+(strict?'on':'off')].join('   /   '),color:slate,margin:[0,3,0,14]},
   ];
   if(summary){
+    const style=styleSummary(summary.score,rows,review.paper);
     content.push({
       table:{widths:['*'],body:[[{fillColor:charcoal,margin:[5,7,5,7],columns:[
         metric('Overall signal',score(summary.score)),metric('Prose coverage',percent(summary.coverage)),
@@ -165,10 +167,12 @@ function overview(review:Review,strict:boolean):Content[] {
       ]}]]},layout:tableLayout,
     },note(count(summary.words)+' of '+count(review.words)+' words checked in '+count(rows.length)+' of '+count(review.findings.length)+' passages. '+
         'The passage average weights each passage by its checked word count.'),
+      ...(style.label?[field('Overall interpretation (75+)',style.label)]:[]),
       priorities(review,summary),distribution(review),
       field('Share of checked words','AI-generated style '+percent(summary.directShare)+
         '   /   Paraphrased AI style '+percent(summary.rewrittenShare)+
-        (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')));
+        (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')+
+        (style.unclassifiedShare?'   /   Flagged without a style match '+percent(style.unclassifiedShare):'')),note(styleNote));
   }else{
     content.push(label('No eligible prose'),note('No score was calculated. Each passage needs at least '+MIN_WORDS+' words of English prose. Try checking a longer section or combining adjacent short paragraphs.'));
   }
@@ -278,6 +282,8 @@ function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):
         displayScore(r.beforeAgreement!)+'. The two draft checks set a minimum for each mode. They share wording features and can make the same mistake.'));
     }
     const match=patternOf(r);
+    const interpretation=styleSummary(r.value,[r]).label;
+    if(interpretation)stack.push(field('Passage interpretation (75+)',interpretation));
     const {family}=r.comparison;
     stack.push(field('Writing pattern',(match?patterns[match]:'No clear match')+
       (family?'   /   Closest abstract examples come from the '+family+' group.':'')));

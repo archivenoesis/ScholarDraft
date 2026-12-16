@@ -128,15 +128,23 @@ test('offline Deep and Hybrid scans, explanations, temporary highlights and mode
   await bridgeFile.asElement().setInputFiles(asset);
   await bridgeFile.evaluate(input=>{
     const zip=input.files[0];
-    window.scholarDesktop={downloadDeepModel:async progress=>{
-      const bytes=await zip.arrayBuffer();
-      progress(100);
-      return bytes;
-    }};
+    window.scholarDesktop={
+      onMenuCommand:()=>()=>{},
+      getAppInfo:async()=>({version:'test'}),
+      downloadDeepModel:async progress=>{
+        const bytes=await zip.arrayBuffer();
+        progress(100);
+        return bytes;
+      }
+    };
   });
   await bridgeFile.dispose();
   await panel.getByRole('button',{name:/^Download Deep/}).click();
-  await button('Check paper').waitFor({timeout:60000});
+  await button('Check paper').or(panel.getByRole('alert')).first().waitFor({timeout:60000}).catch(error=>{
+    throw new Error(errors.join('\n')||error.message);
+  });
+  assert.deepEqual(await panel.getByRole('alert').allTextContents(),[]);
+  assert.ok(await button('Check paper').isVisible());
   assert.equal(requests.filter(u=>u.endsWith(base)).length,0);
   await button('Remove Deep').click();
   await button('Standard').click();
