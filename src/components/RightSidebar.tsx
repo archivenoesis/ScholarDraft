@@ -37,6 +37,7 @@ interface RightSidebarProps {
   researchPanel: React.ReactNode;
   referenceCheck: React.ReactNode;
   outline: OutlineItem[];
+  onReadiness: () => void;
   readinessChecks: ReadinessCheckItem[];
   references: ReferenceItem[];
   citationStyle: CitationStyle;
@@ -59,7 +60,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   researchPanel,
   referenceCheck,
   outline,
-  readinessChecks,
+  onReadiness, readinessChecks,
   references,
   citationStyle,
   highlightedRefId,
@@ -344,6 +345,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </div>
 
             <div className="space-y-2.5">
+              <button className="w-full rounded bg-blue-950 text-xs text-white py-2" onClick={onReadiness}>Check manuscript</button>
               {readinessChecks.map((check) => (
                 <div
                   key={check.id}

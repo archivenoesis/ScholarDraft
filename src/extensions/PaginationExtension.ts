@@ -566,9 +566,24 @@ function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: Pa
       field?.setSelectionRange(selection.start, selection.end, selection.direction);
     }
   }
-  const signature = JSON.stringify(plan.breaks);
+  // Only cache whole, measured paragraphs. A split paragraph must keep
+  // participating in column fragmentation even when it is outside the viewport.
+  const splits = new Set(plan.breaks.filter(b=>!b.nodeSize).map(b=>
+    editor.state.doc.resolve(b.pos).before()
+  ));
+  const cached = plan.items.length >= 60 ? plan.items.filter(item =>
+    item.element.tagName === 'P' && item.element.parentElement === prose &&
+    item.height > 0 && item.height < metrics.pageHeightPx / 2 &&
+    !splits.has(item.pos)
+  ).map(({pos,nodeSize,height})=>({pos,nodeSize,height:Math.round(height*64)/64})) : [];
+  const signature = JSON.stringify([plan.breaks,cached]);
   if (paginationPluginKey.getState(editor.state)?.signature !== signature) {
     const rules = plan.breaks.map(breakDecoration);
+    for(const {pos,nodeSize,height} of cached){
+      rules.push(Decoration.node(pos,pos+nodeSize,{
+        class:'measured-paragraph',style:'--paragraph-height:'+height+'px',
+      }));
+    }
     for (const {line} of plan.breaks) {
       if (line) rules.push(Decoration.inline(line.from, line.to, {
         class: 'continuation-line', style: `--continuation-spacing:${line.spacing}px`,

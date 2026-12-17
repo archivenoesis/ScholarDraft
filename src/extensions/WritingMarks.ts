@@ -1,4 +1,5 @@
-﻿import { Extension, type Editor } from '@tiptap/core';
+﻿import {researchMarks} from './ResearchHighlights';
+import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Warning } from '../utils/writingChecks';
@@ -15,7 +16,12 @@ export const WritingMarks = Extension.create({
           return tr.getMeta(key) ?? (tr.docChanged ? previous.map(tr.mapping,tr.doc) : previous);
         },
       },
-      props:{decorations:state=>key.getState(state)},
+      // Overlapping inline decorations fragment the selected AI passage.
+      // Keep suggestions mapped and restore them when the overlay clears.
+      props:{decorations:state=>{
+        const overlay=researchMarks.getState(state);
+        return overlay && overlay!==DecorationSet.empty ? DecorationSet.empty : key.getState(state);
+      }},
     })];
   },
 });

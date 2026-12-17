@@ -907,3 +907,18 @@
     text-underline-offset: 3px;
   }
 }
+
+@media screen {
+  .paper-prose:not([data-measuring]) > p.measured-paragraph {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto var(--paragraph-height);
+  }
+}
+
+@media screen {
+  /* Single-column papers do not need Chromium's multi-column layout. */
+  :is(.paper-template-blank,.paper-template-imrad,.paper-template-apa,.paper-template-slr) .paper-prose:not([data-measuring]) {
+    column-count: auto;
+    display: flow-root;
+  }
+}

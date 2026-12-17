@@ -4,7 +4,8 @@ import {Decoration,DecorationSet} from '@tiptap/pm/view';
 import type {Section} from '../research/sections';
 import type {Signal} from '../research/offline.mjs';
 
-const marks = new PluginKey<DecorationSet>('researchHighlights');
+export const researchMarks = new PluginKey<DecorationSet>('researchHighlights');
+const marks = researchMarks;
 export const ResearchHighlights=Extension.create({
   name:'researchHighlights',
   addProseMirrorPlugins(){

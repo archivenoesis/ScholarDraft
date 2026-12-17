@@ -282,10 +282,10 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       {past&&<div className="space-y-2">
         <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close report</button>
         <p>Checked {new Date(past.checkedAt).toLocaleString()}. This report may differ from the current text.</p>
-        <ResearchResults key={past.checkedAt} review={past} editor={editor} archived/>
+        <ResearchResults key={past.checkedAt} review={past} history={history} editor={editor} archived/>
       </div>}
 
-      {review&&!past&&<ResearchResults review={review} editor={editor}/>}
+      {review&&!past&&<ResearchResults review={review} history={history} editor={editor}/>}
   </>;
   const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
   return (

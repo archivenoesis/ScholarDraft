@@ -356,5 +356,21 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   await page.mouse.click(edges.x + edges.width - 5, y);
   await page.keyboard.type(' right');
   assert.equal(await paragraph.textContent(), 'left middle right');
+  for(const template of ['blank','apa','imrad','slr','ieee']){
+    await page.goto(server.resolvedUrls.local[0]+'?template='+template);
+    await prose.evaluate(el=>{
+      el.editor.commands.setContent({type:'doc',content:Array.from({length:110},(_,i)=>({
+        type:'paragraph',content:[{type:'text',text:'We compared the collected data with results from previous studies. '.repeat(2+i%6)}]
+      }))});
+      el.editor.commands.focus('end');
+    });
+    await page.locator('[data-page-card]').nth(3).waitFor({state:'attached'});
+    await page.evaluate(()=>document.fonts.ready);
+    await page.waitForTimeout(750);
+    await checkLayout(template+' long draft',4);
+    await page.keyboard.type(' additional text');
+    await page.waitForTimeout(750);
+    await checkLayout(template+' edited long draft',4);
+  }
   assert.deepEqual(exceptions, []);
 });

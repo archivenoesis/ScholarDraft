@@ -1,3 +1,6 @@
+import {versions} from './utils/versions';
+import {Versions} from './components/Versions';
+import {Readiness} from './components/Readiness';
 import { DesktopUpdates, type UpdateControls } from './components/DesktopUpdates';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { CrossReference, targets } from './extensions/CrossReference';
@@ -1034,6 +1037,20 @@ export default function App() {
     lastSavedAt,
   }), [editor, templateId, paperSize, citationStyle, filenameMeta, editorJson, references, lastSavedAt]);
 
+  const [reviewTool,setReviewTool]=useState<'Version History'|'Manuscript Readiness'>();
+  const latestDraft=useRef(readCurrentDoc);
+  latestDraft.current=readCurrentDoc;
+  useEffect(()=>{
+    if(!editor||!hasActivePaper||!activePaperId)return;
+    function capture(){
+      if(editor?.isDestroyed||openingPaper.current||activeIdRef.current!==activePaperId||!hasActivePaperRef.current)return;
+      void versions(activePaperId,{paper:latestDraft.current(),name:''}).catch(()=>console.warn('Automatic version unavailable'));
+    }
+    const first=window.setTimeout(capture,2000);
+    const interval=window.setInterval(capture,300000);
+    return ()=>{clearTimeout(first);clearInterval(interval)};
+  },[activePaperId,hasActivePaper,editor]);
+
   const handleExportPdf = useCallback(async () => {
     clearAllSelections();
     await new Promise<void>((resolve) => {
@@ -1095,6 +1112,7 @@ export default function App() {
       const previous = { ...readCurrentDoc(), lastSavedAt: new Date().toISOString() };
       try {
         upsertSavedPaper(activePaperId, previous, analysis.wordCount, true);
+        void versions(activePaperId,{paper:previous,name:''}).catch(()=>console.warn('Automatic version unavailable'));
       } catch {
         if (!window.confirm('This device could not store the current draft. Continue only if you already saved a project file. Switch projects anyway?')) return;
       }
@@ -1388,6 +1406,7 @@ export default function App() {
     removedByProject.current.delete(id);
     void setProjectLink(id);
     const next = deleteSavedPaper(id);
+    void versions(id,'clear').catch(()=>console.warn('Could not clear version history'));
     void reviewHistory(id,'clear').catch(()=>{});
     setSavedPapers(next);
 
@@ -1475,6 +1494,7 @@ export default function App() {
       return;
     }
     if (activeIdRef.current !== activePaperId) return;
+    void versions(activePaperId,{paper:latestDraft.current(),name:''}).catch(()=>console.warn('Automatic version unavailable'));
     setIsViewMode(false);
     setProjectDialog(null);
     bootId.current = null;
@@ -2061,7 +2081,27 @@ export default function App() {
           ) : (
             <>
               {/* Zone 1: Top Menu & Action Bar */}
+              {reviewTool&&editor&&<dialog ref={node=>{if(node&&!node.open)node.showModal()}}
+                aria-label={reviewTool} onClose={()=>setReviewTool(undefined)}
+                className="m-auto rounded-xl shadow-xl w-[min(720px,94vw)] max-h-[86vh] text-sm text-slate-800 backdrop:bg-slate-950/40">
+                <header className="sticky top-0 bg-white border-b flex justify-between p-4">
+                  <h2 className="font-semibold text-lg">{reviewTool}</h2>
+                  <button onClick={()=>setReviewTool(undefined)}>Close</button>
+                </header>
+                <div className="p-5">
+                  {reviewTool==='Version History'?<Versions key={activePaperId} project={activePaperId} current={readCurrentDoc()}
+                    restore={paper=>{
+                      setReviewTool(undefined);
+                      loadParsedPaperState({...paper,filenameMeta:{...paper.filenameMeta,useAutoConvention:false,
+                        customTitle:(paper.filenameMeta.customTitle||'Paper')+' (restored)'}});
+                    }}/>:
+                    <Readiness editor={editor} project={activePaperId} paper={{templateId,references,citationStyle}} stats={stats}
+                      references={handleOpenReferences} close={()=>setReviewTool(undefined)}/>}
+                </div>
+              </dialog>}
               <TopBar
+                onVersions={()=>setReviewTool('Version History')}
+                onReadiness={()=>setReviewTool('Manuscript Readiness')}
                 templateId={templateId}
                 paperSize={paperSize}
                 filenameMeta={filenameMeta}
@@ -2147,6 +2187,7 @@ export default function App() {
                   </React.Suspense>
                 )}
                 outline={analysis.outline}
+                onReadiness={()=>setReviewTool("Manuscript Readiness")}
                 readinessChecks={analysis.readinessChecks}
                 references={references}
                 citationStyle={citationStyle}

@@ -136,6 +136,11 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await panel.getByText('English v2 · On device').waitFor();
   await editor.evaluate((el,text)=>el.editor.commands.setContent('<h2>Introduction</h2><p>'+text+'</p><p>Second paragraph.</p><h2>Methods</h2><p>Other section.</p>'),sample);
   await button('Check paper').click();
+  await panel.getByText('Passage heatmap').waitFor();
+  const tile=panel.getByRole('button',{name:/^1 · Introduction ·/});
+  await tile.click();
+  assert.equal(await tile.getAttribute('aria-pressed'),'true');
+  await button('Clear passage highlight').click();
   await button('Jump to Introduction').click();
   const focus=editor.locator('.research-focus');
   await focus.nth(1).waitFor();
@@ -145,6 +150,7 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   assert.equal(await focus.count(),1);
   await button('Clear passage highlight').click();
   await focus.first().waitFor({state:'detached'});
+  await editor.locator('.writing-suggestion').first().waitFor();
   await editor.evaluate((el,json)=>el.editor.commands.setContent(json),before);
   await button('Paragraphs').click();
   await button('Check paper').click();
@@ -247,9 +253,12 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await pdfPanel.getByText('Check history (1)').click();
   await historyButton('Save').click();
   await historyButton('Saved').waitFor();
+  await pdfButton('Paragraphs').click();
   await home.clock.install();
   await pdfButton('Check PDF').click();
   await pdfPanel.getByText('Check history (2)').waitFor();
+  await home.getByLabel('Compare reports').selectOption({index:1});
+  await home.getByText('Baseline → displayed report').waitFor();
   await home.clock.fastForward(59*60*1000);
   assert.equal(await historyButton('Save').count(),1);
   await home.clock.fastForward(61*1000);

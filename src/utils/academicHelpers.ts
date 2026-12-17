@@ -634,10 +634,13 @@ export function analyzeDocument(
   const acronymMatches = fullText.match(/\b[A-Z]{2,6}\b/g) || [];
   const ignoredAcronyms = new Set(['II', 'III', 'IV', 'VI', 'VII', 'IEEE', 'APA', 'IMRAD', 'PRISMA', 'TABLE', 'FIG', 'USA', 'UK', 'PDF', 'SD']);
   const uniqueAcronyms = Array.from(new Set(acronymMatches)).filter((a) => !ignoredAcronyms.has(a));
-  const undefinedAcronyms = uniqueAcronyms.filter((acr) => {
-    const defPattern = new RegExp(`\\(${acr}[\\),\\s]|\\b${acr}\\s*\\([^)]+\\)`, 'g');
-    return !defPattern.test(fullText);
-  });
+  // Match definitions in one scan rather than searching the full paper
+  // separately for every distinct acronym after a typing burst.
+  const defined = new Set<string>();
+  for(const match of fullText.matchAll(/\b([A-Z]{2,6})(?=\s*\([^)]+\))|\(([A-Z]{2,6})(?=[),\s])/g)){
+    defined.add(match[1]??match[2]);
+  }
+  const undefinedAcronyms = uniqueAcronyms.filter(acr=>!defined.has(acr));
 
   if (templateId === 'blank') {
     const readinessChecks: ReadinessCheckItem[] = [

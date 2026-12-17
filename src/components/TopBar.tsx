@@ -46,6 +46,8 @@ interface TopBarProps {
   onNewProject: () => void;
   onOpenFile: () => void;
   onSaveAs: () => void;
+  onVersions: () => void;
+  onReadiness: () => void;
   onDuplicate: () => void;
   linkedFileName: string | null;
   onEnterViewMode: () => void;
@@ -78,7 +80,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onNewProject,
   onOpenFile,
   onSaveAs,
-  onDuplicate,
+  onVersions, onReadiness, onDuplicate,
   linkedFileName,
   onEnterViewMode,
   onSaveAndExit,
@@ -136,6 +138,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     { label: 'Recent Projects', Icon: Files, run: onOpenLocalPapers },
     { label: 'Save', Icon: Save, run: onSaveToComputer, shortcut: getShortcutLabel('saveLocal'), divider: true },
     { label: 'Save As…', Icon: SaveAll, run: onSaveAs, shortcut: getShortcutLabel('saveProjectFile') },
+    { label: 'Version History', Icon: Files, run: onVersions },
+    { label: 'Manuscript Readiness', Icon: Check, run: onReadiness },
     { label: 'Duplicate Project', Icon: CopyPlus, run: onDuplicate },
     { label: 'Save & Exit', Icon: House, run: onSaveAndExit, divider: true, shortcut: getShortcutLabel('saveAndExit') },
     ...(isDesktopApp() && onCheckForUpdates ? [{ label: 'Check for Updates', Icon: RefreshCw, run: onCheckForUpdates, shortcut: desktopVersion || '' }] : []),
@@ -171,7 +175,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             File <ChevronDown size={13} />
           </button>
           {showFileMenu && (
-            <div className="header-menu absolute top-full mt-2 left-0 w-60 bg-white border border-slate-200 shadow-xl rounded-xl p-1.5 z-50 text-xs">
+            <div className="header-menu absolute top-full mt-2 left-0 w-60 max-h-[calc(100dvh-64px)] overflow-y-auto bg-white border border-slate-200 shadow-xl rounded-xl p-1.5 z-50 text-xs">
               {actions.map(({ label, Icon, run, shortcut, divider }) => (
                 <React.Fragment key={label}>
                   {divider && <hr className="my-1 border-slate-200" />}

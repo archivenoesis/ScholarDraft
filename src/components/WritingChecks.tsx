@@ -9,7 +9,7 @@ import { markWriting } from '../extensions/WritingMarks';
 const names={ieee:'IEEE conference',apa:'APA 7',imrad:'IMRaD',slr:'Systematic review',blank:'Blank paper'};
 type Preferences={enabled:boolean; muted:string[]; limits:Limits};
 const initial:Preferences={enabled:true,muted:[],limits:defaults};
-function readSettings(key:string):Preferences {
+export function readSettings(key:string):Preferences {
   try {
     const saved=JSON.parse(localStorage.getItem(key)??'null');
     if(Array.isArray(saved?.muted) && saved.limits?.words>0 && saved.limits?.min<=saved.limits?.max)return saved;

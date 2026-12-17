@@ -198,7 +198,14 @@ function Details({result:r}:{result:Measurement}) {
   </details>;
 }
 
-export function ResearchResults({review,editor,archived=false}:{review:Review;editor?:Editor;archived?:boolean}) {
+export function ResearchResults({review,editor,history=[],archived=false}:{review:Review;history?:Review[];editor?:Editor;archived?:boolean}) {
+  const [baseline,setBaseline]=useState('');
+  const [passage,setPassage]=useState<number>();
+  const candidates=history.filter(item=>item.checkedAt!==review.checkedAt&&item.mode===review.mode&&
+    item.pdf===review.pdf&&item.selected===review.selected&&!!item.sectionOnly===!!review.sectionOnly&&
+    item.paragraphs===review.paragraphs&&item.standardVersion===review.standardVersion&&item.findings.some(f=>f.result));
+  const previous=candidates.find(item=>item.checkedAt===baseline);
+  const prior=previous&&summarize(previous.findings.flatMap(f=>f.result?[f.result]:[]),previous.words,previous.paper);
   const [mark,setMark]=useState(false);
   const [focus,setFocus]=useState<Section['ranges']>();
   const [higherOnly,setHigherOnly]=useState(false);
@@ -297,6 +304,53 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
+      <section className="rounded-lg border p-3 space-y-2">
+        <h4 className="font-semibold text-blue-950">Passage heatmap</h4>
+        <div className="grid grid-cols-10 gap-1">
+          {findings.map((f,i)=>{
+            const band=f.result?.signal??'skipped';
+            const label=(i+1)+' · '+f.title+' · '+labels[band][0];
+            return <button type="button" key={i} title={label} aria-label={label} aria-pressed={passage===i}
+              className={'rounded h-6 text-[10px] font-semibold aria-pressed:ring-2 ring-blue-950 '+labels[band][1]}
+              onClick={()=>{setPassage(i);if(!pdf&&!archived)jump(f.pos,f.ranges)}}>{i+1}</button>
+          })}
+        </div>
+        <p className="text-[11px]">Amber · higher / Violet · uncertain / Blue · lower / Gray · skipped. Each tile represents one {unit} in reading order.</p>
+        {passage!=null&&findings[passage]&&(()=>{
+          const f=findings[passage],r=f.result;
+          return <div className="bg-slate-50 p-2 break-words"><strong>{f.title} · {labels[r?.signal??'skipped'][0]}</strong>
+            <p>{r?displayScore(r.value)+' / 100':f.reason}</p>
+            {r?.signal==='uncertain'&&<p>Evidence is mixed or near a threshold. Review the wording in context.</p>}
+            {r&&<PatternComparison result={r}/>}
+            {f.excerpt&&<p className="mt-2">{f.excerpt}</p>}
+          </div>
+        })()}
+        <label className="block font-semibold">Compare reports
+          <select aria-label="Compare reports" className="mt-1 w-full border rounded p-1 font-normal" disabled={!candidates.length} value={previous?baseline:''} onChange={e=>setBaseline(e.target.value)}>
+            <option value="">{candidates.length?'Choose a baseline':'No other matching reports'}</option>
+            {candidates.map(r=><option key={r.checkedAt} value={r.checkedAt}>{new Date(r.checkedAt).toLocaleString()} · {r.words} words</option>)}
+          </select>
+        </label>
+        {prior&&<div className="text-[11px]">
+          <p>Baseline → displayed report</p>
+          <p className="font-semibold">AI signal {displayScore(prior.score)} → {displayScore(summary.score)} ({signed(summary.score-prior.score)})</p>
+          <p>Words checked {prior.words} → {summary.words}</p>
+          <p>Higher signal {prior.flagged} → {summary.flagged} · Uncertain {prior.uncertain} → {summary.uncertain}</p>
+          {previous&&!paragraphs&&<details>
+            <summary className="cursor-pointer font-semibold">Section scores</summary>
+            {findings.map((f,i)=>{
+              const matches=previous.findings.filter(p=>p.title===f.title);
+              const unique=matches.length===1&&findings.filter(p=>p.title===f.title).length===1;
+              return <div key={i} className="flex justify-between gap-1 border-t py-1">
+                <span className="break-words min-w-0">{f.title}</span>
+                <span className="shrink-0">{unique&&matches[0].result?displayScore(matches[0].result.value):'—'} → {f.result?displayScore(f.result.value):'—'}</span>
+              </div>
+            })}
+            <p>Sections match by unique title. A dash means no unique match or no score.</p>
+          </details>}
+          <p>Counts use original flags. Verify both checks cover the same material. Scores cannot establish authorship.</p>
+        </div>}
+      </section>
       {related.length>0&&<button type="button" aria-pressed={pattern==='context'}
         className="w-full rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs font-semibold text-amber-950 aria-pressed:bg-amber-100"
         onClick={()=>{setPattern(pattern==='context'?'':'context');setHigherOnly(false);}}>
