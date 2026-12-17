@@ -1,3 +1,4 @@
+import { currentList } from '../extensions/ListNumbering';
 import { ToolRow } from './ToolRow';
 import { AssetLibrary } from './AssetLibrary';
 import { FONT_FAMILIES, FONT_SIZES } from '../utils/fontStyles';
@@ -71,16 +72,17 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
     editor,
     selector: ({ editor }) => editor?.state.doc.attrs.autoIndentH2,
   });
-  const bullet = useEditorState({
+  const list = useEditorState({
     editor,
-    selector: ({ editor }) => editor?.isActive('bulletList')
-      ? editor.getAttributes('bulletList').bullet ?? 'disc' : '',
+    selector: ({ editor }) => {
+      const node=editor && currentList(editor.state.selection)?.node;
+      return {
+        bullet: node?.type.name==='bulletList' ? node.attrs.bullet ?? 'disc' : '',
+        numbering: node?.type.name==='orderedList' ? node.attrs.numbering ?? 'decimal' : '',
+      };
+    },
   });
-  const numbering = useEditorState({
-    editor,
-    selector: ({ editor }) => editor?.isActive('orderedList')
-      ? editor.getAttributes('orderedList').numbering ?? 'decimal' : '',
-  });
+  const {bullet,numbering}=list ?? {bullet:'',numbering:''};
   if (!editor) return null;
 
   const currentFontFamily =
@@ -273,7 +275,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           <button
             type="button"
             onClick={() => editor.chain().focus().toggleBulletList().run()}
-            className={`${btnBase} ${editor.isActive('bulletList') ? btnActive : ''}`}
+            className={`${btnBase} ${bullet ? btnActive : ''}`}
             data-tooltip="Bullet List"
             data-shortcut={getShortcutLabel('bulletList')}
             aria-label="Bullet List"
@@ -284,7 +286,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           <button
             type="button"
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
-            className={`${btnBase} ${editor.isActive('orderedList') ? btnActive : ''}`}
+            className={`${btnBase} ${numbering ? btnActive : ''}`}
             data-tooltip="Numbered List"
             data-shortcut={getShortcutLabel('orderedList')}
             aria-label="Numbered List"

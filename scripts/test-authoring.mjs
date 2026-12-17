@@ -222,6 +222,11 @@ test('charts, table styles and text formatting survive editing and export', asyn
   const encoded = await page.evaluate(async () => {
     const { buildDocxBlob } = await import('/src/utils/exporters.ts');
     const state = JSON.parse(localStorage.getItem('scholardraft_active_doc_v4'));
+    const item=text=>({type:'listItem',content:[{type:'paragraph',content:[{type:'text',text}]}]});
+    state.editorJson.content.push(
+      {type:'orderedList',attrs:{start:5,numbering:'square'},content:[item('Fifth item'),item('Sixth item')]},
+      {type:'orderedList',attrs:{start:27,numbering:'alpha'},content:[item('Alphabetic item')]},
+      {type:'orderedList',attrs:{start:4,numbering:'roman'},content:[item('Roman item')]});
     const { blob } = await buildDocxBlob(state);
     const reader = new FileReader();
     return new Promise(resolve => {
@@ -231,6 +236,10 @@ test('charts, table styles and text formatting survive editing and export', asyn
   });
   const files = unzipSync(Buffer.from(encoded, 'base64'));
   const xml = new TextDecoder().decode(files['word/document.xml']);
+  const text=xml.replace(/<[^>]*>/g,'');
+  for(const expected of ['[5] Fifth item','[6] Sixth item','aa) Alphabetic item','iv. Roman item']){
+    assert.ok(text.includes(expected),expected);
+  }
   assert.match(xml, /FallbackText/);
   assert.doesNotMatch(xml, /LMRoman10|CMR10/);
   assert.match(xml,/w:tblLayout w:type="fixed"/);
@@ -521,6 +530,28 @@ test('table selection, moving blocks and restoring stored items', async t => {
   await editor.locator('ol[data-numbering="round"]').waitFor();
   await button('Numbered List').click();
   await editor.locator('ol').waitFor({state:'detached'});
+  await editor.evaluate(el=>{
+    const ed=el.editor;
+    const nested={type:'orderedList',attrs:{numbering:'roman'},content:[{type:'listItem',content:[
+      {type:'paragraph',content:[{type:'text',text:'Parent'}]},
+      {type:'orderedList',content:[{type:'listItem',content:[{type:'paragraph',content:[{type:'text',text:'Child'}]}]}]}
+    ]}]};
+    ed.commands.insertContentAt(0,nested);
+  });
+  await editor.getByText('Child',{exact:true}).click();
+  await button('Numbering style').click();
+  await page.getByRole('menuitemradio',{name:'[1] [2] [3]'}).click();
+  await editor.locator('ol ol[data-numbering="square"]').waitFor();
+  assert.equal(await editor.locator('ol').first().getAttribute('data-numbering'),'roman');
+  await button('Bullet style').click();
+  await page.getByRole('menuitemradio',{name:'Diamond'}).click();
+  await editor.locator('ol ul[data-bullet="diamond"]').waitFor();
+  await button('Numbering style').click();
+  assert.equal(await page.getByRole('menuitemradio',{checked:true}).count(),0);
+  await page.getByRole('menuitemradio',{name:'(1) (2) (3)'}).click();
+  await editor.locator('ol ol[data-numbering="round"]').waitFor();
+  assert.equal(await editor.locator('ol').first().getAttribute('data-numbering'),'roman');
+  await editor.evaluate(el=>el.editor.commands.deleteRange({from:0,to:el.editor.state.doc.firstChild.nodeSize}));
   const table=editor.locator('.node-academicTable');
   const first=table.locator('td textarea').first();
   await first.click();

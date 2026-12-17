@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import { Check, ChevronDown } from 'lucide-react';
-import { bulletStyles, numberingStyles } from '../extensions/ListNumbering';
+import { bulletStyles, currentList, numberingStyles } from '../extensions/ListNumbering';
 
 const samples = {
   decimal: ['2.', '3.'], paren: ['2)', '3)'], 'dot-paren': ['2.)', '3.)'],
@@ -52,28 +52,18 @@ export function NumberingPicker({editor, value, bullets=false}: {editor: Editor;
             aria-label={bullets ? bulletStyles[i][2] : sample.join(' ')} onClick={()=>{
               menu.current!.hidePopover();
               const chain=editor.chain().focus();
-              if(bullets){
-                const bullet=id==='disc'?null:id;
-                const {$from,empty}=editor.state.selection;
-                if(empty){
-                  for(let depth=$from.depth;depth>0;depth--){
-                    const parent=$from.node(depth);
-                    if(parent.type.name==='orderedList')break;
-                    if(parent.type.name==='bulletList'){
-                      chain.command(({tr})=>{
-                        tr.setNodeMarkup($from.before(depth),undefined,{...parent.attrs,bullet});
-                        return true;
-                      }).run();
-                      return;
-                    }
-                  }
-                }
-                if(!editor.isActive('bulletList'))chain.toggleBulletList();
-                chain.updateAttributes('bulletList',{bullet}).run();
+              const type=bullets?'bulletList':'orderedList';
+              const style=bullets ? {bullet:id==='disc'?null:id} : {numbering:id==='decimal'?null:id};
+              const list=currentList(editor.state.selection);
+              if(list){
+                const attrs=list.node.type.name===type ? list.node.attrs : {};
+                chain.command(({tr})=>{
+                  tr.setNodeMarkup(list.pos,editor.schema.nodes[type],{...attrs,...style});
+                  return true;
+                }).run();
                 return;
               }
-              if(!editor.isActive('orderedList'))chain.toggleOrderedList();
-              chain.updateAttributes('orderedList',{numbering:id==='decimal'?null:id}).run();
+              chain.toggleList(type,'listItem',false,style).run();
             }}
             className="flex items-center gap-2 rounded px-2 py-1 text-sm text-slate-700 hover:bg-slate-100 focus-visible:outline-blue-600 aria-checked:bg-blue-100 aria-checked:font-semibold aria-checked:text-blue-900">
             {bullets ? <>

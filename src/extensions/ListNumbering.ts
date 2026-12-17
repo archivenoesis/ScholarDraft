@@ -1,3 +1,4 @@
+import type { Selection } from '@tiptap/pm/state';
 import { Extension } from '@tiptap/core';
 
 export const bulletStyles = [
@@ -10,6 +11,17 @@ export const numberingStyles = [
   ['round', '(1)'], ['square', '[1]'], ['alpha', 'a)'],
   ['upper-alpha', 'A.'], ['roman', 'i.'], ['upper-roman', 'I.'],
 ] as const;
+
+// A nested item can have both list types among its ancestors.
+export function currentList({$from,to}: Selection) {
+  for (let depth=$from.sharedDepth(to); depth>0; depth--) {
+    const node=$from.node(depth);
+    if (node.type.name==='orderedList' || node.type.name==='bulletList') {
+      return {node,pos:$from.before(depth)};
+    }
+  }
+  return null;
+}
 
 export const ListNumbering = Extension.create({
   name: 'listNumbering',

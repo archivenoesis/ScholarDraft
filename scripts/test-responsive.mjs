@@ -138,5 +138,17 @@ test('compact editor, abstract ranges and outside taps',async t=>{
   await button('Cancel').click();
   await button('Insert Chart').click();
   await button('Cancel').click();
+  // A selected block hides the outer editor caret, but the abstract owns its own caret.
+  await paper.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
+    {type:'abstractBlock'},
+    {type:'academicTable',attrs:{rows:[['Sample']]}},
+    {type:'paragraph'}
+  ]}));
+  await paper.getByLabel('Row 1, column 1',{exact:true}).click();
+  await button('Select table').click();
+  await abstract.click();
+  await page.keyboard.type('Test');
+  assert.equal(await abstract.evaluate(el=>document.activeElement===el && el.textContent.includes('Test')),true);
+  assert.notEqual(await abstract.evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
   assert.deepEqual(errors,[]);
 });

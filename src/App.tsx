@@ -335,6 +335,7 @@ export default function App() {
     };
   }, [activePaperId]);
 
+  const openingPaper = useRef<string | null>(null);
   const editor = useEditor({
     extensions: [
       ParagraphIndent,
@@ -465,6 +466,23 @@ export default function App() {
       }
     }
   }, [editor, isViewMode, clearAllSelections]);
+
+  // The first node can be a non-editable cover or abstract. Start with a
+  // text selection instead of letting that block hide the native caret.
+  useEffect(() => {
+    if (!editor || openingPaper.current !== activePaperId || isViewMode) return;
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed || openingPaper.current !== activePaperId) return;
+      openingPaper.current = null;
+      const { view, state } = editor;
+      if (!view.dom.isConnected || document.activeElement !== document.body) return;
+      const caret = TextSelection.findFrom(state.doc.resolve(0), 1, true);
+      if (!caret) return;
+      view.dispatch(state.tr.setSelection(caret).setMeta('addToHistory', false));
+      view.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor, activePaperId, isViewMode]);
 
   useEffect(() => {
     if (editor && !editor.isDestroyed) {
@@ -1086,6 +1104,7 @@ export default function App() {
     hasActivePaperRef.current = true;
     bootId.current = null;
     activeIdRef.current = id;
+    openingPaper.current = id;
     setActivePaperId(id);
     setLinkedFileHandle(handle ?? null);
     setLinkedDesktopPath(desktopPath ?? null);

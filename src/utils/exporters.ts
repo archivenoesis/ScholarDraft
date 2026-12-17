@@ -184,6 +184,30 @@ function convertInlineNodesToRuns(
   return runs;
 }
 
+function listStart(attrs: unknown): number {
+  const value=(attrs as {start?:number} | undefined)?.start;
+  return typeof value==='number' && Number.isSafeInteger(value) ? value : 1;
+}
+
+function orderedMarker(n:number, style?:string):string {
+  if(style==='paren')return n+')';
+  if(style==='dot-paren')return n+'.)';
+  if(style==='round')return '('+n+')';
+  if(style==='square')return '['+n+']';
+  if((style==='roman'||style==='upper-roman') && n>0 && n<=3999){
+    const roman=toRoman(n);
+    return (style==='roman'?roman.toLowerCase():roman)+'.';
+  }
+  if((style==='alpha'||style==='upper-alpha') && n>0){
+    let letters='';
+    for(let i=n;i>0;i=Math.floor((i-1)/26)){
+      letters=String.fromCharCode(65+(i-1)%26)+letters;
+    }
+    return style==='alpha'?letters.toLowerCase()+')':letters+'.';
+  }
+  return n+'.';
+}
+
 export async function buildDocxBlob(
   docState: PaperDocumentState
 ): Promise<{ blob: Blob; fileName: string }> {
@@ -636,6 +660,9 @@ export async function buildDocxBlob(
         const items = Array.isArray(listNode.content)
           ? (listNode.content as Array<Record<string, unknown>>)
           : [];
+        const attrs=listNode.attrs as {bullet?:string;numbering?:string} | undefined;
+        const bullet=bulletStyles.find(([id])=>id===attrs?.bullet)?.[1] ?? bulletStyles[0][1];
+        const start=listStart(attrs);
         items.forEach((li, liIdx) => {
           const pNodes = Array.isArray(li.content)
             ? (li.content as Array<Record<string, unknown>>)
@@ -648,9 +675,8 @@ export async function buildDocxBlob(
             const childrenNodes = Array.isArray(p.content)
               ? (p.content as Array<Record<string, unknown>>)
               : [];
-            const bullet = (listNode.attrs as {bullet?: string} | undefined)?.bullet;
-            const marker = bulletStyles.find(([id])=>id===bullet)?.[1] ?? bulletStyles[0][1];
-            const prefix = pIdx === 0 ? (ordered ? `${liIdx + 1}. ` : marker+' ') : '';
+            const marker=ordered ? orderedMarker(start+liIdx,attrs?.numbering) : bullet;
+            const prefix=pIdx===0 ? marker+' ' : '';
             bodyChildren.push(
               new Paragraph({
                 indent: { left: 360 * (depth + 1) },
@@ -1298,7 +1324,7 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
               emitMdList(sub, sub.type === 'orderedList', depth + 1);
             } else {
               const indent = '  '.repeat(depth);
-              const marker = sIdx === 0 ? (ordered ? `${i + 1}. ` : '- ') : '  ';
+              const marker = sIdx === 0 ? (ordered ? `${listStart(listNode.attrs) + i}. ` : '- ') : '  ';
               const inner = (sub.content || []) as Array<Record<string, unknown>>;
               lines.push(`${indent}${marker}${inlineToMd(inner)}`);
             }

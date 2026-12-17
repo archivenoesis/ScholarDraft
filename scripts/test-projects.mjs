@@ -173,6 +173,15 @@ test('Save keeps the original file after reopening and section numbers follow do
     await stream.close();
   });
   await button('Open File').click();
+  const checkOpeningCaret = async () => {
+    await page.waitForFunction(() => {
+      const el=document.querySelector('.paper-prose');
+      const sel=getSelection();
+      return el && el===document.activeElement && sel.isCollapsed && el.contains(sel.anchorNode) &&
+        !el.classList.contains('ProseMirror-hideselection') && sel.getRangeAt(0).getBoundingClientRect().height>0;
+    },null,{timeout:4000});
+  };
+  await checkOpeningCaret();
   const insert = async () => {
     await editor.evaluate(el => el.editor.commands.setTextSelection(el.editor.state.doc.firstChild.nodeSize + 1));
     await button('Section').click();
@@ -186,6 +195,7 @@ test('Save keeps the original file after reopening and section numbers follow do
   assert.ok(JSON.stringify(await read('original.json')).includes('III. END'));
   await page.reload();
   await button('Open Test draft').click();
+  await checkOpeningCaret();
   await editor.focus();
   await editor.evaluate(el => {
     const from = el.editor.state.doc.firstChild.nodeSize + 1;
