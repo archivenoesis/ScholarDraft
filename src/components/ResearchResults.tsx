@@ -10,7 +10,7 @@ import {deepVersion,displayScore,patternOf,signalFor,summarize, type Mode, type 
 import {markSections} from '../extensions/ResearchHighlights';
 import {patterns,reviewBand} from '../research/offline.mjs';
 import {saveCheckReport} from '../research/reportPdf';
-import {styleSummary,styleNote} from '../research/styleSummary';
+import {styleSummary,styleNote,conflictNote} from '../research/styleSummary';
 import {comparisonVersion} from '../research/offline.mjs';
 import {paperShare,type DocumentScore} from '../research/offline.mjs';
 
@@ -387,7 +387,7 @@ export function ResearchResults({review,editor,archived=false}:{review:Review;ed
           <summary className="cursor-pointer text-blue-900 font-semibold">Read {pdf?'PDF':'saved'} {unit}</summary>
           <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>
         </details>}
-        {result?.extra?.conflict&&<p className="mt-2 rounded bg-violet-50 p-2 text-[11px]">Both enhanced abstract comparisons disagree with the high score. This flag is uncertain.</p>}
+        {result?.extra?.conflict&&<p className="mt-2 rounded bg-violet-50 p-2 text-[11px]">{conflictNote}</p>}
         {result?.extra&&!result.extra.conflict&&<p className="mt-2 rounded bg-slate-50 p-2 text-[11px]">
           <strong>Enhanced match · {result.extra.name}</strong><br/>
           Before this comparison {displayScore(result.extra.prior)}/100. This pattern also occurs in human writing.

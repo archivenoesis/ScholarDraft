@@ -4,7 +4,7 @@ import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces'
 import type {Finding, Review} from '../components/ResearchResults';
 import {getDesktopBridge} from '../utils/desktopBridge';
 import {deepVersion, displayScore, patternOf, signalFor, summarize} from './offline.mjs';
-import {styleSummary,styleNote} from './styleSummary';
+import {styleSummary,styleNote,conflictNote} from './styleSummary';
 import {patterns} from './offline.mjs';
 import {paperShare} from './offline.mjs';
 import {reviewInContext} from './offline.mjs';
@@ -264,7 +264,7 @@ function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):
     const raw=signalFor(r.value);
     if(raw!==r.signal)stack.push(field('Score band changed',raw==='lower'?
       'Lower to uncertain. The writing comparison and low score disagree.':
-      r.extra?.conflict?'Higher to uncertain. Both enhanced abstract comparisons disagree.':
+      r.extra?.conflict?conflictNote:
       r.extra&&r.extra.prior<75?'Higher to uncertain. Elevated only by the enhanced check.':
       r.beforeAgreement!=null&&r.beforeAgreement<75?'Higher to uncertain. Below 75 without the joint draft check.':
       'Higher to uncertain. Stricter flags found weak support for the high score.'));

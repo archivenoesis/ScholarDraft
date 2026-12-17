@@ -19,8 +19,8 @@ test('strict demotions, editing and conflicting evidence stay distinct',()=>{
   for(const r of [row('direct',100,'uncertain'),row('ambiguous')]){
     assert.equal(styleSummary(75,[r]).label,'High signal · Style uncertain');
   }
-  assert.match(styleSummary(80,[row('direct')],{score:80,enhancedPaper:{conflict:true}}).label,/Conflicting/);
-  assert.match(styleSummary(75,[{...row('rewritten'),extra:{conflict:true}}]).label,/Conflicting/);
+  assert.equal(styleSummary(80,[row('direct')],{score:80,enhancedPaper:{conflict:true}}).label,'Uncertain · Conflicting evidence');
+  assert.equal(styleSummary(75,[{...row('rewritten'),extra:{conflict:true}}]).label,'Uncertain · Conflicting evidence');
   assert.equal(styleSummary(75,[row('edited')]).label,'High signal · Editing pattern only');
   assert.equal(styleSummary(75,[]).label,'');
 });

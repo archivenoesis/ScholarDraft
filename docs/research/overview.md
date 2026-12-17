@@ -10,6 +10,31 @@ Public web builds need no engine access. The desktop release is prepared with a 
 
 ## Interpreting results
 
+### Version 1.7.3
+
+Enhanced Standard checks whether the evidence for a high flag holds up when section headings are removed. A score of 75 or more can still be uncertain if the checks disagree. The editor and exports label those conflicts as uncertain. The table counts high flags before rounding and includes uncertain results among unflagged passages.
+
+| Development passages | Flagged in 1.7.2 | Flagged in 1.7.3 | Unflagged in 1.7.3 | Flag rate in 1.7.3 |
+| --- | ---: | ---: | ---: | ---: |
+| Human, 1994–2021 | 90 | 41 | 10,374 | 0.39% |
+| Direct AI | 10,676 | 10,915 | 1,632 | 86.99% |
+| Phi-4 rewrites of AI drafts | 128 | 128 | 9 | 93.43% |
+| Mixed revisions | 1,489 | 995 | 6,710 | 12.91% |
+
+The human passages come from 3,966 papers. For 280 passages, the date comes from the arXiv submission identifier. Of 149 human passages scoring at least 75, 108 were marked uncertain and 41 were flagged. Mixed revisions include edited human writing, so their flag rate cannot measure detection of rewritten AI.
+
+Results varied by generator and section. The checker flagged 247 of 257 ChatGPT abstracts in the Ma dataset, up from 235. It flagged only 40 of 726 Galactica abstracts in the TUM dataset, down from 43.
+
+On separate AI samples, flags rose from 151 to 191 of 427 FARS sections, mainly in conclusions. They fell from 143 to 118 of 226 Agents4Science abstracts.
+
+Short human passages were more likely to trigger a false flag. Among passages under 120 words, 23 of 1,547 were flagged (1.49%), down from 34. In the machine-learning keyword subset, flags fell from 16 to 4 of 1,301.
+
+Separate pre-2022 controls produced no flags on 400 human passages or 50 full papers. One of 243 human abstracts was flagged with headings, and none when the same headings were removed. The two formats represent the same papers.
+
+The checker flagged 106 of 114 AI passages rewritten by back-translation (92.98%). On the 500 AgentAlphaXiv paper pairs described below, both versions flagged 487 originals and 475 lightly edited papers. The light edits preserved most phrasing, so this test cannot tell us how well the checker handles substantial rewrites.
+
+These datasets have been used during development. The rates cannot establish authorship or predict performance on an individual paper.
+
 ### Version 1.7.2
 
 The overall score measures similarity on a 0–100 scale. At 75 or higher, the report describes the signal. A specific direct or rewritten label requires high-signal passages of that style covering more than half the checked words. Conflicting evidence, editing patterns and stricter flags can leave the style uncertain. The word percentages count passage matches separately. A whole-paper flag alone assigns no words to either style. A direct AI draft can resemble a rewrite.

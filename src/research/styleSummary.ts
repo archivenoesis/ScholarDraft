@@ -18,7 +18,7 @@ export function styleSummary(score:number,rows:Measurement[],paper?:DocumentScor
   const unclassifiedShare=total?100*unclassified/total:0;
   let label='';
   if(score>=75&&total){
-    if(paper?.enhancedPaper?.conflict||rows.every(r=>r.extra?.conflict))label='High signal · Conflicting evidence';
+    if(paper?.enhancedPaper?.conflict||rows.every(r=>r.extra?.conflict))label='Uncertain · Conflicting evidence';
     else if(rewritten>total/2)label='Likely rewritten AI-generated style';
     else if(direct>total/2)label='Likely AI-generated style';
     else if(direct+rewritten+unclassified+other>0||
@@ -28,3 +28,5 @@ export function styleSummary(score:number,rows:Measurement[],paper?:DocumentScor
   }
   return {label,unclassifiedShare};
 }
+
+export const conflictNote='The writing checks disagree. This passage is uncertain and does not count as a high flag.';
