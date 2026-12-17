@@ -25,6 +25,10 @@ Run `npm run test:references` to test the checker with simulated registry respon
 
 ## AI Check on desktop
 
+Open **Writing checks** in the bottom bar for live English wording suggestions, abstract length and keyword counts. Right-click an underlined word or a warning in the left sidebar to reveal **Dismiss** for that rule. Use **Go to text** or **Next match** to find it in the paper. Choose **Restore dismissed** to bring rules back, or turn off **Live checks**. Settings apply to the current project on this device. Suggestions never block export.
+
+[IEEE conference guidance](https://conferences.ieeeauthorcenter.ieee.org/write-your-paper/structure-your-paper/) and the [APA guide](https://apastyle.apa.org/instructional-aids/abstract-keywords-guide.pdf) inform the 250-word and 3–5 keyword defaults. Adjust these for your venue under **Writing settings**. They are suggested targets for IMRaD and systematic reviews. [ICMJE](https://www.icmje.org/recommendations/browse/manuscript-preparation/preparing-for-submission.html) informs the structured abstract check and [PRISMA](https://www.prisma-statement.org/s/PRISMA_2020_abstract_checklist-tg6j.pdf) the systematic review title check. The first-person check is optional. [APA allows first person](https://apastyle.apa.org/style-grammar-guidelines/grammar/first-person-pronouns) for describing your own work.
+
 Open **AI Check** on the desktop Home screen for a PDF or in a project's sidebar for text. In the web editor, save your project to a file and open it on desktop. Browser check history stays in that browser.
 
 | Mode | Installation | Use |
@@ -37,7 +41,7 @@ Choose **Check paper** or select body text and choose **Check selection**. Expan
 
 Inside a project, **AI Check** reviews the current paper. Open **Check one section**, choose a heading, and click **Check section** to review just that section. You can also highlight text and use **Check selection**.
 
-For another document, return to **Home**. Drop a PDF onto **AI Check** or open it and click **Choose PDF**. The checker reads selectable text locally and keeps its own history separate from projects. Review **Preview extracted text** for column order and spacing, then choose **Check PDF**. Scanned pages need OCR first. **Remove PDF** clears the current input. Completed checks can retain PDF text and excerpts in **Check history** on this device. Remove saved reports there to clear them. History stays out of exported project files. Switch between **Sections** and **Paragraphs** for any source. Adjacent short paragraphs in the same section can share one score to reach 80 English words.
+For another document, return to **Home**. Drop a PDF onto **AI Check** or open it and click **Choose PDF**. The checker reads selectable text locally and keeps its own history separate from projects. Review **Preview extracted text** for column order and spacing, then choose **Check PDF**. Scanned pages need OCR first. **Remove PDF** clears the current input. Project and PDF checks, including excerpts, expire after one hour. Choose **Save** in **Check history** to keep a report on this device. To remove a report, click **Delete** and then **Click again** in the same row. History stays out of exported project files. Switch between **Sections** and **Paragraphs** for any source. Adjacent short paragraphs in the same section can share one score to reach 80 English words.
 
 Choose **Export detailed PDF** after a check to save a searchable report. Reports include every passage, skipped items, model scores and writing measurements. **Include headings and excerpts in PDF** adds manuscript text and wording examples. It starts off. The CSV always excludes manuscript text. See [how often each mode flags generated and human writing](docs/research/overview.md).
 

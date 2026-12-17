@@ -191,7 +191,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
           style={{ fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif' }}
         >
           <span className="font-bold">{assetLabel('academicFigure', figureNumber, templateId)}.</span>{' '}
-          <span>
+          <span data-find-field="caption">
             {caption || (
               <span className="italic text-amber-700">
                 Missing figure caption — click to edit.

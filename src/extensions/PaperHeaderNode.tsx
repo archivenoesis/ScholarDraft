@@ -339,6 +339,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
             spellCheck
             suppressContentEditableWarning
             role="textbox"
+            data-find-field="data.title"
             aria-label="Paper Title"
             aria-multiline="true"
             data-placeholder="Enter full academic paper title..."

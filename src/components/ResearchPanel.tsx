@@ -1,6 +1,6 @@
 import {explainPaper} from '../research/offline.mjs';
 import { summarize, displayScore } from '../research/offline.mjs';
-import { reviewHistory } from '../research/history';
+import { reviewHistory, type HistoryItem, type HistoryChange } from '../research/history';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
@@ -56,18 +56,34 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   const [model, setModel] = useState<Model>();
   const [busy, setBusy] = useState('Verifying the bundled model…');
   const [error, setError] = useState('');
-  const [history,setHistory] = useState<Review[]>([]);
+  const [history,setHistory] = useState<HistoryItem[]>([]);
+  const [deleting,setDeleting] = useState<string>();
+  useEffect(()=>{
+    if(!deleting)return;
+    const timer=window.setTimeout(()=>setDeleting(undefined),4000);
+    return ()=>window.clearTimeout(timer);
+  },[deleting]);
   const [historyError,setHistoryError] = useState(false);
   const historyRows=React.useMemo(()=>history.map(item=>{
     const measured=item.findings.flatMap(f=>f.result?[f.result]:[]);
     const score=measured.length?displayScore(summarize(measured,item.words,item.paper).score):null;
     return {item,score};
   }),[history]);
-  const [past,setPast] = useState<Review>();
-  const refresh = (change?:Review|string) => {
-    void reviewHistory(project??'home:pdf',change).then(setHistory).catch(()=>setHistoryError(true));
+  const [pastId,setPast] = useState<string>();
+  const past=history.find(item=>item.checkedAt===pastId);
+  const historyKey=project??'home:pdf';
+  const refresh = (change?:HistoryChange) => {
+    void reviewHistory(historyKey,change).then(setHistory).catch(()=>setHistoryError(true));
   };
-  useEffect(()=>{ refresh(); },[project]);
+  useEffect(()=>{
+    const expired=(event:Event)=>{
+      const {project,items}=(event as CustomEvent<{project:string,items:HistoryItem[]}>).detail;
+      if(project===historyKey)setHistory(items);
+    };
+    refresh();
+    window.addEventListener('checks-expired',expired);
+    return ()=>window.removeEventListener('checks-expired',expired);
+  },[historyKey]);
   const [review, setReview] = useState<Review>();
   const reportCard=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -264,8 +280,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
 
   const results=<>
       {past&&<div className="space-y-2">
-        <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close saved report</button>
-        <p>Saved {new Date(past.checkedAt).toLocaleString()}. This report may differ from the current text.</p>
+        <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close report</button>
+        <p>Checked {new Date(past.checkedAt).toLocaleString()}. This report may differ from the current text.</p>
         <ResearchResults key={past.checkedAt} review={past} editor={editor} archived/>
       </div>}
 
@@ -331,16 +347,18 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <summary className="cursor-pointer font-semibold text-blue-950">Check history ({history.length})</summary>
         <div className="max-h-56 overflow-auto divide-y divide-slate-200">
           {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-2 py-2">
-            <button type="button" className="min-w-0 flex-1 break-words text-left text-blue-900 hover:underline" onClick={()=>setPast(item)}>
+            <button type="button" className="min-w-0 flex-1 break-words text-left text-blue-900 hover:underline" onClick={()=>setPast(item.checkedAt)}>
               {new Date(item.checkedAt).toLocaleString()}<br/>
               {item.pdf?'PDF':item.sectionOnly?(item.findings[0]?.title||'Section'):item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
               {score!=null&&<strong className="block">Signal {score}/100</strong>}
             </button>
-            <button type="button" className="text-red-700" onClick={()=>{
-              if(!confirm('Delete this saved check?'))return;
+            <button type="button" className="text-blue-900 disabled:text-slate-500" disabled={item.saved}
+              onClick={()=>refresh({save:item.checkedAt})}>{item.saved?'Saved':'Save'}</button>
+            <button type="button" className="w-20 shrink-0 whitespace-nowrap text-red-700" onBlur={()=>setDeleting(undefined)} onClick={()=>{
+              if(deleting!==item.checkedAt){setDeleting(item.checkedAt);return;}
+              setDeleting(undefined);
               refresh(item.checkedAt);
-              if(past?.checkedAt===item.checkedAt)setPast(undefined);
-            }}>Delete</button>
+            }}>{deleting===item.checkedAt?'Click again':'Delete'}</button>
           </div>)}
         </div>
       </details>}
@@ -398,7 +416,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
             onChange={e=>{clearResults();setEnhanced(e.target.checked);}}/>Enhanced draft check
         </label>
         <p className="text-[11px]">Looks for patterns in newer AI drafts and humanized text. Heavily edited human writing can also match. Switch off for the earlier scoring method.</p>
-        <p className="text-[11px] mt-1">{home?'PDF checks and extracted text stay in AI Check history on this device. Delete saved checks to clear them.':'Checks and excerpts stay in this project’s local history. To check a PDF, return to Home and open AI Check.'}</p>
+        <p className="text-[11px] mt-1">Unsaved checks and excerpts expire after one hour. Choose Save in Check history to keep a report on this device.{!home&&' To check a PDF, open AI Check on Home.'}</p>
       </div>}
 
       {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}

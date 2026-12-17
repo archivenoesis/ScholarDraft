@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ArrowDown, ArrowUp, ChevronDown, Search, X } from 'lucide-react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import type { TemplateId } from '../types/paper';
+import { showFieldMatches } from '../extensions/findFields';
 import { findMatches, highlightMatches, replaceMatches } from '../extensions/FindText';
 
 export function FindBar({ editor, template, request, close }: {
@@ -33,12 +34,29 @@ export function FindBar({ editor, template, request, close }: {
   }, [request]);
   useLayoutEffect(() => {
     highlightMatches(editor, hits, active);
-    const frame = requestAnimationFrame(() => {
-      if (editor.isDestroyed) return;
-      const match = editor.view.dom.querySelector('.find-current,.find-block');
-      match?.scrollIntoView({ block: 'center', inline: 'nearest' });
+    let cleanup:(()=>void)|undefined;
+    let frame=0;
+    function schedule(){
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{
+        if(editor.isDestroyed||editor.state.doc!==doc)return;
+        const first=!cleanup;
+        cleanup?.();
+        cleanup=showFieldMatches(editor,hits,active,first);
+      });
+    }
+    if(!hits.length)return;
+    schedule();
+    // Pagination can move a cell to a new DOM element without a document edit.
+    const observer=new MutationObserver(schedule);
+    if(hits.some(hit=>hit.field))observer.observe(editor.view.dom,{
+      subtree:true,attributes:true,attributeFilter:['data-table-layout'],characterData:true,
     });
-    return () => cancelAnimationFrame(frame);
+    return ()=>{
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      cleanup?.();
+    };
   }, [editor, hits, active]);
   useEffect(() => () => highlightMatches(editor, [], 0), [editor]);
 
@@ -51,9 +69,10 @@ export function FindBar({ editor, template, request, close }: {
       setIndex(0);
     } else {
       const next = findMatches(editor.state.doc, template, query, matchCase, whole);
-      const i = next.findIndex(hit => hit.pos > current.pos || (hit.pos === current.pos &&
-        (hit.field?.join('.') !== current.field?.join('.') ? hit.from > current.from : hit.from >= current.from + replacement.length)));
-      setIndex(Math.max(i, 0));
+      // Earlier matches are unchanged. Every field restarts its offsets at zero.
+      const i=next.findIndex((hit,index)=>index>=active && (hit.pos!==current.pos ||
+        hit.field?.join('.')!==current.field?.join('.') || hit.from>=current.from+replacement.length));
+      setIndex(Math.max(i,0));
       setMessage('');
     }
   }

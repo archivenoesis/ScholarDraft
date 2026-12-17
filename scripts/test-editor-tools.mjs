@@ -59,6 +59,17 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await refs.first().getByText('Fig. 1').waitFor();
   const cell=(r,c)=>table.getByLabel('Row '+r+', column '+c,{exact:true});
   await cell(1,2).click();
+  const alignment=field=>field.evaluate(el=>getComputedStyle(el).textAlign);
+  const paragraph=await prose.locator(':scope > p').first().getAttribute('style');
+  await button('Align Center').click();
+  assert.equal(await alignment(cell(1,2)),'center');
+  assert.ok(await cell(1,2).evaluate(e=>document.activeElement===e));
+  await cell(2,2).click({modifiers:['Shift']});
+  await button('Align Left').click();
+  assert.equal(await alignment(cell(1,2)),'left');
+  assert.equal(await alignment(cell(2,2)),'left');
+  assert.equal(await prose.locator(':scope > p').first().getAttribute('style'),paragraph);
+  await cell(1,2).click();
   await cell(1,2).press('Enter');
   assert.ok(await cell(2,2).evaluate(e=>document.activeElement===e));
   await cell(2,2).press('End');
@@ -75,6 +86,7 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await cell(3,2).click();
   await insert.selectOption('left');
   await cell(3,4).waitFor();
+  assert.equal(await alignment(cell(3,3)),'left');
   assert.equal(await cell(3,3).inputValue(),'E\nSecond');
   assert.deepEqual((await get('academicTable')).rows,[['A','','B','C'],['','','',''],['D','','E\nSecond','F']]);
   assert.deepEqual(await photo.evaluate(e=>[e.closest('td').dataset.cellRow,e.closest('td').dataset.cellCol]),['2','2']);
@@ -137,6 +149,15 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
         rows:[['A','5','7'],['B','8','9']],bodyMerges:[{row:0,col:0,rowSpan:2,colSpan:1}]}},
       {type:'paragraph'}]});
   });
+  await cell(1,2).click();
+  const header=table.getByLabel('Header row 1, column 2',{exact:true});
+  await header.click({position:{x:12,y:8}}); // The center of this merged header is a resize handle.
+  await header.press('Control+Shift+R');
+  assert.equal(await alignment(header),'right');
+  await cell(2,2).click({modifiers:['Shift']});
+  await button('Align Center').click();
+  assert.equal(await alignment(header),'center');
+  assert.equal(await alignment(cell(2,2)),'center');
   await cell(1,2).click();
   await insert.selectOption('right');
   await cell(1,4).waitFor();

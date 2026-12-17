@@ -85,6 +85,12 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   const {bullet,numbering}=list ?? {bullet:'',numbering:''};
   if (!editor) return null;
 
+  const align = (alignment: string) => {
+    // Table fields have their own selection outside ProseMirror's text selection.
+    const event = new CustomEvent('align-table-cells', {detail:alignment, cancelable:true});
+    if (editor.view.dom.dispatchEvent(event)) editor.chain().focus().setTextAlign(alignment).run();
+  };
+
   const currentFontFamily =
     textStyle?.fontFamily ||
     FONT_FAMILIES[templateId === 'slr' ? 1 : 0].value;
@@ -219,10 +225,10 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         </div>
 
         {/* Alignment */}
-        <div className="flex items-center gap-0.5 px-1.5 border-r border-slate-200">
+        <div onMouseDown={e=>e.preventDefault()} className="flex items-center gap-0.5 px-1.5 border-r border-slate-200">
           <button
             type="button"
-            onClick={() => editor.chain().focus().setTextAlign('left').run()}
+            onClick={() => align('left')}
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'left' }) ? btnActive : ''
             }`}
@@ -234,7 +240,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().setTextAlign('center').run()}
+            onClick={() => align('center')}
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'center' }) ? btnActive : ''
             }`}
@@ -246,7 +252,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().setTextAlign('right').run()}
+            onClick={() => align('right')}
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'right' }) ? btnActive : ''
             }`}
@@ -258,7 +264,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().setTextAlign('justify').run()}
+            onClick={() => align('justify')}
             className={`${btnBase} ${
               editor.isActive({ textAlign: 'justify' }) ? btnActive : ''
             }`}

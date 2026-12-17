@@ -146,10 +146,12 @@ test('AI Check is optional and local on all five templates', async t => {
   await panel.getByText(/Text changed/).waitFor();
   const history = panel.locator('details').filter({has:page.getByText(/^Check history/)});
   await history.locator('summary').click();
+  await history.getByRole('button',{name:'Save',exact:true}).first().click();
+  await history.getByRole('button',{name:'Saved',exact:true}).first().waitFor();
   await history.getByRole('button').first().click();
   await panel.getByText('Paper results').waitFor();
   assert.equal(await panel.getByRole('button',{name:/^Jump to /}).count(),0);
-  await panel.getByText('← Close saved report').click();
+  await panel.getByText('← Close report').click();
   await editor.evaluate(el => el.editor.commands.setTextSelection({ from: 1, to: 505 }));
   await button('Check selection').click();
   await panel.getByText('Selection results').waitFor();

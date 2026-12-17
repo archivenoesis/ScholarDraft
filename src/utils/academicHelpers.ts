@@ -639,10 +639,6 @@ export function analyzeDocument(
     return !defPattern.test(fullText);
   });
 
-  const abstractMin = templateId === 'ieee' ? 120 : 140;
-  const abstractMax = 260;
-  const abstractOk = abstractWords >= abstractMin && abstractWords <= abstractMax;
-
   if (templateId === 'blank') {
     const readinessChecks: ReadinessCheckItem[] = [
       {
@@ -702,17 +698,10 @@ export function analyzeDocument(
 
   const readinessChecks: ReadinessCheckItem[] = [
     {
-      id: 'abstract-length',
-      label: `Abstract word count (${abstractMin}–${abstractMax} words)`,
-      passed: abstractOk,
-      statusText: abstractOk ? 'Passed' : abstractWords < abstractMin ? 'Too short' : 'Too long',
-      detail: `Current abstract has ${abstractWords} words.`,
-    },
-    {
       id: 'min-references',
-      label: 'Minimum 15 scholarly references',
+      label: 'Suggested target of 15 references',
       passed: references.length >= 15,
-      statusText: references.length >= 15 ? 'Passed' : 'Needs more',
+      statusText: references.length >= 15 ? 'Passed' : 'Below target',
       detail: `${references.length} / 15 references in bibliography.`,
     },
     {

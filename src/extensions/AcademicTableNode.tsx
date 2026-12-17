@@ -1,6 +1,6 @@
 import { BlockTools } from '../components/BlockTools';
 import { insertTableLine } from '../utils/tableInsert';
-import type { TableImage } from '../types/paper';
+import type { CellAlignment, CellAlignments, TableImage } from '../types/paper';
 import { useAssetNumber } from './CrossReference';
 import { MoveBlock } from './MoveBlock';
 import { mergeAttributes, Node } from '@tiptap/core';
@@ -54,6 +54,13 @@ import {
   TABLE_STYLE_LABELS,
   TableCellRange,
 } from '../utils/tableHelpers';
+
+const alignmentClasses: Record<CellAlignment,string> = {
+  left:'text-left', center:'text-center', right:'text-right', justify:'text-justify',
+};
+const alignmentKeys: Record<string,CellAlignment> = {
+  KeyL:'left', KeyE:'center', KeyR:'right', KeyJ:'justify',
+};
 
 interface ActiveCellRange extends TableCellRange {
   section: 'header' | 'body' | 'both';
@@ -314,6 +321,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     updateAttributes({ rows: next });
   };
 
+  const alignments:CellAlignments = node.attrs.cellAlignments ?? {};
+  const trimAlignments = (height:number,width:number) => Object.fromEntries(
+    Object.entries(alignments).filter(([key])=>{
+      const [section,row,col]=key.split(':');
+      return +col<width && (section==='header'||+row<height);
+    })
+  );
   const cellImages: TableImage[]=Array.isArray(node.attrs.cellImages)?node.attrs.cellImages:[];
   const upload=useRef<HTMLInputElement>(null);
   const [imageError,setImageError]=useState('');
@@ -366,7 +380,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     }
   };
   const insertLine=(axis:'row'|'col',at:number)=>{
-    updateAttributes(insertTableLine(axis,at,rows,headerRows,widths,bodyMerges,cellImages,stylePreset==='gap-matrix'?'✗':''));
+    updateAttributes(insertTableLine(axis,at,rows,headerRows,widths,bodyMerges,cellImages,stylePreset==='gap-matrix'?'✗':'',alignments));
     const col=axis==='col'?at:cellRange?.startCol??0;
     const row=axis==='row'?at:cellRange?.startRow??0;
     requestAnimationFrame(()=>focusCell(axis==='col'&&cellRange?.section==='header'?'header':'body',row,col));
@@ -395,7 +409,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       nextRows.length,
       leafColCount
     );
-    updateAttributes({ rows: nextRows, bodyMerges: nextMerges,cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
+    updateAttributes({ rows: nextRows, bodyMerges: nextMerges,cellAlignments:trimAlignments(nextRows.length,leafColCount),cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
     setCellRange(null);
   };
 
@@ -403,12 +417,16 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     if (leafColCount <= 1) return;
     const nextRows = rows.map((row) => row.slice(0, -1));
     const nextCols = leafColCount - 1;
-    const nextWidths=columnWidths(widths,nextCols);
+    const columnAttrs={
+      columnWidths:columnWidths(widths,nextCols),
+      cellImages:cellImages.filter(i=>i.col<nextCols),
+      cellAlignments:trimAlignments(rows.length,nextCols),
+    };
     const nextMerges = sanitizeBodyMerges(bodyMerges, nextRows.length, nextCols);
     setCellRange(null);
 
     if (headerRows.length === 0) {
-      updateAttributes({ rows: nextRows, bodyMerges: nextMerges, cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths });
+      updateAttributes({ rows: nextRows, bodyMerges: nextMerges, ...columnAttrs });
       return;
     }
 
@@ -426,14 +444,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         );
         updateAttributes({
           headerRows: [updatedRow],
-          cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths,
+          ...columnAttrs,
           rows: nextRows,
           bodyMerges: nextMerges,
         });
       } else {
         updateAttributes({
           headerRows: [headerRows[0].slice(0, -1)],
-          cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths,
+          ...columnAttrs,
           rows: nextRows,
           bodyMerges: nextMerges,
         });
@@ -463,7 +481,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     const nextHeaders = subRow.length > 0 ? [topRow, subRow] : [topRow];
     updateAttributes({
       headerRows: nextHeaders,
-      cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths,
+      ...columnAttrs,
       rows: nextRows,
       bodyMerges: nextMerges,
     });
@@ -683,7 +701,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     row: number,
     col: number,
     rowSpan: number,
-    colSpan: number
+    colSpan: number,
+    includeSingle = false
   ): boolean => {
     if(cellRange?.section==='both'){
       const y=row+(section==='body'?headerRows.length:0);
@@ -693,7 +712,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     if (!normalizedSelection || normalizedSelection.section !== section) {
       return false;
     }
-    if (!isMultiCellSelected && !canSplitSelection) {
+    if (!includeSingle && !isMultiCellSelected && !canSplitSelection) {
       return false;
     }
     const r2 = row + rowSpan - 1;
@@ -705,6 +724,35 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       c2 >= normalizedSelection.startCol
     );
   };
+
+  const alignCells = (alignment:CellAlignment) => {
+    const next={...alignments};
+    for(const p of headerPlacements.flat()){
+      if(isCellInSelection('header',p.gridRow,p.gridCol,p.rowSpan,p.colSpan,true)){
+        next[['header',p.gridRow,p.gridCol].join(':')]=alignment;
+      }
+    }
+    rows.forEach((row,r)=>row.forEach((_,c)=>{
+      const key=r+','+c;
+      const anchor=bodyAnchorMap.get(key);
+      if(bodyOwnerMap.has(key)&&!anchor)return;
+      if(isCellInSelection('body',r,c,anchor?.rowSpan??1,anchor?.colSpan??1,true)){
+        next[['body',r,c].join(':')]=alignment;
+      }
+    }));
+    updateAttributes({cellAlignments:next});
+  };
+
+  useLayoutEffect(()=>{
+    if(!isTableSelected || !cellRange)return;
+    const dom=editor.view.dom;
+    const handle=(event:Event)=>{
+      event.preventDefault();
+      alignCells((event as CustomEvent<CellAlignment>).detail);
+    };
+    dom.addEventListener('align-table-cells',handle);
+    return ()=>dom.removeEventListener('align-table-cells',handle);
+  });
 
   // Use grid coordinates so a merged cell contributes its text only once.
   const selectedGrid = () => {
@@ -793,6 +841,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
           e.clipboardData.setData('text/plain',selectedGrid().text);
         }}
         onKeyDown={(e) => {
+          const alignment=alignmentKeys[e.code];
+          if(cellRange && alignment && (e.ctrlKey||e.metaKey) && e.shiftKey && !e.altKey){
+            e.preventDefault();
+            e.stopPropagation();
+            alignCells(alignment);
+            return;
+          }
           enterCell(e);
           if(cellRange && e.target===root.current && ['Delete','Backspace'].includes(e.key)){
             e.preventDefault();
@@ -1056,6 +1111,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
             ) : null
           ) : (
             <TableField
+              data-find-field="title"
               aria-label="Table title"
               value={title}
               onChange={(e) => updateAttributes({ title: e.target.value })}
@@ -1117,7 +1173,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           p.rowSpan,
                           p.colSpan
                         );
-                        const alignClass =
+                        const alignClass = alignmentClasses[alignments[['header',p.gridRow,p.gridCol].join(':')]] ?? (
                           p.colSpan > 1
                             ? 'text-center'
                             : visual.cellAlign === 'left'
@@ -1130,7 +1186,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                     ? 'text-left'
                                     : isBooktabsOrGrouped && headerPlacements.length === 1
                                       ? 'text-right'
-                                      : 'text-center';
+                                      : 'text-center');
 
                         return (
                           <th
@@ -1164,6 +1220,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                               <span className="whitespace-pre-wrap">{p.cell.text}</span>
                             ) : (
                               <TableField
+                                data-find-field={['headerRows',p.rIdx,p.cIdx,'text'].join('.')}
                                 aria-label={`Header row ${p.gridRow+1}, column ${p.gridCol+1}`}
                                 value={p.cell.text}
                                 onChange={(e) =>
@@ -1225,7 +1282,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                         cIdx > 0 &&
                         (val.trim() === '✓' || val.trim() === '✗' || val.trim() === '~');
 
-                      const alignClass =
+                      const alignClass = alignmentClasses[alignments[['body',rIdx,cIdx].join(':')]] ?? (
                         colSpan > 1 && visual.cellAlign === 'auto'
                           ? 'text-center'
                           : visual.cellAlign === 'left'
@@ -1240,7 +1297,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                     ? 'text-center'
                                     : isBooktabsOrGrouped || numeric
                                       ? 'text-right'
-                                      : 'text-left';
+                                      : 'text-left');
 
                       return (
                         <td
@@ -1271,13 +1328,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           ) : isStatusSymbol ? (
                             <button
                               type="button"
+                              data-find-field={['rows',rIdx,cIdx].join('.')}
                               onClick={() => {
                                 if (!isMultiCellSelected) {
                                   handleCellToggleSymbol(rIdx, cIdx, val);
                                 }
                               }}
                               data-tooltip="Toggle ✓ / ✗ / ~ (or drag across cells to merge)"
-                              className={`w-full text-center font-sans font-bold text-[9pt] rounded hover:bg-slate-200/70 transition-colors py-0.5 ${
+                              className={`w-full ${alignClass} font-sans font-bold text-[9pt] rounded hover:bg-slate-200/70 transition-colors py-0.5 ${
                                 val.trim() === '✓'
                                   ? 'text-emerald-700'
                                   : val.trim() === '✗'
@@ -1289,6 +1347,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                             </button>
                           ) : (
                             <TableField
+                              data-find-field={['rows',rIdx,cIdx].join('.')}
                               aria-label={`Row ${rIdx+1}, column ${cIdx+1}`}
                               value={val}
                               onChange={(e) =>
@@ -1325,6 +1384,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{footnote}</span>
             ) : (
               <TableField
+                data-find-field="footnote"
                 aria-label="Table footnote"
                 value={footnote}
                 onChange={(e) => updateAttributes({ footnote: e.target.value })}
@@ -1380,6 +1440,13 @@ export const AcademicTableNode = Node.create({
       headerShade: { default: 'default' },
       stripedRows: { default: undefined },
       compact: { default: false },
+      cellAlignments: {
+        default: {},
+        renderHTML:attrs=>({'data-cell-alignments':JSON.stringify(attrs.cellAlignments)}),
+        parseHTML:el=>{
+          try { return JSON.parse(el.dataset.cellAlignments||'{}'); } catch { return {}; }
+        },
+      },
       cellAlign: { default: 'auto' },
       highlightLastRow: { default: false },
       footnote: { default: '' },

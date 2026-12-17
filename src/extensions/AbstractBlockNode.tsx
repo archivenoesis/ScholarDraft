@@ -22,12 +22,14 @@ const DEFAULT_ABSTRACT_DATA: AbstractBlockData = {
 };
 
 interface AutoResizeTextareaProps {
+  part: keyof StructuredAbstract;
   value: string;
   placeholder: string;
   onChange: (val: string) => void;
 }
 
 const AutoResizeAbstractTextarea: React.FC<AutoResizeTextareaProps> = ({
+  part,
   value,
   placeholder,
   onChange,
@@ -67,6 +69,7 @@ const AutoResizeAbstractTextarea: React.FC<AutoResizeTextareaProps> = ({
         {localVal ? `${localVal}\u200b` : ' '}
       </div>
       <textarea
+        data-find-field={'data.structuredAbstract.'+part}
         rows={1}
         value={localVal}
         onFocus={() => {
@@ -128,6 +131,7 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
       ref={spanRef}
       contentEditable="plaintext-only"
       role="textbox"
+      data-find-field={'data.'+label.toLowerCase()}
       aria-label={label}
       onMouseDown={e=>{
         // A press inside an existing range otherwise starts a drag of the
@@ -156,7 +160,7 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
         if (!txt && e.currentTarget.innerHTML !== '') {
           e.currentTarget.innerHTML = '';
         }
-        onChange(txt);
+        if(txt!==value)onChange(txt);
       }}
       onInput={(e) => {
         const txt = e.currentTarget.textContent || '';
@@ -239,6 +243,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
                 </span>
                 {!isViewMode && (
                   <AutoResizeAbstractTextarea
+                    part={key}
                     value={data.structuredAbstract[key]}
                     placeholder={`Enter ${label.toLowerCase()} summary...`}
                     onChange={(nextVal) =>
@@ -285,7 +290,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
                 <EditableRunIn
                   label="Abstract"
                   value={data.abstract}
-                  placeholder="Write a concise 150–250 word abstract summarizing problem, method, results, and conclusion..."
+                  placeholder="Write a concise abstract summarizing problem, method, results, and conclusion..."
                   className={isIEEE ? 'font-bold' : ''}
                   onChange={(val) => patchData({ abstract: val })}
                   onFocusBlock={() => setSelectedBlockId('abstract-block')}

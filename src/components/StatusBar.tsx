@@ -53,6 +53,7 @@ export function SelectedWordCount() {
 }
 
 interface StatusBarProps {
+  writingChecks:React.ReactNode;
   countedText: string;
   paragraphCount: number;
   fileDirty: boolean;
@@ -68,7 +69,7 @@ interface StatusBarProps {
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
-  countedText, paragraphCount, fileDirty, fileName,
+  writingChecks, countedText, paragraphCount, fileDirty, fileName,
   stats,
   zoom,
   lastSavedAt,
@@ -96,6 +97,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         </span>
         <WordDetails total={stats.wordCount} text={countedText} paragraphs={paragraphCount} selection={selectedPaperText}/>
         <SelectedWordCount />
+        {writingChecks}
         <span className="text-slate-300" aria-hidden="true">
           ·
         </span>
@@ -128,7 +130,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           )}
           <span>
             References: {stats.referenceCount}
-            {!isBlankTemplate && (meetsRefMinimum ? ' (Ready)' : ' / 15 min')}
+            {!isBlankTemplate && (meetsRefMinimum ? ' (Target met)' : ' / 15 suggested')}
           </span>
         </button>
       </div>

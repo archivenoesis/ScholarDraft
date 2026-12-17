@@ -2,14 +2,16 @@ import { DesktopUpdates, type UpdateControls } from './components/DesktopUpdates
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { CrossReference, targets } from './extensions/CrossReference';
 import { PaperAssets, isInlineEdit } from './extensions/PaperAssets';
-import ResearchPanel from './components/CheckEntry';
-import { reviewHistory } from './research/history';
+import ResearchPanel, { desktopChecks } from './components/CheckEntry';
+import { resumeCheckExpiry, reviewHistory } from './research/history';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditor } from '@tiptap/react';
 import { rememberRemovedParts, type RemovedParts } from './components/PaperPartsMenu';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import { ParagraphIndent } from './extensions/ParagraphIndent';
+import { WritingChecks } from './components/WritingChecks';
+import { WritingMarks } from './extensions/WritingMarks';
 import { FindText } from './extensions/FindText';
 import { ResearchHighlights } from './extensions/ResearchHighlights';
 import { FindBar } from './components/FindBar';
@@ -192,6 +194,7 @@ function loadInitialState(): {
 }
 
 export default function App() {
+  useEffect(()=>{ if(desktopChecks) void resumeCheckExpiry().catch(()=>{}); },[]);
   const [initialBoot] = useState(() => loadInitialState());
   const initialState = initialBoot.docState;
 
@@ -281,6 +284,7 @@ export default function App() {
     setCustomZoom(previous=>typeof next==='function'?next(previous??fitZoom):next);
   },[fitZoom]);
   const [compact,setCompact]=useState(()=>window.matchMedia('(max-width: 1119px)').matches);
+  const workspace=useRef<HTMLDivElement>(null);
   const [sidebarOpen,setSidebarOpen]=useState(!compact);
   useEffect(()=>{
     const query=window.matchMedia('(max-width: 1119px)');
@@ -341,6 +345,7 @@ export default function App() {
       ParagraphIndent,
       PaperAssets,
       FindText,
+      WritingMarks,
       ResearchHighlights,
       SectionNumbering.configure({ template: () => templateRef.current }),
       StarterKit.configure({
@@ -911,6 +916,8 @@ export default function App() {
     if (typeof tableModal.editPos === 'number') {
       const tr = editor.state.tr.setNodeMarkup(tableModal.editPos, undefined, {
         ...data,
+        cellAlignments: data.cellAlign === (tableModal.initial?.cellAlign ?? 'auto')
+          ? tableModal.initial?.cellAlignments : {},
         cellImages: tableModal.initial?.cellImages,
         id: tableModal.initial?.id || `tbl-${Date.now()}`,
       });
@@ -2108,7 +2115,7 @@ export default function App() {
           )}
 
           {/* Zone 3 & 4: Center Paper Canvas + Collapsible Right Sidebar */}
-          <div className="editor-workspace relative flex-1 min-w-0 min-h-0 flex overflow-hidden print-reset-layout">
+          <div ref={workspace} className="editor-workspace relative flex-1 min-w-0 min-h-0 flex overflow-hidden print-reset-layout">
             <PaperCanvas
               editor={editor}
               templateId={templateId}
@@ -2162,6 +2169,9 @@ export default function App() {
           {!isViewMode && (
             <StatusBar
               key={activePaperId}
+              writingChecks={editor && <WritingChecks key={activePaperId+templateId} project={activePaperId}
+                template={templateId} editor={editor} workspace={workspace} compact={compact}
+                rightOpen={sidebarOpen} closeRight={()=>setSidebarOpen(false)}/>}
               countedText={analysis.countedText}
               paragraphCount={analysis.paragraphCount}
               fileDirty={fileDirty}

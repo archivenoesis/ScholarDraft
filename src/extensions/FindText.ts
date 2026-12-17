@@ -4,6 +4,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node } from '@tiptap/pm/model';
 import type { Editor } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
+import { buildBodyGridMap, getHeaderColCount } from '../utils/tableHelpers';
+import type { TableHeaderCell } from '../types/paper';
 import type { TemplateId } from '../types/paper';
 
 export const findKey = new PluginKey<DecorationSet>('findText');
@@ -71,7 +73,21 @@ export function findMatches(doc: Node, template: TemplateId, query: string, matc
         field('data', 'keywords');
         break;
       case 'academicFigure': field('caption'); break;
-      case 'academicTable': field('title'); break;
+      case 'academicTable': {
+        const headerRows:TableHeaderCell[][]=Array.isArray(node.attrs.headerRows)?node.attrs.headerRows:[];
+        const rows:string[][]=Array.isArray(node.attrs.rows)?node.attrs.rows:[];
+        const {bodyMerges}=node.attrs;
+        const {ownerMap,anchorMap}=buildBodyGridMap(rows.length,getHeaderColCount(headerRows,rows),bodyMerges);
+        field('title');
+        headerRows.forEach((row,r)=>row.forEach((_,c)=>
+          field('headerRows',String(r),String(c),'text')));
+        rows.forEach((row,r)=>row.forEach((_,c)=>{
+          const key=r+','+c;
+          if(!ownerMap.has(key)||anchorMap.has(key))field('rows',String(r),String(c));
+        }));
+        field('footnote');
+        break;
+      }
     }
   });
   return hits;
@@ -82,9 +98,7 @@ export function highlightMatches(editor: Editor, hits: Hit[], active: number) {
   const { doc, tr } = editor.state;
   const ranges: Decoration[] = [];
   hits.forEach(({ pos, from, to, field }, i) => {
-    if (field) {
-      if (i === active) ranges.push(Decoration.node(pos, pos + doc.nodeAt(pos)!.nodeSize, { class: 'find-block' }));
-    } else {
+    if (!field) {
       ranges.push(Decoration.inline(from, to, { class: i === active ? 'find-current' : 'find-match' }));
     }
   });
@@ -93,18 +107,33 @@ export function highlightMatches(editor: Editor, hits: Hit[], active: number) {
 
 export function replaceMatches(editor: Editor, hits: Hit[], value: string) {
   const tr = closeHistory(editor.state.tr);
-  for (const { pos, from, to, field } of [...hits].reverse()) {
-    if (!field) {
-      tr.insertText(value, from, to);
-    } else {
-      const node = tr.doc.nodeAt(pos)!;
-      const attrs = { ...node.attrs };
-      let owner = attrs;
-      for (const key of field.slice(0, -1)) owner = owner[key] = { ...owner[key] };
-      const key = field[field.length - 1];
-      owner[key] = owner[key].slice(0, from) + value + owner[key].slice(to);
-      tr.setNodeMarkup(pos, undefined, attrs);
+  // Work backwards so later edits never change the offsets of earlier hits.
+  // Patch each table once, retaining its arrays and untouched cells.
+  for(let i=hits.length-1;i>=0;){
+    const {pos,from,to,field}=hits[i];
+    if(!field){
+      tr.insertText(value,from,to);
+      i--;
+      continue;
     }
+    const attrs={...tr.doc.nodeAt(pos)!.attrs};
+    const copied=new Set<object>();
+    while(i>=0 && hits[i].pos===pos && hits[i].field){
+      const hit=hits[i--];
+      const path=hit.field!;
+      let owner=attrs;
+      for(const key of path.slice(0,-1)){
+        const child=owner[key];
+        if(!copied.has(child)){
+          owner[key]=Array.isArray(child)?child.slice():{...child};
+          copied.add(owner[key]);
+        }
+        owner=owner[key];
+      }
+      const key=path[path.length-1];
+      owner[key]=owner[key].slice(0,hit.from)+value+owner[key].slice(hit.to);
+    }
+    tr.setNodeMarkup(pos,undefined,attrs);
   }
   if (tr.docChanged) editor.view.dispatch(tr);
 }

@@ -940,7 +940,7 @@ export async function buildDocxBlob(
                     ...picture('header',rIdx,headerGrid[rIdx][cellIndex]?.gridCol??cellIndex,cell.rowSpan,cell.colSpan),
                     new Paragraph({
                       alignment: resolveDocxAlignment(
-                        visual.cellAlign === 'auto' ? 'center' : visual.cellAlign,
+                        tbl.cellAlignments?.[['header',rIdx,headerGrid[rIdx][cellIndex]?.gridCol??cellIndex].join(':')] ?? visual.cellAlign,
                         AlignmentType.CENTER
                       ),
                       children: cellRuns(cell.text, true, hTextColor),
@@ -977,10 +977,9 @@ export async function buildDocxBlob(
                   : isBooktabsStyle || isNum
                     ? AlignmentType.RIGHT
                     : AlignmentType.LEFT;
-          const align =
-            visual.cellAlign === 'auto'
-              ? autoAlign
-              : resolveDocxAlignment(visual.cellAlign, autoAlign);
+          const align = resolveDocxAlignment(
+            tbl.cellAlignments?.[['body',rIdx,cIdx].join(':')] ?? visual.cellAlign, autoAlign
+          );
 
           const format = cellFormat(rIdx, cIdx);
           const cellShading = format.backgroundColor

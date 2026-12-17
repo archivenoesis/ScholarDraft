@@ -95,6 +95,20 @@ test('long tables continue across pages with one editable grid and repeatable he
       return result.parts;
     };
     const parts=await check();
+    await page.keyboard.press('Control+f');
+    const find=page.getByLabel('Find text',{exact:true});
+    await find.fill('LabelColumn');
+    await page.getByRole('search').getByText('1 of 1',{exact:true}).waitFor();
+    await find.fill(code(count-1));
+    await page.waitForFunction(()=>{
+      const range=CSS.highlights.get('paper-current')?.values().next().value;
+      const cell=document.querySelector('[data-find-field="rows.107.0"]').getBoundingClientRect();
+      const viewport=document.querySelector('.paper-viewport').getBoundingClientRect();
+      const rect=range?.getBoundingClientRect();
+      return rect && rect.top>viewport.top && rect.bottom<viewport.bottom &&
+        rect.top>=cell.top-3 && rect.bottom<=cell.bottom+3 && rect.left>=cell.left-3 && rect.right<=cell.right+3;
+    });
+    await page.getByRole('button',{name:'Close find'}).click();
     const idx=parts[1].row-1;
     const cell=prose.getByLabel('Row '+(idx+1)+', column 2',{exact:true});
     await cell.fill('Wrapping can move this entire row onto a different page. '.repeat(7));

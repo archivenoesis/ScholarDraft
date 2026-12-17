@@ -1,8 +1,15 @@
-import type { TableHeaderCell, TableMergeRegion, TableImage } from '../types/paper';
+import type { CellAlignments, TableHeaderCell, TableMergeRegion, TableImage } from '../types/paper';
 import { buildHeaderGrid, columnWidths } from './tableHelpers';
 
 export function insertTableLine(axis:'row'|'col', at:number, rows:string[][], headers:TableHeaderCell[][],
-    widths:number[], merges:TableMergeRegion[], images:TableImage[], fill:string){
+    widths:number[], merges:TableMergeRegion[], images:TableImage[], fill:string, alignments:CellAlignments={}){
+  const cellAlignments:CellAlignments={};
+  for(const [key,value] of Object.entries(alignments)){
+    const [section,r,c]=key.split(':');
+    const row=axis==='row'&&section==='body'&&+r>=at?+r+1:r;
+    const col=axis==='col'&&+c>=at?+c+1:c;
+    cellAlignments[[section,row,col].join(':')]=value;
+  }
   const span=axis==='row'?'rowSpan':'colSpan';
   const bodyMerges=merges.map(m=>m[axis]>=at ? {...m,[axis]:m[axis]+1}
     : m[axis]+m[span]>at ? {...m,[span]:m[span]+1} : m);
@@ -12,7 +19,7 @@ export function insertTableLine(axis:'row'|'col', at:number, rows:string[][], he
   if(axis==='row'){
     const next=rows.slice();
     next.splice(at,0,Array(count).fill(fill));
-    return {rows:next,bodyMerges,cellImages};
+    return {rows:next,bodyMerges,cellImages,cellAlignments};
   }
   const nextWidths=widths.map(w=>w*count/(count+1));
   nextWidths.splice(at,0,100/(count+1));
@@ -36,5 +43,5 @@ export function insertTableLine(axis:'row'|'col', at:number, rows:string[][], he
       break;
     }
   }
-  return {rows:nextRows,headerRows,columnWidths:columnWidths(nextWidths,count+1),bodyMerges,cellImages};
+  return {rows:nextRows,headerRows,columnWidths:columnWidths(nextWidths,count+1),bodyMerges,cellImages,cellAlignments};
 }

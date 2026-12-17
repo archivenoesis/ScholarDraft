@@ -25,6 +25,8 @@ export type TableBorderStyle =
 
 export type TableHeaderShade = 'default' | 'none' | 'subtle' | 'accent';
 
+export type CellAlignment = 'left' | 'center' | 'right' | 'justify';
+export type CellAlignments = Record<string, CellAlignment>;
 export type TableCellAlign = 'auto' | 'left' | 'center' | 'right';
 
 export interface TableMergeRegion {
@@ -103,6 +105,7 @@ export interface TableImage {
 }
 
 export interface AcademicTableData {
+  cellAlignments?: CellAlignments;
   cellImages?: TableImage[];
   id: string;
   title: string;

@@ -99,5 +99,70 @@ test('writing tools, file state, statistics and Home pins', async t => {
   await button('Close find').click();
   await editor.press('Control+z');
   assert.equal(await page.getByRole('textbox', { name: 'Paper Title' }).innerText(), 'Paper Title');
+  const checkRange=async selector=>{
+    await page.waitForFunction(selector=>{
+      const range=CSS.highlights.get('paper-current')?.values().next().value;
+      const target=document.querySelector(selector);
+      if(!range||!target)return false;
+      const rect=range.getBoundingClientRect(), box=target.getBoundingClientRect();
+      return rect.width>0 && rect.top>=box.top-3 && rect.bottom<=box.bottom+3 &&
+        rect.left>=box.left-3 && rect.right<=box.right+3 && rect.top>0 && rect.bottom<innerHeight;
+    },selector);
+    assert.equal(await page.locator('.find-block').count(),0);
+  };
+  await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
+    {type:'abstractBlock',attrs:{data:{abstract:'First token in the abstract',keywords:'token, sample'}}},
+    {type:'paragraph',content:[{type:'text',text:'Body token'}]},
+    {type:'academicTable',attrs:{id:'search',title:'Table token',
+      headerRows:[[{text:'Heading',rowSpan:2},{text:'Group',colSpan:2}],[{text:'token'},{text:'Other'}]],
+      rows:[['A','token token','hidden token'],['token','B','C']],
+      bodyMerges:[{row:0,col:1,rowSpan:1,colSpan:2}],footnote:'Footnote token'}},
+    {type:'paragraph'}
+  ]}));
+  const snapshot=()=>editor.evaluate(el=>el.editor.getJSON());
+  const before=await snapshot();
+  await editor.getByLabel('Abstract',{exact:true}).press('Control+h');
+  await input.fill('token');
+  await text('1 of 9').waitFor();
+  await checkRange('[data-find-field="data.abstract"]');
+  await button('Next match').click();
+  await checkRange('[data-find-field="data.keywords"]');
+  await button('Next match').click();
+  await editor.locator('.find-current').waitFor();
+  await button('Next match').click();
+  await checkRange('[data-find-field="title"]');
+  await button('Next match').click();
+  await checkRange('[data-find-field="headerRows.1.0.text"]');
+  await button('Next match').click();
+  await checkRange('[data-find-field="rows.0.1"]');
+  await button('Next match').click();
+  await page.getByLabel('Replace with').fill('test');
+  await button('Replace').click();
+  await checkRange('[data-find-field="rows.1.0"]');
+  await button('Next match').click();
+  await checkRange('[data-find-field="footnote"]');
+  await button('Replace all').click();
+  await text('Replaced 8').waitFor();
+  const after=await snapshot();
+  const table=after.content[2].attrs;
+  assert.deepEqual(table.rows,[['A','test test','hidden token'],['test','B','C']]);
+  assert.equal(table.headerRows[1][0].text,'test');
+  assert.equal(table.footnote,'Footnote test');
+  assert.equal(after.content[0].attrs.data.abstract,'First test in the abstract');
+  await button('Close find').click();
+  await editor.press('Control+z');
+  await editor.press('Control+z');
+  assert.deepEqual(await snapshot(),before);
+  await page.goto(server.resolvedUrls.local[0]+'?template=imrad');
+  const methods=editor.locator('[data-find-field="data.structuredAbstract.methods"]');
+  await methods.fill('A structured token appears here.');
+  await methods.press('Control+h');
+  await input.fill('token');
+  await checkRange('[data-find-field="data.structuredAbstract.methods"]');
+  await page.getByLabel('Replace with').fill('field');
+  await button('Replace').click();
+  await page.waitForFunction(()=>document.querySelector('[data-find-field="data.structuredAbstract.methods"]').value==='A structured field appears here.');
+  await button('Close find').click();
+  assert.equal(await page.evaluate(()=>CSS.highlights.has('paper-current')),false);
   assert.deepEqual(errors, []);
 });
