@@ -45,7 +45,7 @@ export interface ChartSpec {
   data: string;
   xLabel: string;
   yLabel: string;
-  palette: 'journal' | 'contrast' | 'mono' | 'lagoon' | 'orchid' | 'clay';
+  palette: 'accessible' | 'journal' | 'contrast' | 'mono' | 'lagoon' | 'orchid' | 'clay';
   series: number; // Zero-based value column, or -1 for all series.
 }
 

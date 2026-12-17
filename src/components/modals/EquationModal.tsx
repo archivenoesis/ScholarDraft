@@ -88,7 +88,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setIsInline(false)}
+                aria-pressed={!isInline} onClick={() => setIsInline(false)}
                 className={`py-2 px-3 rounded border text-xs font-medium ${
                   !isInline
                     ? 'bg-blue-900 text-white border-blue-900'
@@ -96,10 +96,11 @@ export const EquationModal: React.FC<EquationModalProps> = ({
                 }`}
               >
                 Display Equation ({nextEquationNumber})
+                <kbd className="block mt-1 text-[11px] opacity-80">{getShortcutLabel('insertEquation')}</kbd>
               </button>
               <button
                 type="button"
-                onClick={() => setIsInline(true)}
+                aria-pressed={isInline} onClick={() => setIsInline(true)}
                 className={`py-2 px-3 rounded border text-xs font-medium ${
                   isInline
                     ? 'bg-blue-900 text-white border-blue-900'
@@ -107,6 +108,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
                 }`}
               >
                 Inline Math ($...$)
+                <kbd className="block mt-1 text-[11px] opacity-80">{getShortcutLabel('insertInlineEquation')}</kbd>
               </button>
             </div>
           )}
@@ -135,7 +137,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
             <label className="block text-xs font-medium text-slate-700 mb-1">
               LaTeX Expression
             </label>
-            <textarea
+            <textarea autoFocus
               rows={3}
               value={latex}
               onChange={(e) => setLatex(e.target.value)}

@@ -11,8 +11,11 @@ require('./deep-model.cjs').enableModelDownload(ipcMain, () => mainWindow);
 let pendingOpenFilePath = null;
 let autoUpdaterInstance = null;
 let manualUpdateCheck = false;
+let checking = false;
+let latestStatus = null;
 
 function sendUpdateStatus(payload) {
+  latestStatus = payload;
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('scholardraft:update-status', {
       releaseUrl: RELEASES_URL,
@@ -61,6 +64,7 @@ function getAutoUpdater() {
         const res = await fetch(
           'https://api.github.com/repos/archivenoesis/ScholarDraft/releases/latest',
           {
+            signal: AbortSignal.timeout(10000),
             headers: {
               Accept: 'application/vnd.github+json',
               'User-Agent': 'ScholarDraft',
@@ -124,7 +128,13 @@ function getAutoUpdater() {
 }
 
 async function triggerUpdateCheck(isManual = false) {
-  manualUpdateCheck = isManual;
+  // A dismissed download can be reopened from Home, File or Help. Never
+  // replace a staged installer or an active download with a second check.
+  if (['downloading', 'downloaded'].includes(latestStatus?.state)) {
+    if (isManual) sendUpdateStatus(latestStatus);
+    return { started: true };
+  }
+  if (!isManual && (checking || latestStatus)) return { started: false };
   if (!app.isPackaged) {
     if (isManual) {
       sendUpdateStatus({
@@ -146,20 +156,31 @@ async function triggerUpdateCheck(isManual = false) {
     return { started: false };
   }
 
+  if (isManual) {
+    manualUpdateCheck = true;
+    sendUpdateStatus({ state: 'checking' });
+  }
+  if (checking) return { started: true };
+  checking = true;
   try {
-    if (isManual) {
-      sendUpdateStatus({ state: 'checking' });
+    const result = await updater.checkForUpdates();
+    if (!result && manualUpdateCheck) {
+      manualUpdateCheck = false;
+      sendUpdateStatus({ state: 'error', message: 'Automatic updates are unavailable for this installation. Download the latest installer from Releases.' });
+      return { started: false };
     }
-    await updater.checkForUpdates();
     return { started: true };
   } catch (err) {
-    if (isManual) {
+    if (manualUpdateCheck) {
+      manualUpdateCheck = false;
       sendUpdateStatus({
         state: 'error',
         message: String(err?.message || 'Could not reach GitHub Releases.'),
       });
     }
     return { started: false, error: String(err?.message || err) };
+  } finally {
+    checking = false;
   }
 }
 

@@ -65,11 +65,11 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await cell(2,2).press('Shift+Enter');
   await page.keyboard.type('Second');
   assert.equal(await cell(2,2).inputValue(),'E\nSecond');
-  const input=table.getByLabel('Cell image file');
+  const input=page.locator('.block-tools-dock').getByLabel('Cell image file');
   await input.setInputFiles({name:'Diagram.png',mimeType:'image/png',buffer:Buffer.from(data.split(',')[1],'base64')});
   const photo=table.getByRole('img',{name:'Diagram'});
   await photo.waitFor();
-  const insert=table.getByLabel('Insert row or column');
+  const insert=page.locator('.block-tools-dock').getByLabel('Insert row or column');
   await insert.selectOption('above');
   await cell(3,2).waitFor();
   await cell(3,2).click();
@@ -148,5 +148,31 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   assert.equal(group.headerRows[1][2].text,'Last');
   assert.equal(group.bodyMerges[0].rowSpan,3);
   assert.equal(group.rows[2][3],'9');
+  for (const template of ['ieee','apa','imrad','slr','blank']) {
+    if(template!=='ieee')await page.goto(server.resolvedUrls.local[0]+'?template='+template);
+    await prose.evaluate(el=>{
+      el.editor.commands.setContent({type:'doc',content:[
+        {type:'paragraph'},
+        {type:'academicTable',attrs:{id:'table',title:'Data',rows:[['1','2','3']]}},
+        {type:'academicFigure',attrs:{id:'chart',caption:'Results'}},
+        {type:'paragraph'},
+      ]});
+      el.editor.chain().focus().setTextSelection(1).run();
+    });
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('.paper-prose'));
+    await page.keyboard.type('See table 1, fig 1. Figure 12 and stable 1. FIG. 1');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type(' and table 1');
+    await page.keyboard.press('Enter');
+    const fig=template==='ieee'?'Fig. 1':'Figure 1';
+    const tbl=template==='ieee'?'Table I':'Table 1';
+    assert.deepEqual(await refs.allInnerTexts(),[tbl,fig,fig,tbl],template);
+    assert.equal(await prose.locator(':scope > p').first().textContent(),
+      'See '+tbl+', '+fig+'. Figure 12 and stable 1. '+fig+' and '+tbl);
+    assert.equal(await prose.locator(':scope > p').count(),3);
+    assert.equal(await prose.locator('figcaption .font-bold').innerText(),fig+'.');
+    assert.ok(await refs.evaluateAll(nodes=>nodes.every(el=>
+      getComputedStyle(el.querySelector('[role=link]')).color===getComputedStyle(el.closest('p')).color)));
+  }
   assert.deepEqual(errors,[]);
 });

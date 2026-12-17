@@ -71,6 +71,11 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
     editor,
     selector: ({ editor }) => editor?.state.doc.attrs.autoIndentH2,
   });
+  const bullet = useEditorState({
+    editor,
+    selector: ({ editor }) => editor?.isActive('bulletList')
+      ? editor.getAttributes('bulletList').bullet ?? 'disc' : '',
+  });
   const numbering = useEditorState({
     editor,
     selector: ({ editor }) => editor?.isActive('orderedList')
@@ -92,7 +97,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   const btnActive = 'bg-blue-900/10 text-blue-950 ring-1 ring-blue-900/30';
 
   return (
-    <div className="editor-ribbon no-print bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none z-20">
+    <div className="editor-ribbon no-print bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex items-center justify-start gap-2 shrink-0 select-none z-20">
       {/* Left: Text Formatting Controls */}
       <ToolRow label="formatting tools">
         {/* Undo / Redo */}
@@ -275,6 +280,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           >
             <List className="w-3.5 h-3.5" />
           </button>
+          <NumberingPicker editor={editor} value={bullet} bullets />
           <button
             type="button"
             onClick={() => editor.chain().focus().toggleOrderedList().run()}
@@ -290,17 +296,18 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
       </ToolRow>
 
       <ToolRow label="insert tools">
+        <span className="ribbon-divider" aria-hidden="true" />
         <PaperPartsMenu editor={editor} removed={removedParts} />
         <div className="inline-flex rounded border border-slate-200 bg-white overflow-hidden">
           <button
             type="button"
             onClick={() => handleInsertSectionHeading(false)}
             className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-            data-tooltip="Insert Auto-Numbered Section"
+            aria-label="Section" data-tooltip="Insert Auto-Numbered Section"
             data-shortcut={getShortcutLabel('insertSection')}
           >
             <Heading2 className="w-3.5 h-3.5 text-blue-900" />
-            <span>Section</span>
+            <span className="section-label">Section</span>
           </button>
           <button
             type="button"
@@ -309,38 +316,18 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
             data-tooltip="Insert Subsection Heading"
             data-shortcut={getShortcutLabel('insertSubsection')}
           >
-            + Sub
+            <span className="sub-label">Sub</span><span className="sub-suffix">section</span>
           </button>
           <button type="button" aria-label="Auto-indent after H2" aria-pressed={!!autoIndent}
             data-tooltip="Auto-indent after H2. Shift+Tab removes one indent."
             onClick={() => editor.view.dispatch(editor.state.tr.setDocAttribute('autoIndentH2', !autoIndent))}
             className="inline-flex items-center gap-1 border-l border-slate-200 px-2 text-[11px] font-medium text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-100 aria-pressed:text-blue-900">
-            <IndentIncrease size={14} /> H2 indent {autoIndent ? 'on' : 'off'}
+            <IndentIncrease size={14} /> <span className="action-label">H2 indent {autoIndent ? 'on' : 'off'}</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onInsertFigure}
-          data-tooltip="Import Figure"
-          data-shortcut={getShortcutLabel('insertFigure')}
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <ImagePlus className="w-3.5 h-3.5 text-blue-900" />
-          <span>Import Figure</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onInsertChart}
-          data-tooltip="Create a chart from spreadsheet data"
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <ChartColumn className="w-3.5 h-3.5 text-blue-900" />
-          <span>Insert Chart</span>
-        </button>
-
-        <button
+        <span className="ribbon-divider" aria-hidden="true" />
+        <button aria-label="Insert Table"
           type="button"
           onClick={onInsertTable}
           data-tooltip="Insert Table"
@@ -348,11 +335,31 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Table2 className="w-3.5 h-3.5 text-blue-900" />
-          <span>Insert Table</span>
+          <span className="action-label"><span className="action-prefix">Insert </span>Table</span>
         </button>
-        {editor&&<AssetLibrary editor={editor}/>}
 
-        <button
+        <button aria-label="Import Figure"
+          type="button"
+          onClick={onInsertFigure}
+          data-tooltip="Import Figure"
+          data-shortcut={getShortcutLabel('insertFigure')}
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+        >
+          <ImagePlus className="w-3.5 h-3.5 text-blue-900" />
+          <span className="action-label"><span className="action-prefix">Import </span>Figure</span>
+        </button>
+
+        <button aria-label="Insert Chart"
+          type="button"
+          onClick={onInsertChart}
+          data-tooltip="Create a chart from spreadsheet data"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+        >
+          <ChartColumn className="w-3.5 h-3.5 text-blue-900" />
+          <span className="action-label"><span className="action-prefix">Insert </span>Chart</span>
+        </button>
+
+        <button aria-label="Equation"
           type="button"
           onClick={onInsertEquation}
           data-tooltip="Insert Equation"
@@ -360,10 +367,10 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Sigma className="w-3.5 h-3.5 text-blue-900" />
-          <span>Equation</span>
+          <span className="action-label">Equation</span>
         </button>
 
-        <button
+        <button aria-label="Paste LaTeX"
           type="button"
           onClick={onOpenLatexImport}
           data-tooltip="Paste Entire LaTeX / .tex File"
@@ -371,20 +378,24 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <FileCode2 className="w-3.5 h-3.5 text-blue-900" />
-          <span>Paste LaTeX</span>
+          <span className="action-label"><span className="action-prefix">Paste </span>LaTeX</span>
         </button>
 
+        <span className="ribbon-divider" aria-hidden="true" />
         <CrossReferencePicker editor={editor} template={templateId} />
-        <button
+        <button aria-label="Insert Citation"
           type="button"
           onClick={onInsertCitation}
           data-tooltip="Insert Citation / References"
           data-shortcut={getShortcutLabel('insertCitation')}
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-blue-900 hover:bg-blue-800 text-xs font-medium text-white whitespace-nowrap shadow-2xs"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Quote className="w-3.5 h-3.5" />
-          <span>Insert Citation</span>
+          <span className="action-label"><span className="action-prefix">Insert </span>Citation</span>
         </button>
+        <span className="ribbon-divider" aria-hidden="true" />
+        {editor&&<AssetLibrary editor={editor}/>}
+
       </ToolRow>
     </div>
   );

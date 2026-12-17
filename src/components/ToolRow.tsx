@@ -6,18 +6,21 @@ export function ToolRow({children,label}: {children:React.ReactNode;label:string
   const [overflow,setOverflow]=useState(false);
   const [end,setEnd]=useState(false);
   function update(){
-    const el=row.current!;
-    setOverflow(el.scrollWidth>el.clientWidth+1);
+    const el=row.current;
+    if(!el?.parentElement)return;
+    setOverflow(el.scrollWidth>el.parentElement.clientWidth+1);
     setEnd(el.scrollLeft+el.clientWidth>=el.scrollWidth-2);
   }
   useLayoutEffect(()=>{
     const observer=new ResizeObserver(update);
+    observer.observe(row.current!.parentElement!);
     observer.observe(row.current!);
+    for(const child of row.current!.children)observer.observe(child);
     return ()=>observer.disconnect();
   },[]);
-  return <div className="tool-row">
+  return <div className="tool-row" role="group" aria-label={label}>
     <div ref={row} className="tool-strip flex flex-wrap items-center gap-1" onScroll={update}
-      onMouseDown={e=>{if(!(e.target instanceof HTMLSelectElement))e.preventDefault();}}>
+      onMouseDown={e=>{if(!(e.target instanceof HTMLSelectElement) && !e.currentTarget.closest('.block-tools-dock'))e.preventDefault();}}>
       {children}
     </div>
     {overflow&&<button type="button" className="tool-scroll shrink-0 rounded text-blue-900 hover:bg-blue-100"

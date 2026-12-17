@@ -172,6 +172,7 @@ export default function ChartModal({ initial, table, onConfirm, onClose }: Props
                     </button>
                   ))}
                 </div>
+                <p className="mt-2 text-xs text-slate-600">For grayscale printing, use Hatched to distinguish series by pattern, line style or marker.</p>
               </fieldset>
             </section>
             <section className="min-w-0 bg-slate-50 px-5 py-4 space-y-3">

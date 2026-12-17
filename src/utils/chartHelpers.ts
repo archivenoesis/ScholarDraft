@@ -15,7 +15,7 @@ export function initialChart(table?: AcademicTableData): ChartSpec {
     });
     data = Papa.unparse([header, ...table.rows], { newline: '\n' });
   }
-  return { kind: 'bar', style: 'minimal', data, palette: 'journal', xLabel: '', yLabel: '', series: -1 };
+  return { kind: 'bar', style: 'hatched', data, palette: 'accessible', xLabel: '', yLabel: '', series: -1 };
 }
 
 export function readChartData(data: string) {

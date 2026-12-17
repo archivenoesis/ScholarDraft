@@ -22,6 +22,7 @@ export type ShortcutId =
   | 'insertFigure'
   | 'insertTable'
   | 'insertEquation'
+  | 'insertInlineEquation'
   | 'pasteLatex'
   | 'insertCitation'
   | 'openPapers'
@@ -163,6 +164,13 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
     win: 'Alt+Shift+T',
     macCombo: { code: 'KeyT', meta: true, alt: true },
     winCombo: { code: 'KeyT', alt: true, shift: true },
+  },
+  insertInlineEquation: {
+    id: 'insertInlineEquation',
+    mac: 'Option+=',
+    win: 'Alt+=',
+    macCombo: { code: 'Equal', alt: true },
+    winCombo: { code: 'Equal', alt: true },
   },
   insertEquation: {
     id: 'insertEquation',

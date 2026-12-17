@@ -1,3 +1,4 @@
+import { assetLabel } from '../utils/crossReferences';
 import { BlockTools } from '../components/BlockTools';
 import { FigureAdjustments } from '../components/FigureAdjustments';
 import { useAssetNumber } from './CrossReference';
@@ -18,7 +19,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
   updateAttributes,
   deleteNode,
 }) => {
-  const { selectedBlockId, isViewMode, setSelectedBlockId, onEditFigure } =
+  const { templateId, selectedBlockId, isViewMode, setSelectedBlockId, onEditFigure } =
     usePaperEditorContext();
   const image=useRef<HTMLImageElement>(null);
   const [adjusting,setAdjusting]=React.useState(false);
@@ -73,12 +74,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
         if (!isViewMode) setSelectedBlockId(blockKey);
       }}
     >
-      {/* Floating Toolbar when Figure is Selected */}
       {isSelected && (<BlockTools>
-        <div
-          className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+6px)] z-20 flex w-max max-w-[85vw] flex-wrap justify-center items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
           <MoveBlock editor={editor} getPos={getPos}/>
           <button
             type="button"
@@ -149,7 +145,6 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
           >
             <Trash2 className="w-3 h-3" />
           </button>
-        </div>
       </BlockTools>)}
 
       <input
@@ -195,7 +190,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
           className="mt-1.5 text-[8pt] leading-[1.25] text-slate-900 text-center max-w-full px-1"
           style={{ fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif' }}
         >
-          <span className="font-bold">Fig. {figureNumber}.</span>{' '}
+          <span className="font-bold">{assetLabel('academicFigure', figureNumber, templateId)}.</span>{' '}
           <span>
             {caption || (
               <span className="italic text-amber-700">

@@ -5,18 +5,22 @@ import { Plugin, type Transaction } from '@tiptap/pm/state';
 
 const newId = () => crypto.randomUUID?.() ?? 'asset-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 
-export function paperAssets(doc: Node) {
+const assetTypes = new Set(['academicTable','academicFigure','academicEquation']);
+
+export function paperAssets(doc: Node, includeEquations = false) {
   const items: {node:Node; pos:number}[] = [];
   doc.descendants((node,pos)=>{
-    if (node.type.name === 'academicTable' || node.type.name === 'academicFigure') items.push({node,pos});
+    if (includeEquations ? assetTypes.has(node.type.name) :
+      node.type.name === 'academicTable' || node.type.name === 'academicFigure') items.push({node,pos});
     return !node.isTextblock;
   });
   return items;
 }
 
+// Preserve older stored inline equations when writing other library changes.
 export function storedAssets(doc:Node):JSONContent[] {
   return Array.isArray(doc.attrs.storedAssets) ? doc.attrs.storedAssets.filter((item:JSONContent)=>
-    item?.attrs && (item.type==='academicTable'||item.type==='academicFigure')) : [];
+    item?.attrs && (assetTypes.has(item.type??'') || item.type==='inlineEquation')) : [];
 }
 
 // A replacement confined to one text block cannot add or remove a paper block.
@@ -38,7 +42,8 @@ export const PaperAssets = Extension.create({
     view.dispatch(state.tr.setMeta('initializeAssets',true));
   },
   addGlobalAttributes(){
-    return [{types:['doc'],attributes:{storedAssets:{default:null,rendered:false}}}];
+    return [{types:['academicEquation'],attributes:{id:{default:null,rendered:false}}},
+      {types:['doc'],attributes:{storedAssets:{default:null,rendered:false}}}];
   },
   addProseMirrorPlugins(){
     return [new Plugin({
@@ -46,7 +51,7 @@ export const PaperAssets = Extension.create({
         if(!transactions.some(t=>t.getMeta('initializeAssets')||(t.docChanged&&!isInlineEdit(t)))) return null;
         const tr=after.tr;
         const ids=new Set<string>();
-        const live=paperAssets(after.doc);
+        const live=paperAssets(after.doc,true);
         for(const {node,pos} of live){
           let id=node.attrs.id;
           if(!id||ids.has(id)){
@@ -57,7 +62,7 @@ export const PaperAssets = Extension.create({
         }
         const stored=storedAssets(after.doc);
         const next=stored.filter(item=>!ids.has(item.attrs!.id));
-        for(const {node} of paperAssets(before.doc)){
+        for(const {node} of paperAssets(before.doc,true)){
           if(ids.has(node.attrs.id) || (!node.attrs.id && live.some(item=>item.node===node)))continue;
           next.push({...node.toJSON(),attrs:{...node.attrs,id:node.attrs.id||newId()}});
         }

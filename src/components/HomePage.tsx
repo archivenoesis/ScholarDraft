@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import logo from '../scholardraft.svg';
-import { ArrowLeft, ArrowRight, ScanText, UploadCloud, Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Pin, Search, Trash2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ScanText, UploadCloud, Clock3, Download, FileCode2, FilePlus2, FileText, FolderOpen, MoreHorizontal, Pin, RefreshCw, Search, Trash2 } from 'lucide-react';
 import type { SavedPaperEntry } from '../utils/localLibrary';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
 
 import ResearchPanel, { desktopChecks, DesktopNotice } from './CheckEntry';
 
 interface HomePageProps {
+  desktopVersion: string | null;
+  onCheckForUpdates?: () => void;
   savedPapers: SavedPaperEntry[];
   onStartNewPaper: () => void;
   onOpenFile: () => void;
@@ -50,6 +52,13 @@ export function HomePage(props: HomePageProps) {
           <img src={logo} alt="" width={36} height={36} />
           <span className="font-display text-lg font-bold tracking-tight">ScholarDraft</span>
           <span className="border-l border-slate-200 pl-3 text-sm text-slate-500">{checker?'AI Check':'Home'}</span>
+          {props.onCheckForUpdates && !checker && <div className="ml-auto flex items-center gap-3">
+            {props.desktopVersion && <span className="text-xs text-slate-500">v{props.desktopVersion}</span>}
+            <button type="button" onClick={props.onCheckForUpdates}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-blue-900 hover:bg-blue-50">
+              <RefreshCw size={14}/> Check for Updates
+            </button>
+          </div>}
           {checker&&<button className="ml-auto flex items-center gap-2 text-sm font-medium text-blue-900 hover:underline" onClick={()=>setChecker(undefined)}>
             <ArrowLeft size={16}/> Back to projects
           </button>}

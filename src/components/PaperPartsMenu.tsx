@@ -67,9 +67,9 @@ export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: R
 
   return (
     <div className="relative" ref={root}>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)}
+      <button type="button" aria-label="Paper Parts" data-tooltip="Paper Parts" aria-expanded={open} onClick={() => setOpen(v => !v)}
         className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 border border-slate-200 bg-white rounded hover:bg-blue-50 aria-expanded:bg-blue-50">
-        <LayoutList size={14} className="text-blue-900"/> Paper Parts <ChevronDown size={12}/>
+        <LayoutList size={14} className="text-blue-900"/> <span className="action-label">Paper Parts</span> <ChevronDown size={12}/>
       </button>
       {open && <div className="parts-menu absolute top-full left-0 mt-1.5 rounded-lg border border-slate-200 bg-white shadow-xl w-64 p-1.5 z-40">
         {parts.map(({ type, label, Icon }) => {

@@ -617,6 +617,11 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       selectThrough(rect);
       return;
     }
+    // Only the field itself should start a native text selection.
+    if (e.target instanceof Element && !e.target.closest('textarea,button,input')) {
+      e.preventDefault();
+      root.current?.focus({preventScroll:true});
+    }
     anchorRectRef.current=rect;
     isDraggingCellsRef.current=true;
     setCellRange(rect);
@@ -642,17 +647,27 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   };
 
   useEffect(()=>{
+    let selectingCells=false;
     const move=(e:MouseEvent)=>{
       if(!isDraggingCellsRef.current)return;
       if(!(e.buttons&1)){stop();return;}
       const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-cell-section]');
-      if(!cell||!root.current?.contains(cell))return;
+      if(!cell||!root.current?.contains(cell)){
+        e.preventDefault();
+        return;
+      }
       const d=cell.dataset;
       const row=Number(d.cellRow),col=Number(d.cellCol);
+      const anchor=anchorRectRef.current;
+      if(!anchor)return;
+      if(!selectingCells && anchor.section===d.cellSection &&
+         anchor.startRow===row && anchor.startCol===col)return;
+      selectingCells=true;
+      e.preventDefault();
       selectThrough({section:d.cellSection as ActiveCellRange['section'],startRow:row,startCol:col,
         endRow:row+Number(d.cellRspan||1)-1,endCol:col+Number(d.cellCspan||1)-1});
     };
-    const stop=()=>{isDraggingCellsRef.current=false;};
+    const stop=()=>{isDraggingCellsRef.current=false;selectingCells=false;};
     window.addEventListener('mousemove',move);
     window.addEventListener('mouseup',stop);
     window.addEventListener('blur',stop);
@@ -758,7 +773,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         data-cell-range={cellRange?.section}
         data-table-layout={JSON.stringify(breaks)}
         className={`relative outline-none p-1.5 rounded transition-colors ${
-          showToolbar && parts.length===1 ? 'ring-1 ring-blue-900/60 bg-blue-50/20' : ''
+          showToolbar && !cellRange && parts.length===1 ? 'ring-1 ring-blue-900/60' : ''
         }`}
         onMouseDownCapture={() => selectThisTableOnly()}
         onFocusCapture={e=>{
@@ -803,11 +818,15 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
           if (e.key !== 'Escape') e.stopPropagation();
         }}
       >
-        {/* Floating Table Toolbar */}
         {showToolbar && (<BlockTools>
-          <div className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+4px)] w-max max-w-[min(544px,83vw)] z-20 flex items-center justify-center">
-            <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans max-w-[95vw]">
               <MoveBlock editor={editor} getPos={getPos}/>
+              <button type="button" className="p-1 hover:bg-slate-700 rounded" onMouseDown={e=>e.preventDefault()}
+                onClick={()=>{
+                  anchorRectRef.current={section:'header',startRow:0,endRow:0,startCol:0,endCol:0};
+                  selectThrough({section:'body',startRow:rows.length-1,endRow:rows.length-1,startCol:leafColCount-1,endCol:leafColCount-1});
+                  const at=getPos();
+                  if(typeof at==='number')editor.commands.setNodeSelection(at);
+                }}>Select table</button>
               <select aria-label="Insert row or column" value="" disabled={!cellRange||cellRange.section==='both'}
                 onChange={e=>{
                   if(!cellRange)return;
@@ -823,22 +842,6 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                 <option value="left">Column left</option>
                 <option value="right">Column right</option>
               </select>
-              <input ref={upload} type="file" className="hidden" aria-label="Cell image file" accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importImage(file);}}/>
-              <button type="button" disabled={!cellRange||cellRange.section==='both'||isMultiCellSelected} onClick={()=>upload.current?.click()}
-                className="rounded px-1.5 py-1 hover:bg-slate-700 disabled:opacity-40" aria-label="Import cell image">
-                {currentImage?'Replace image':'Image'}
-              </button>
-              {currentImage&&!isMultiCellSelected&&<button type="button" className="text-red-200" onClick={()=>updateAttributes({cellImages:cellImages.filter(x=>x!==currentImage)})}>Remove image</button>}
-              {imageError&&<span role="alert">{imageError}</span>}
-
-              <button type="button" className="p-1 hover:bg-slate-700 rounded" onMouseDown={e=>e.preventDefault()}
-                onClick={()=>{
-                  anchorRectRef.current={section:'header',startRow:0,endRow:0,startCol:0,endCol:0};
-                  selectThrough({section:'body',startRow:rows.length-1,endRow:rows.length-1,startCol:leafColCount-1,endCol:leafColCount-1});
-                  const at=getPos();
-                  if(typeof at==='number')editor.commands.setNodeSelection(at);
-                }}>Select table</button>
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -883,6 +886,15 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                 <Minus className="w-3 h-3" /> Col
               </button>
               <span className="w-px h-3.5 bg-slate-700" />
+              <input ref={upload} type="file" className="hidden" aria-label="Cell image file" accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importImage(file);}}/>
+              <button type="button" disabled={!cellRange||cellRange.section==='both'||isMultiCellSelected} onClick={()=>upload.current?.click()}
+                className="rounded px-1.5 py-1 hover:bg-slate-700 disabled:opacity-40" aria-label="Import cell image">
+                {currentImage?'Replace image':'Image'}
+              </button>
+              {currentImage&&!isMultiCellSelected&&<button type="button" className="text-red-200" onClick={()=>updateAttributes({cellImages:cellImages.filter(x=>x!==currentImage)})}>Remove image</button>}
+              {imageError&&<span role="alert">{imageError}</span>}
+
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -1014,8 +1026,6 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               >
                 <Trash2 className="w-3 h-3" />
               </button>
-            </div>
-          </div>
         </BlockTools>)}
 
         {/* Academic Table Title ABOVE the table */}
@@ -1127,6 +1137,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                             key={`${p.rIdx}-${p.cIdx}`}
                             colSpan={p.colSpan}
                             rowSpan={p.rowSpan}
+                            data-cell-selected={isSelectedCell || undefined}
                             data-cell-section="header"
                             data-cell-row={p.gridRow}
                             data-cell-col={p.gridCol}
@@ -1146,10 +1157,6 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                               p.colSpan > 1 && visual.borders === 'booktabs'
                                 ? 'border-b border-slate-400'
                                 : ''
-                            } ${
-                              isSelectedCell
-                                ? 'bg-blue-200/75 text-slate-950'
-                                : ''
                             } ${alignClass}`}
                           >
                             {imageAt('header',p.gridRow,p.gridCol,p.rowSpan,p.colSpan)}
@@ -1164,7 +1171,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                 }
                                 placeholder="Header"
                                 className={`w-full min-w-0 select-text bg-transparent outline-none rounded font-bold ${
-                                  visual.headerShade === 'accent' && !isSelectedCell
+                                  visual.headerShade === 'accent'
                                     ? 'text-white caret-white placeholder:text-blue-200/60 focus:bg-blue-900'
                                     : 'text-slate-950 caret-blue-700 placeholder:text-slate-400 focus:bg-blue-50/70'
                                 } ${alignClass}`}
@@ -1240,8 +1247,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           key={cIdx}
                           colSpan={colSpan}
                           rowSpan={rowSpan}
+                          data-cell-selected={isSelectedCell || undefined}
                           data-cell-section="body"
-                          style={isSelectedCell ? undefined : cellFormat(rIdx, cIdx)}
+                          style={cellFormat(rIdx, cIdx)}
                           data-cell-row={rIdx}
                           data-cell-col={cIdx}
                           data-cell-rspan={rowSpan}
@@ -1249,11 +1257,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           onMouseDown={(e) =>
                             beginCellDrag(e, 'body', rIdx, cIdx, rowSpan, colSpan)
                           }
-                          className={`${cellPadding(cIdx,colSpan)} ${cellBorderClass} ${
-                            isSelectedCell
-                              ? 'bg-blue-200/75'
-                              : ''
-                          } ${alignClass}`}
+                          className={`${cellPadding(cIdx,colSpan)} ${cellBorderClass} ${alignClass}`}
                         >
                           {imageAt('body',rIdx,cIdx,rowSpan,colSpan)}
                           {isViewMode || print ? (

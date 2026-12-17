@@ -1,4 +1,5 @@
-import { exportContent } from './crossReferences';
+import { bulletStyles } from '../extensions/ListNumbering';
+import { assetLabel, exportContent } from './crossReferences';
 import {
   AlignmentType,
   BorderStyle,
@@ -647,7 +648,9 @@ export async function buildDocxBlob(
             const childrenNodes = Array.isArray(p.content)
               ? (p.content as Array<Record<string, unknown>>)
               : [];
-            const prefix = pIdx === 0 ? (ordered ? `${liIdx + 1}. ` : '• ') : '';
+            const bullet = (listNode.attrs as {bullet?: string} | undefined)?.bullet;
+            const marker = bulletStyles.find(([id])=>id===bullet)?.[1] ?? bulletStyles[0][1];
+            const prefix = pIdx === 0 ? (ordered ? `${liIdx + 1}. ` : marker+' ') : '';
             bodyChildren.push(
               new Paragraph({
                 indent: { left: 360 * (depth + 1) },
@@ -770,7 +773,7 @@ export async function buildDocxBlob(
           spacing: { after: 140 },
           children: [
             new TextRun({
-              text: `Fig. ${figureCounter}. `,
+              text: `${assetLabel('academicFigure', figureCounter, templateId)}. `,
               bold: true,
               font: fontName,
               size: 16,
@@ -1311,7 +1314,7 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
       figNum += 1;
       lines.push(
         `![${String(attrs.alt || 'Figure')}](${String(attrs.src || '')})`,
-        `*Fig. ${figNum}. ${String(attrs.caption || '')}*`,
+        `*${assetLabel('academicFigure', figNum, templateId)}. ${String(attrs.caption || '')}*`,
         ''
       );
     } else if (type === 'academicTable') {

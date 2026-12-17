@@ -26,7 +26,8 @@ test('charts, table styles and text formatting survive editing and export', asyn
   const input = dialog.getByLabel('Chart data');
   const canvas = dialog.getByRole('img', { name: 'Chart preview' });
   const selected = async name => assert.equal(await button(name, dialog).getAttribute('aria-pressed'), 'true', name);
-  await selected('Minimal');
+  await selected('Hatched');
+  await selected(/^accessible$/i);
   const originalData = await input.inputValue();
   for (const name of ['Column', 'Bar', 'Stacked', 'Line', 'Area', 'Scatter', 'Pie', 'Doughnut']) {
     await button(name, dialog).click();
@@ -116,7 +117,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   assert.equal(await fill(0, 1), await fill(1, 2));
   assert.notEqual(await fill(0, 1), await fill(1, 1));
   await table.locator('td textarea').first().click();
-  const style = table.getByLabel('Switch Table Style');
+  const style = page.locator('.block-tools-dock').getByLabel('Switch Table Style');
   for (const preset of ['navy-bands', 'teal-stub', 'ledger', 'heatmap']) {
     await style.selectOption(preset);
     assert.equal(await style.inputValue(), preset);
@@ -148,7 +149,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   const saved=await editor.evaluate(el=>el.editor.getJSON().content[3].attrs.columnWidths);
   assert.equal(saved.length,3);
   assert.ok(Math.abs(saved.reduce((a,b)=>a+b)-100)<0.001);
-  await button('Design',table).click();
+  await button('Design',page.locator('.block-tools-dock')).click();
   await page.getByLabel('Table width',{exact:true}).fill('85');
   await button('Apply Table Design').click();
   const attrs=await editor.evaluate(el=>el.editor.getJSON().content[3].attrs);
@@ -177,7 +178,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   assert.equal(await cell.inputValue(),long);
   await header.fill('Method');
   await cell.fill('A, B');
-  await button('Chart this table', table).click();
+  await button('Chart this table',page.locator('.block-tools-dock')).click();
   assert.match(await input.inputValue(), /"A, B",30,1/);
   await button('Insert Chart', dialog).click();
   assert.deepEqual((await types()).slice(2, 5), ['academicFigure', 'academicTable', 'academicFigure']);
@@ -258,7 +259,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await page.locator('div').filter({ hasText: /^IEEE \/ Engineering Conference/ })
     .getByText('Sample Paper', { exact: true }).click();
   await table.locator('td textarea').first().click();
-  await button('Chart this table', table).click();
+  await button('Chart this table',page.locator('.block-tools-dock')).click();
   await dialog.getByLabel('Value series').selectOption({ label: 'Latency (ms)' });
   await button('Stacked', dialog).click();
   assert.match(await dialog.getByRole('alert').textContent(), /error bars/);
@@ -271,9 +272,9 @@ test('charts, table styles and text formatting survive editing and export', asyn
     return storage.timerId === null && storage.rafId === null;
   });
   await figure.click();
-  const chartBox = await figure.boundingBox();
+  const dockBox = await page.locator('.block-tools-dock').boundingBox();
   const editBox = await button('Edit Chart').boundingBox();
-  assert.ok(Math.abs(chartBox.y - editBox.y) < 50, 'Chart controls stay with the figure');
+  assert.ok(editBox.y >= dockBox.y && editBox.y + editBox.height <= dockBox.y + dockBox.height, 'Chart controls stay in the dock');
   await button('Edit Chart').click();
   await selected('Hatched');
   assert.equal(await dialog.getByLabel('Value series').inputValue(), '0');
@@ -401,6 +402,42 @@ test('Tab keeps focus on later pages and H2 indents can be cancelled or disabled
   assert.equal(await summary(), 0);
   await toggle.click();
   assert.equal(await summary(), 48);
+
+  for (const type of ['bulletList','orderedList']) {
+    await editor.evaluate((el,type)=>{
+      const paragraph=text=>({type:'paragraph',content:[{type:'text',text}]});
+      const item=text=>({type:'listItem',content:[paragraph(text)]});
+      el.editor.commands.setContent({type:'doc',content:[
+        ...Array(85).fill(paragraph('Body')),
+        {type,content:[item('First item'),item('Second item')]},
+      ]});
+    },type);
+    const first=editor.getByText('First item',{exact:true});
+    await first.click();
+    await page.keyboard.press('End');
+    const start=await caret();
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await caret(),start,type+' first item');
+    const firstBox=await first.boundingBox();
+    assert.ok(firstBox.y>=0 && firstBox.y<900,JSON.stringify(firstBox));
+    const second=editor.getByText('Second item',{exact:true});
+    await second.click();
+    await page.keyboard.press('End');
+    for (const key of ['Tab','Shift+Tab']) {
+      await page.keyboard.press(key);
+      await page.waitForFunction(()=>{
+        const {timerId,rafId}=document.querySelector('.paper-prose').editor.storage.academicPagination;
+        return timerId===null && rafId===null;
+      });
+      assert.equal(await editor.locator('li li').count(),key==='Tab'?1:0);
+      assert.deepEqual(await editor.evaluate(el=>{
+        const {$from}=el.editor.state.selection;
+        return [document.activeElement===el,$from.parent.textContent,$from.parentOffset];
+      }),[true,'Second item',11]);
+      const box=await second.boundingBox();
+      assert.ok(box.y>=0 && box.y<900,JSON.stringify(box));
+    }
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -461,6 +498,29 @@ test('table selection, moving blocks and restoring stored items', async t => {
     {type:'academicFigure',attrs:{id:'two',caption:'Diagram'}},
     {type:'paragraph'}
   ]}));
+  await editor.locator('p').first().click();
+  await button('Bullet style').click();
+  await page.getByRole('menuitemradio',{name:'Diamond'}).click();
+  await editor.locator('ul[data-bullet="diamond"]').waitFor();
+  await button('Bullet style').click();
+  assert.equal(await page.getByRole('menuitemradio',{checked:true}).innerText().then(text=>text.includes('Diamond')),true);
+  await page.locator('[role="menuitemradio"][aria-checked="true"]:focus').waitFor();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await editor.locator('ul[data-bullet="square"]').waitFor();
+  await button('Bullet List').click();
+  await editor.locator('ul').waitFor({state:'detached'});
+  await button('Numbering style').click();
+  await page.getByRole('menuitemradio',{name:'1.) 2.) 3.)'}).click();
+  await editor.locator('ol[data-numbering="dot-paren"]').waitFor();
+  await button('Numbering style').click();
+  assert.equal(await page.getByRole('menuitemradio',{checked:true}).getAttribute('aria-label'),'1.) 2.) 3.)');
+  await page.locator('[role="menuitemradio"][aria-checked="true"]:focus').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await editor.locator('ol[data-numbering="round"]').waitFor();
+  await button('Numbered List').click();
+  await editor.locator('ol').waitFor({state:'detached'});
   const table=editor.locator('.node-academicTable');
   const first=table.locator('td textarea').first();
   await first.click();
@@ -468,25 +528,44 @@ test('table selection, moving blocks and restoring stored items', async t => {
     const box=await el.boundingBox();
     await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
   };
+  assert.equal(await table.locator('[data-cell-selected]').count(),0);
   await point(first);
   await page.mouse.down();
   await point(table.locator('td').last());
-  const selected=table.locator('[data-cell-section][class*="bg-blue-200"]');
-  await page.waitForFunction(()=>document.querySelectorAll('[data-cell-section][class*="bg-blue-200"]').length===6);
+  const selected=table.locator('[data-cell-selected]');
+  await page.waitForFunction(()=>document.querySelectorAll('[data-cell-selected]').length===6);
   await point(table.locator('td').nth(1));
   await page.mouse.up();
   await selected.nth(2).waitFor({state:'detached'});
   assert.equal(await selected.count(),2);
+  assert.notEqual(await selected.first().evaluate(el=>getComputedStyle(el).boxShadow),'none');
+  assert.equal(await page.evaluate(()=>window.getSelection()?.toString()),'');
+  assert.equal(await table.locator('[data-cell-range]:focus').count(),1);
+  await first.click();
+  assert.notEqual(await first.evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
+  await page.keyboard.press('Enter');
+  assert.equal(await table.locator('td textarea').nth(3).evaluate(el=>el===document.activeElement),true);
+  await point(first);
+  await page.mouse.down();
+  await point(table.locator('td').nth(1));
+  await page.mouse.up();
+  await selected.nth(1).waitFor();
   await page.keyboard.press('Delete');
   assert.deepEqual(await editor.evaluate(el=>el.editor.getJSON().content[1].attrs.rows[0]),['','','C']);
   await first.click();
-  await button('Select table',table).click();
+  await button('Select table',page.locator('.block-tools-dock')).click();
   await selected.nth(8).waitFor();
   assert.equal(await selected.count(),9);
-  await button('Move down',table).click();
+  await first.click();
+  await page.keyboard.type('x');
+  assert.equal(await first.evaluate(el=>el===document.activeElement && el.selectionStart===el.selectionEnd && el.value==='x'),true);
+  assert.notEqual(await first.evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
+  await button('Select table',page.locator('.block-tools-dock')).click();
+  await selected.nth(8).waitFor();
+  await button('Move down',page.locator('.block-tools-dock')).click();
   assert.equal((await types())[2],'academicTable');
   await editor.evaluate(el=>el.editor.commands.deleteSelection());
-  await button('Tables & figures').click();
+  await button('Tables, figures & equations').click();
   await dialog.getByText('Stored only').first().waitFor();
   await button('Insert at cursor',dialog).click();
   assert.ok((await types()).includes('academicTable'));
@@ -495,10 +574,44 @@ test('table selection, moving blocks and restoring stored items', async t => {
     ed.commands.deleteRange({from:0,to:ed.state.doc.content.size});
     ed.commands.setContent(ed.getJSON());
   });
-  await button('Tables & figures').click();
+  await button('Tables, figures & equations').click();
   assert.equal(await dialog.getByText('Stored only').count(),2);
   page.once('dialog',d=>d.accept());
   await button('Delete from storage',dialog).first().click();
   assert.equal(await dialog.getByText('Stored only').count(),1);
+  await button('Close library').click();
+  await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
+    {type:'paragraph',content:[{type:'inlineEquation',attrs:{latex:'x_i'}}]},
+    {type:'academicEquation',attrs:{latex:'a^2+b^2'}}]}));
+  await button('Tables, figures & equations').click();
+  assert.equal(await dialog.locator('.katex').count(),1);
+  const equations=dialog.getByRole('switch',{name:'Equations'});
+  await equations.click();
+  assert.equal(await dialog.locator('.katex').count(),0);
+  await button('Close library').click();
+  await button('Tables, figures & equations').click();
+  assert.equal(await equations.getAttribute('aria-checked'),'false');
+  await equations.click();
+  assert.equal(await dialog.locator('.katex').count(),1);
+  await button('Close library').click();
+  await editor.evaluate(el=>el.editor.commands.deleteRange({from:1,to:2}));
+  await editor.evaluate(el=>el.editor.commands.deleteRange({from:2,to:3}));
+  await button('Tables, figures & equations').click();
+  assert.equal(await dialog.locator('article').filter({hasText:'x_i'}).count(),0);
+  const equationRow=dialog.locator('article').filter({hasText:'a^2+b^2'});
+  await equationRow.getByText('Stored only').waitFor();
+  await button('Insert at cursor',equationRow).click();
+  await button('Tables, figures & equations').click();
+  await equationRow.getByText('In paper',{exact:true}).waitFor();
+  assert.equal(await dialog.locator('.katex').count(),1);
+  await button('Close library').click();
+  await editor.click();
+  for(const [key,mode] of [['Alt+Equal',/Inline Math/],['Alt+Shift+KeyE',/Display Equation/]]){
+    await page.keyboard.press(key);
+    await page.getByRole('button',{name:mode,pressed:true}).waitFor();
+    await page.locator('textarea:focus').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByText('Insert Academic Equation').waitFor({state:'hidden'});
+  }
   assert.deepEqual(errors,[]);
 });

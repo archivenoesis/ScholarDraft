@@ -1,5 +1,6 @@
+import { DesktopUpdates, type UpdateControls } from './components/DesktopUpdates';
 import { GapCursor } from '@tiptap/pm/gapcursor';
-import { CrossReference } from './extensions/CrossReference';
+import { CrossReference, targets } from './extensions/CrossReference';
 import { PaperAssets, isInlineEdit } from './extensions/PaperAssets';
 import ResearchPanel from './components/CheckEntry';
 import { reviewHistory } from './research/history';
@@ -60,12 +61,8 @@ import {
 import {
   ArrowLeft,
   Check,
-  Download,
-  ExternalLink,
   Printer,
-  RefreshCw,
   Save,
-  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -92,7 +89,6 @@ import {
   TEMPLATE_METADATA,
 } from './utils/academicHelpers';
 import {
-  DesktopUpdateStatus,
   getDesktopBridge,
 } from './utils/desktopBridge';
 import {
@@ -272,7 +268,10 @@ export default function App() {
   const removedParts = removedByProject.current.get(activePaperId)!;
   const [latexModalOpen, setLatexModalOpen] = useState<boolean>(false);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
-  const [updateStatus, setUpdateStatus] = useState<DesktopUpdateStatus | null>(null);
+  const updateControls = useRef<UpdateControls>(null);
+  useEffect(() => {
+    void getDesktopBridge()?.getAppInfo().then(info => setDesktopVersion(info.version)).catch(() => {});
+  }, []);
   const [saveFlash, setSaveFlash] = useState<boolean>(false);
 
   const [fitZoom,setFitZoom]=useState(100);
@@ -864,6 +863,13 @@ export default function App() {
     }
   };
 
+  function previewNumber(kind: 'academicTable' | 'academicFigure', editPos?: number) {
+    if (!editor) return 1;
+    const { doc, selection } = editor.state;
+    const pos = editPos ?? (selection instanceof NodeSelection ? selection.to : selection.from);
+    return 1 + targets(doc).filter(item => item.kind === kind && item.pos < pos).length;
+  }
+
   const handleConfirmFigure = (data: Omit<AcademicFigureData, 'id'>) => {
     if (!editor) return;
     if (typeof figureModal.editPos === 'number') {
@@ -901,6 +907,7 @@ export default function App() {
     if (!editor) return;
     if (typeof equationModal.editPos === 'number') {
       const tr = editor.state.tr.setNodeMarkup(equationModal.editPos, undefined, {
+        ...editor.state.doc.nodeAt(equationModal.editPos)?.attrs,
         latex,
       });
       editor.view.dispatch(tr);
@@ -1331,17 +1338,7 @@ export default function App() {
           // Ignore malformed file
         }
       }),
-      desktop.onMenuCommand('scholardraft:update-status', (data) => {
-        const status = data as DesktopUpdateStatus | undefined;
-        if (status?.state) {
-          setUpdateStatus(status);
-        }
-      }),
     ];
-
-    void desktop.getAppInfo().then((info) => {
-      if (info?.version) setDesktopVersion(info.version);
-    });
 
     return () => unsubs.forEach((fn) => fn());
   }, [
@@ -1653,9 +1650,10 @@ export default function App() {
         setTableModal({ open: true });
         return;
       }
-      if (matchesShortcut(e, 'insertEquation')) {
+      const inlineMath = matchesShortcut(e, 'insertInlineEquation');
+      if (inlineMath || matchesShortcut(e, 'insertEquation')) {
         e.preventDefault();
-        setEquationModal({ open: true });
+        setEquationModal({ open: true, initialIsInline: inlineMath });
         return;
       }
       if (matchesShortcut(e, 'pasteLatex')) {
@@ -1861,12 +1859,7 @@ export default function App() {
 
   };
 
-  const handleCheckForUpdates = () => {
-    const desktop = getDesktopBridge();
-    if (!desktop) return;
-    setUpdateStatus({ state: 'checking' });
-    void desktop.checkForUpdates();
-  };
+  const handleCheckForUpdates = () => updateControls.current?.check();
 
   const currentFilename = formatAcademicFilename(filenameMeta);
   const currentTitle = extractPaperTitle(editorJson, currentFilename);
@@ -1921,6 +1914,8 @@ export default function App() {
         />
       ) : isHome ? (
         <HomePage
+          desktopVersion={desktopVersion}
+          onCheckForUpdates={getDesktopBridge() ? handleCheckForUpdates : undefined}
           savedPapers={savedPapers}
           onOpenFile={() => void handleOpenFile()}
           onOpenSavedPaper={handleOpenSavedPaper}
@@ -2039,88 +2034,6 @@ export default function App() {
             </div>
           ) : (
             <>
-              {/* Desktop Auto-Update Notification Bar */}
-              {updateStatus && (
-                <div className="no-print bg-blue-950 text-white px-3.5 py-1.5 text-xs flex items-center justify-between gap-3 shrink-0">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        updateStatus.state === 'checking' ||
-                        updateStatus.state === 'downloading'
-                          ? 'animate-spin text-blue-300'
-                          : 'text-blue-300'
-                      }`}
-                    />
-                    <span className="truncate">
-                      {updateStatus.state === 'checking' &&
-                        'Checking GitHub Releases for ScholarDraft updates...'}
-                      {updateStatus.state === 'available' &&
-                        `ScholarDraft v${updateStatus.version} is available!`}
-                      {updateStatus.state === 'not-available' &&
-                        (updateStatus.version || desktopVersion
-                          ? `You are on the latest version (v${updateStatus.version || desktopVersion}).`
-                          : 'You are on the latest version.')}
-                      {updateStatus.state === 'downloading' &&
-                        `Downloading update... ${updateStatus.percent ?? 0}%`}
-                      {updateStatus.state === 'downloaded' &&
-                        `Update v${updateStatus.version} is ready to install.`}
-                      {updateStatus.state === 'error' &&
-                        (updateStatus.message || 'Update check could not complete automatically.')}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    {updateStatus.state === 'available' && (
-                      <button
-                        type="button"
-                        onClick={() => void getDesktopBridge()?.downloadUpdate()}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-white text-blue-950 font-semibold hover:bg-blue-50"
-                      >
-                        <Download className="w-3 h-3" />
-                        Download Update
-                      </button>
-                    )}
-                    {updateStatus.state === 'downloaded' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          flushActivePaperSync();
-                          void getDesktopBridge()?.installUpdate();
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-400 text-slate-950 font-semibold hover:bg-emerald-300"
-                      >
-                        Restart &amp; Install
-                      </button>
-                    )}
-                    {(updateStatus.state === 'available' ||
-                      updateStatus.state === 'error') &&
-                      updateStatus.releaseUrl && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void getDesktopBridge()?.openExternalUrl(
-                              updateStatus.releaseUrl!
-                            )
-                          }
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-700 text-blue-100 hover:bg-blue-900"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          Releases
-                        </button>
-                      )}
-                    <button
-                      type="button"
-                      onClick={() => setUpdateStatus(null)}
-                      className="p-0.5 rounded text-blue-200 hover:text-white hover:bg-blue-900"
-                      data-tooltip="Dismiss Update Notice"
-                      aria-label="Dismiss"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {/* Zone 1: Top Menu & Action Bar */}
               <TopBar
                 templateId={templateId}
@@ -2175,7 +2088,6 @@ export default function App() {
             </>
           )}
 
-          <div className="block-tools-dock no-print" />
           {/* Zone 3 & 4: Center Paper Canvas + Collapsible Right Sidebar */}
           <div className="editor-workspace relative flex-1 min-w-0 min-h-0 flex overflow-hidden print-reset-layout">
             <PaperCanvas
@@ -2226,6 +2138,7 @@ export default function App() {
             )}
           </div>
 
+          <div className="block-tools-dock no-print" />
           {/* Bottom Status Bar */}
           {!isViewMode && (
             <StatusBar
@@ -2260,8 +2173,9 @@ export default function App() {
             </React.Suspense>
           )}
           <FigureModal
+            templateId={templateId}
             isOpen={figureModal.open && !figureModal.chartMode}
-            nextFigureNumber={analysis.figureCount + 1}
+            nextFigureNumber={figureModal.open ? previewNumber('academicFigure', figureModal.editPos) : 1}
             initialData={figureModal.initial}
             isEditing={typeof figureModal.editPos === 'number'}
             onClose={() => setFigureModal({ open: false })}
@@ -2271,7 +2185,7 @@ export default function App() {
           <TableModal
             isOpen={tableModal.open}
             templateId={templateId}
-            nextTableNumber={analysis.tableCount + 1}
+            nextTableNumber={tableModal.open ? previewNumber('academicTable', tableModal.editPos) : 1}
             initialData={tableModal.initial}
             isEditing={typeof tableModal.editPos === 'number'}
             onClose={() => setTableModal({ open: false })}
@@ -2309,6 +2223,7 @@ export default function App() {
         onInsertIntoCurrent={isHome ? undefined : handleInsertLatexIntoCurrent}
       />
 
+      <DesktopUpdates ref={updateControls} beforeInstall={flushActivePaperSync} />
       <ShortcutTooltipLayer />
     </PaperEditorProvider>
   );

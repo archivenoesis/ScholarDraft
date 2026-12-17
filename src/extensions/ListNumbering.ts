@@ -1,5 +1,10 @@
 import { Extension } from '@tiptap/core';
 
+export const bulletStyles = [
+  ['disc', '•', 'Solid circle'], ['circle', '○', 'Open circle'], ['square', '▪', 'Square'],
+  ['diamond', '◆', 'Diamond'], ['dash', '–', 'Dash'], ['check', '✓', 'Check mark'],
+] as const;
+
 export const numberingStyles = [
   ['decimal', '1.'], ['paren', '1)'], ['dot-paren', '1.)'],
   ['round', '(1)'], ['square', '[1]'], ['alpha', 'a)'],
@@ -8,8 +13,24 @@ export const numberingStyles = [
 
 export const ListNumbering = Extension.create({
   name: 'listNumbering',
+  // Run after ListItem's nest/lift shortcuts. When no list move is possible
+  // (e.g. the first item), keep Tab from moving focus to the page controls.
+  priority: 90,
+  addKeyboardShortcuts() {
+    const keepListFocus = () => this.editor.isEditable && this.editor.isActive('listItem');
+    return { Tab: keepListFocus, 'Shift-Tab': keepListFocus };
+  },
   addGlobalAttributes() {
     return [{
+      types: ['bulletList'],
+      attributes: {
+        bullet: {
+          default: null,
+          parseHTML: element => element.dataset.bullet ?? null,
+          renderHTML: attrs => attrs.bullet ? { 'data-bullet': attrs.bullet } : {},
+        },
+      },
+    }, {
       types: ['orderedList'],
       attributes: {
         numbering: {

@@ -11,6 +11,9 @@ export const chartStyles: Record<ChartStyle, string> = {
 };
 
 export const palettes: Record<ChartSpec['palette'], string[]> = {
+  // Darker subset of the Okabe–Ito palette for a white paper background.
+  // https://jfly.uni-koeln.de/color/index.html
+  accessible: ['#0072b2', '#d55e00', '#009e73', '#cc79a7', '#000000'],
   journal: ['#214b86', '#148478', '#ca601f', '#824886', '#8a7320', '#9f334a'],
   contrast: ['#004488', '#bb5566', '#dda329', '#28785b', '#70378e', '#2786a0'],
   mono: ['#171e29', '#6a7280', '#adb3bc', '#414954', '#8c939b', '#cbd0d5'],
@@ -38,11 +41,13 @@ function hatch(chart: Chart, color: string, index: number, mini: boolean, area: 
   ctx.fillRect(0, 0, step, step);
   ctx.fillStyle = ctx.strokeStyle = color + (area ? '85' : 'cf');
   ctx.lineWidth = mini ? 1 : 1.7;
-  const pattern = index % 5;
+  const pattern = index % 6;
   if (pattern === 1) {
     ctx.beginPath();
     ctx.arc(step / 2, step / 2, step / 5, 0, Math.PI * 2);
     ctx.fill();
+  } else if (pattern === 5) {
+    ctx.fillRect(step / 2, 0, ctx.lineWidth, step);
   } else if (pattern === 3) {
     ctx.fillRect(0, step / 2, step, ctx.lineWidth);
   } else {
@@ -103,7 +108,7 @@ export function chartAppearance(spec: ChartSpec, mini: boolean) {
   };
   const size = (n: number) => mini ? n * 0.4 : n;
   const symbols = ['circle', 'rectRot', 'triangle', 'rect'] as const;
-  const dashes = [[], [10, 6], [2, 5], [10, 4, 2, 4]];
+  const dashes = [[], [10, 6], [2, 5], [10, 4, 2, 4], [5, 4], [14, 4, 4, 4]];
 
   // The backdrop is part of the image so the same contrast survives PNG,
   // print and Word export. Brushes need the final plot bounds after layout.

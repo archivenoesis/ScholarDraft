@@ -217,6 +217,9 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       const hasRealMutation = mutations.some((m) => {
         const t = m.target as HTMLElement | null;
         if (t?.getAttribute?.('data-pagination-spacer') === 'true') return false;
+        // Updating textarea.defaultValue replaces a text node on every key.
+        // The editor transaction and resize observer track the visible grid.
+        if (t instanceof HTMLTextAreaElement && t.closest('.table-field')) return false;
         const added = Array.from(m.addedNodes);
         const removed = Array.from(m.removedNodes);
         const allSpacers =

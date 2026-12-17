@@ -9,10 +9,10 @@ import type { TemplateId } from '../types/paper';
 export function CrossReferencePicker({editor,template}:{editor:Editor;template:TemplateId}){
   const [open,setOpen]=useState(false);
   return <>
-    <button type="button" aria-haspopup="dialog" onClick={()=>setOpen(true)}
+    <button type="button" aria-haspopup="dialog" aria-label="Cross-reference" onClick={()=>setOpen(true)}
       data-tooltip="Refer to a figure or table"
       className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-medium text-slate-800 hover:border-blue-900/50 hover:bg-blue-50">
-      <Link2 size={14} className="text-blue-900"/>Cross-reference
+      <Link2 size={14} className="text-blue-900"/><span className="action-label">Cross-reference</span>
     </button>
     {open&&createPortal(<Picker editor={editor} template={template} close={()=>setOpen(false)}/>,document.body)}
   </>;
@@ -31,7 +31,7 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
   const items=targets(editor.state.doc);
   const matches=items.filter(item=>{
     const group=item.kind==='academicFigure'?'Figures':'Tables';
-    const text=[assetLabel(item.kind,item.number,template),group.slice(0,-1)+' '+item.number,item.title].join(' ');
+    const text=[assetLabel(item.kind,item.number,template),group.slice(0,-1)+' '+item.number,item.kind==='academicFigure'?'Fig '+item.number:'',item.title].join(' ');
     return (filter==='All'||filter===group)&&text.toLowerCase().includes(query.trim().toLowerCase());
   });
   const {from,to,$from}=editor.state.selection;
@@ -71,6 +71,6 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
         </button>;
       })}
     </div>
-    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Numbers update automatically. Click a reference to jump to its target.':'Place the cursor in a paragraph before inserting a reference.'}</p>
+    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Type “table 1” or “fig 1” in your paper, then press Space or Tab. Linked numbers update automatically.':'Place the cursor in a paragraph before inserting a reference.'}</p>
   </dialog>;
 }

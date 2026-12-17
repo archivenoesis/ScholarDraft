@@ -357,6 +357,12 @@
   margin: 4pt 0 6pt 0;
 }
 
+.paper-prose ul[data-bullet="circle"] { list-style-type: circle; }
+.paper-prose ul[data-bullet="square"] { list-style-type: square; }
+.paper-prose ul[data-bullet="diamond"] > li::marker { content: "◆ "; }
+.paper-prose ul[data-bullet="dash"] > li::marker { content: "– "; }
+.paper-prose ul[data-bullet="check"] > li::marker { content: "✓ "; }
+
 .paper-prose ol {
   list-style-type: decimal;
   padding-left: 1.5em;
@@ -487,6 +493,16 @@
   outline: none;
 }
 
+@media screen {
+  .paper-prose .node-academicTable.ProseMirror-selectednode:has([data-cell-range]) {
+    background-color: transparent;
+  }
+
+  .paper-prose [data-cell-selected] {
+    box-shadow: inset 0 0 0 1px rgb(37 99 235 / 55%), inset 0 0 0 100vmax rgb(59 130 246 / 14%);
+  }
+}
+
 /* View Paper mode: remove all node selection outlines and editing carets */
 .paper-view-mode .ProseMirror-selectednode {
   outline: none !important;
@@ -540,6 +556,9 @@
   background: transparent;
   user-select: text;
 }
+
+/* A hidden ProseMirror selection must not hide the active native caret. */
+.paper-prose .table-field textarea:focus { caret-color: currentColor; }
 
 .table-field:focus-within { box-shadow: 0 0 0 1px #60a5fa; }
 .table-divider {
@@ -726,13 +745,20 @@
   .tool-row {display:flex;min-width:0;align-items:center;}
   .tool-strip {min-width:0;}
   .tool-scroll {padding:8px 6px;border-left:1px solid #e2e8f0;}
-  .block-tools-dock {flex:none;min-width:0;overflow-x:auto;background:#0f172a;}
-  .block-tools-dock > div, .block-tools-dock > div > div {
-    position:static;transform:none;translate:none;max-width:none;width:max-content;flex-wrap:nowrap;
-    gap:5px;box-shadow:none;
+  .block-tools-dock { flex:none; min-width:0; background:#0f172a; color:white; }
+  .block-tools-dock .tool-row { justify-content:center; }
+  .block-tools-dock .tool-strip {
+    flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; scrollbar-width:none;
+    font-size:12px; white-space:nowrap; padding:4px 8px;
   }
-  .block-tools-dock :is(button,select) {min-height:34px;min-width:30px;}
-  .block-tools-dock > div {min-width:100%;justify-content:center;}
+  .block-tools-dock .tool-strip > * { flex:none; }
+  .block-tools-dock :is(button,select) { min-height:32px; min-width:30px; }
+  .block-tools-dock .tool-scroll { color:white; border-color:#475569; }
+  .block-tools-dock .tool-scroll:hover { background:#334155; }
+  .editor-ribbon .tool-strip { flex-wrap:nowrap; white-space:nowrap; }
+  .editor-ribbon .tool-row:has(.tool-scroll) .tool-strip { overflow-x:auto; scrollbar-width:none; }
+  .editor-ribbon :where(.tool-row:has(.tool-scroll)) .parts-menu { position:fixed; top:90px; left:12px; }
+  .editor-ribbon .tool-strip > * { flex-shrink:0; }
   .reference-manager {overflow-y:auto;}
   .reference-manager > div:last-child {flex:none;overflow:visible;}
   .editor-header .header-menu { max-height: calc(100dvh - 64px); overflow-y: auto; }
@@ -745,10 +771,58 @@
   .editor-header .font-display { display:none; }
   .editor-header .header-menu { position:fixed; left:50%; right:auto; top:48px; translate:-50% 0; margin:0; max-width:calc(100vw - 16px); }
 }
-@media screen and (max-width: 1240px), screen and (max-height: 600px) {
+/* Keep the document tools together, then show longer captions as space permits. */
+@media screen {
+  .editor-ribbon { background:#fff; gap:4px; }
+  .editor-ribbon .tool-strip { gap:2px; }
+  .editor-ribbon .action-prefix, .editor-ribbon .sub-suffix {display:none;}
+  .editor-ribbon .ribbon-divider {width:1px;height:19px;background:#dbe3ed;margin-inline:5px;}
+  .editor-ribbon [aria-label="insert tools"] .tool-strip > button,
+  .editor-ribbon [aria-label="insert tools"] .tool-strip > div > button {
+    display:inline-flex; align-items:center; justify-content:center; gap:5px;
+    height:28px; padding-inline:6px; border:none; border-radius:5px;
+    font-size:12px; color:#334155;
+  }
+  .editor-ribbon [aria-label="insert tools"] .tool-strip > div {border:none;}
+  .editor-ribbon [aria-label="insert tools"] button:hover {background:#eff6ff;color:#1e3a8a;}
+  .editor-ribbon [aria-label="insert tools"] .tool-strip > button:last-child {
+    background:#eff6ff;color:#1e3a8a;
+  }
+  .editor-ribbon .tool-strip > button > svg {color:#1e3a8a;}
+  .block-tools-dock .tool-strip {gap:3px;}
+  .block-tools-dock .tool-strip > :is(button,select) {border-radius:5px;padding-inline:7px;}
+  .block-tools-dock .tool-strip > :is([aria-label="Insert row or column"],[aria-label="Switch Table Style"],[aria-label="Delete Table"],[aria-label="Delete Figure"]) {
+    margin-left:9px;box-shadow:-5px 0 #0f172a,-6px 0 #475569;
+  }
+}
+@media screen and (min-width: 1120px) and (max-width: 1829px),
+       screen and (min-width:760px) and (max-width:1000px) {
+  .editor-ribbon .action-label {display:none;}
+  .editor-ribbon .tool-strip > div {padding-inline:3px;}
+}
+@media screen and (min-width: 1300px), screen and (min-width:760px) and (max-width:1119px) {
+  .editor-ribbon .tool-strip > button:last-child .action-label {display:inline;}
+}
+@media screen and (min-width: 1420px), screen and (min-width:890px) and (max-width:1119px) {
+  .editor-ribbon button:is([aria-label="Insert Table"],[aria-label="Import Figure"],[aria-label="Insert Chart"],[aria-label="Equation"]) .action-label {display:inline;}
+}
+@media screen and (min-width: 1560px) {
+  .editor-ribbon button:is([aria-label="Insert Citation"],[aria-label="Cross-reference"]) .action-label {display:inline;}
+}
+@media screen and (min-width: 1830px) {
+  .editor-ribbon .sub-suffix {display:inline;margin-left:-5px;}
+  .editor-ribbon .tool-strip {gap:5px;}
+}
+@media screen and (min-width: 1120px) and (max-width: 1299px) {
+  .editor-ribbon .tool-strip button {padding-inline:4px;}
+  .editor-ribbon select[aria-label="Font Family"] {padding-inline:4px;}
+  .editor-ribbon .section-label {display:none;}
+  .editor-ribbon .ribbon-divider {margin-inline:2px;}
+}
+@media screen and (max-width: 1119px) {
+  .editor-ribbon [aria-label="insert tools"] .ribbon-divider:first-child {display:none;}
   .editor-ribbon { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; padding: 2px 0; }
   .editor-ribbon .tool-strip { flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; padding: 2px 8px; scrollbar-width:thin; }
-  .editor-ribbon .tool-strip > * { flex-shrink:0; }
   .editor-ribbon .parts-menu { position:fixed; top:124px; max-height:calc(100dvh - 144px); overflow-y:auto; left:8px; }
   .editor-status { gap: 8px; }
 }

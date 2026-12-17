@@ -132,5 +132,29 @@ test('editing inside node fields, typing bursts and returning to a paper', async
     }
   });
   assert.deepEqual(recovery, { onSwitch: 0, onClose: 1, latest: true });
+
+  // Check actual layout work, independent of CPU speed or browser startup.
+  await prose.evaluate(el => {
+    const p = text => ({type:'paragraph',content:[{type:'text',text}]});
+    el.editor.commands.setContent({type:'doc',content:[
+      {type:'bulletList',content:[{type:'listItem',content:[p('Short item')]}]},
+      p('Above the table'),
+      {type:'academicTable',attrs:{id:'wide',span:'full',title:'Results',rows:[['A','B','C']]}},
+      ...Array.from({length:40},()=>p('A sentence with supporting information. '.repeat(5))),
+    ]});
+    window.passes = 0;
+    new MutationObserver(records => { window.passes += records.filter(r => r.oldValue === null).length; })
+      .observe(el,{attributes:true,attributeOldValue:true,attributeFilter:['data-measuring']});
+  });
+  for (const selector of ['li p',':scope > p','.table-field textarea[aria-label="Row 1, column 1"]']) {
+    await prose.locator(selector).first().click();
+    await page.keyboard.press('End');
+    await page.waitForTimeout(450);
+    await page.evaluate(()=>{window.passes=0;});
+    await page.keyboard.type(' abcdefghij',{delay:20});
+    await page.waitForTimeout(100);
+    const passes = await page.evaluate(()=>window.passes);
+    assert.ok(passes < 4, selector+' caused '+passes+' full pagination passes without wrapping');
+  }
   assert.deepEqual(errors, []);
 });

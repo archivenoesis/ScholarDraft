@@ -5,7 +5,8 @@ import { toRoman } from './academicHelpers';
 export type AssetKind = 'academicFigure' | 'academicTable';
 export function assetLabel(kind: AssetKind, number: number, template: TemplateId) {
   if (!number) return kind === 'academicFigure' ? '[Missing figure]' : '[Missing table]';
-  return kind === 'academicFigure' ? 'Fig. '+number : 'Table '+(template === 'ieee' ? toRoman(number) : number);
+  if (kind === 'academicFigure') return (template === 'ieee' ? 'Fig. ' : 'Figure ') + number;
+  return 'Table ' + (template === 'ieee' ? toRoman(number) : number);
 }
 
 // Resolve against the current paper, never against items in project storage.

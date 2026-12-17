@@ -1,7 +1,7 @@
 {
   "name": "scholardraft",
   "private": true,
-  "version": "1.7.5",
+  "version": "1.7.7",
   "description": "WYSIWYG academic research paper editor for desktop and web",
   "author": "ScholarDraft <support@scholardraft.app>",
   "main": "electron/main.cjs",
@@ -20,6 +20,7 @@
     "test:pagination": "node --test scripts/test-pagination.mjs",
     "test:table-flow": "node --test scripts/test-table-flow.mjs",
     "test:typing": "node --test scripts/test-typing.mjs",
+    "test:updates": "node --test scripts/test-updates.mjs",
     "test:responsive": "node --test scripts/test-responsive.mjs",
     "test:editor-tools": "node --test scripts/test-editor-tools.mjs",
     "test:authoring": "node --test scripts/test-authoring.mjs",

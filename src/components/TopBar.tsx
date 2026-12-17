@@ -502,19 +502,6 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="compact-label">{saveFlash ? 'Saved' : 'Save'}</span>
         </button>
 
-        <button
-          type="button"
-          aria-label="View Paper" onClick={onEnterViewMode}
-          data-tooltip="Distraction-Free View Mode"
-          data-shortcut={getShortcutLabel('viewMode')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-blue-900/40 hover:bg-blue-50/40 whitespace-nowrap shrink-0"
-        >
-          <Eye className="w-3.5 h-3.5 text-blue-900" />
-          <span className="hidden sm:inline">View Paper</span>
-        </button>
-
-        <span className="h-4 w-px bg-slate-200 mx-0.5" />
-
         {/* Export Dropdown (DOCX, Markdown, Computer File) */}
         <div className="relative">
           <button
@@ -588,6 +575,19 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
 
+
+        <span className="h-4 w-px bg-slate-200 mx-0.5" />
+
+        <button
+          type="button"
+          aria-label="View Paper" onClick={onEnterViewMode}
+          data-tooltip="Distraction-Free View Mode"
+          data-shortcut={getShortcutLabel('viewMode')}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:border-blue-900/40 hover:bg-blue-50/40 whitespace-nowrap shrink-0"
+        >
+          <Eye className="w-3.5 h-3.5 text-blue-900" />
+          <span className="hidden sm:inline">View Paper</span>
+        </button>
 
         <button
           type="button"

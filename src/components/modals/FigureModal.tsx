@@ -1,10 +1,12 @@
+import { assetLabel } from '../../utils/crossReferences';
 import React, { useEffect, useRef, useState } from 'react';
 import { Upload, X, Info, Image as ImageIcon } from 'lucide-react';
-import { FigureWidthMode } from '../../types/paper';
+import { FigureWidthMode, TemplateId } from '../../types/paper';
 import { getShortcutLabel } from '../../utils/shortcuts';
 
 interface FigureModalProps {
   isOpen: boolean;
+  templateId: TemplateId;
   nextFigureNumber: number;
   initialData?: {
     src: string;
@@ -24,6 +26,7 @@ interface FigureModalProps {
 
 export const FigureModal: React.FC<FigureModalProps> = ({
   isOpen,
+  templateId,
   nextFigureNumber,
   initialData,
   isEditing = false,
@@ -198,7 +201,7 @@ export const FigureModal: React.FC<FigureModalProps> = ({
             </label>
             <div className="border border-slate-200 rounded-md overflow-hidden focus-within:ring-2 focus-within:ring-blue-900/20 focus-within:border-blue-900">
               <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-xs text-slate-700 font-serif">
-                <span className="font-bold">Fig. {nextFigureNumber}.</span>{' '}
+                <span className="font-bold">{assetLabel('academicFigure', nextFigureNumber, templateId)}.</span>{' '}
                 <span className="text-slate-500">
                   {caption || 'Caption text preview...'}
                 </span>

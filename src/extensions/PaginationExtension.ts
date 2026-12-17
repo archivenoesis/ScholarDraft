@@ -44,7 +44,9 @@ interface FlowItem {
 }
 
 interface PaginationStorage {
-  editedParagraph?: HTMLElement;
+  balanced?: Map<HTMLElement, SpanStart>;
+  editedBlock?: HTMLElement;
+  settleId?: number;
   metrics: PaginationMetrics | null;
   lastPageCount: number;
   lastRefPlanSig: string;
@@ -54,16 +56,47 @@ interface PaginationStorage {
 
 // Cache only geometry, never document text. Existing decorations are mapped
 // through each transaction even when the line count stays the same.
-const paragraphSizes = new WeakMap<HTMLElement, { width: number; height: number }>();
+const flowSizes = new WeakMap<HTMLElement, DOMRect[]>();
 
-function singleEditedParagraph(view: EditorView, before: PaperNode) {
+function sameFragments(element: HTMLElement) {
+  const before = flowSizes.get(element);
+  if (!before) return false;
+  const now = element.getClientRects();
+  return before.length === now.length && before.every((r, i) =>
+    Math.abs(r.width - now[i].width) < 0.05 && Math.abs(r.height - now[i].height) < 0.05);
+}
+
+function singleEditedBlock(view: EditorView, before: PaperNode) {
   const doc = view.state.doc;
   if (before.childCount !== doc.childCount || !before.sameMarkup(doc)) return;
   const start = before.content.findDiffStart(doc.content);
   if (start === null) return;
   const at = doc.resolve(start);
-  if (at.depth !== 1 || at.parent.type.name !== 'paragraph' || !at.parent.content.size) return;
-  const previous = before.child(at.index(0));
+  if (!at.depth && at.nodeAfter &&
+      ['academicTable', 'abstractBlock', 'paperHeader'].includes(at.nodeAfter.type.name) &&
+      document.activeElement?.matches('input,textarea,[contenteditable=true],[contenteditable=plaintext-only]')) {
+    const previous = before.nodeAt(start);
+    const next = at.nodeAfter;
+    // Only the focused field changed. A taller abstract or a wrapped table
+    // row will change the painted fragments and still trigger pagination.
+    if (previous?.type === next.type && previous.attrs.id === next.attrs.id &&
+        previous.attrs.rows?.length === next.attrs.rows?.length &&
+        previous.attrs.headerRows?.length === next.attrs.headerRows?.length &&
+        before.content.findDiffEnd(doc.content)?.b === start + next.nodeSize) {
+      const outer = view.nodeDOM(start);
+      if (outer instanceof HTMLElement && outer.contains(document.activeElement)) {
+        return outer.querySelector<HTMLElement>(':scope > [data-node-view-wrapper]') ?? undefined;
+      }
+    }
+    return;
+  }
+  if (at.parent.type.name !== 'paragraph' || !at.parent.content.size) return;
+  const old = before.resolve(start);
+  if (at.depth !== old.depth || at.start() !== old.start()) return;
+  for (let i = 1; i < at.depth; i++) {
+    if (!at.node(i).sameMarkup(old.node(i)) || at.node(i).childCount !== old.node(i).childCount) return;
+  }
+  const previous = old.parent;
   if (!previous.content.size || !at.parent.sameMarkup(previous)) return;
   const end = before.content.findDiffEnd(doc.content);
   if (!end || end.b > at.end() || end.a > at.start() + previous.content.size) return;
@@ -92,9 +125,6 @@ function collectFlowItems(editor: Editor, twoColumns: boolean, scale: number): F
     const add = (element: HTMLElement, keepWithNext: boolean, refIndex?: number,
       position = pos, size = node.nodeSize) => {
       const rect = element.getBoundingClientRect();
-      if (node.type.name === 'paragraph') {
-        paragraphSizes.set(element, {width: rect.width, height: rect.height});
-      }
       items.push({
         element,
         pos: position,
@@ -216,13 +246,22 @@ function continuationLine(view: EditorView, item: FlowItem, pos: number, scale: 
   return {from, to: pos, spacing: (extra - 0.3) / spaces};
 }
 
-function planPagination(editor: Editor, metrics: PaginationMetrics, scale: number) {
+interface SpanStart {
+  page: number;
+  top: number;
+  linearTop: number;
+  gap: number;
+}
+
+function planPagination(editor: Editor, metrics: PaginationMetrics, scale: number,
+  balanced?: Map<HTMLElement, SpanStart>) {
   const twoColumns = metrics.templateId === 'ieee';
   const pageHeight = metrics.pageHeightPx - metrics.marginTopPx - metrics.marginBottomPx;
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
   const items = collectFlowItems(editor, twoColumns, scale);
   const breaks: Break[] = [];
   const references: Record<number, RefPaginationPlan> = {};
+  const spans = new Map<HTMLElement, SpanStart>();
   let pages = 1;
   let columnTop = 0;
   let leftBottom = 0;
@@ -278,6 +317,18 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
   }
 
   items.forEach((item, index) => {
+    // Chromium balances the last run of columns before a full-width block,
+    // even with column-fill:auto. In the linear measurement that same run
+    // can be almost twice as tall. Use the actual break on the second pass.
+    if (item.spanAll && !right && y > columnTop && index && !items[index - 1].spanAll) {
+      const start = balanced?.get(item.element);
+      const linearTop = y + item.gap;
+      if (start?.page === pages && Math.abs(start.linearTop - linearTop) < 0.5 &&
+          start.top > columnTop + item.gap) {
+        y = Math.min(y, start.top - item.gap);
+      }
+      spans.set(item.element, { page: pages, top: y + item.gap, linearTop, gap: item.gap });
+    }
     if (item.table) {
       const { start, repeat, end, groups } = item.table;
       let gap = item.gap;
@@ -349,9 +400,6 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
         ? splitParagraph(editor, item, consumed, pageHeight - y - gap, scale)
         : null;
       if (split) {
-        // Always remeasure split paragraphs, even if editing removes the
-        // previous inline break from the mapped decorations.
-        paragraphSizes.delete(item.element);
         y += gap + split.height - consumed;
         consumed = split.height;
       } else if (y === 0) {
@@ -374,7 +422,7 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
   });
   const tables = items.flatMap(({table}) =>
     table && table.root.dataset.tableLayout !== JSON.stringify(table.breaks) ? [table] : []);
-  return { pages, breaks, references, tables };
+  return { pages, breaks, references, tables, spans, items };
 }
 
 function breakDecoration({ pos, nodeSize, pageGap }: Break): Decoration {
@@ -437,10 +485,52 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
     return caret.bottom > canvas.top && caret.top < canvas.bottom;
   };
   const followCaret = visible();
+  const stride = metrics.pageHeightPx + metrics.pageGapPx;
+  // Reuse verified offsets so resize observers don't toggle the same breaks
+  // back and forth. Check them against live boxes even if the lengths match.
+  window.clearTimeout(storage.settleId);
+  let result = applyPagination(editor, metrics, storage, scale, storage.balanced);
+  const { spans } = result;
+  storage.balanced = undefined;
+  if (spans.size) {
+    const origin = prose.getBoundingClientRect().top;
+    const balanced = new Map<HTMLElement, SpanStart>();
+    let changed = false;
+    for (const [element, start] of spans) {
+      const outer = element.parentElement;
+      if (!outer || !element.isConnected) continue;
+      const previous = outer.previousElementSibling;
+      // If the linear plan already pushed this block to a fresh page,
+      // measure where the spacer began and allow for the block margin.
+      const moved = previous && previous.classList.contains('pagination-page-break');
+      const edge = moved ? previous : element;
+      const top = (edge.getBoundingClientRect().top - origin) / scale -
+        (start.page - 1) * stride + (moved ? start.gap : 0);
+      if (top > 0 && top + 2 < start.linearTop) balanced.set(element, { ...start, top });
+      if (Math.abs((balanced.get(element)?.top ?? start.linearTop) - start.top) > 0.5) changed = true;
+    }
+    storage.balanced = balanced;
+    if (changed) result = applyPagination(editor, metrics, storage, scale, balanced);
+  }
+  // Natural single-column heights are not comparable to the painted fragments
+  // of a paragraph split by a page, a list or a balanced column set.
+  for (const { element } of result.items) {
+    if (element.matches('p,[data-node-view-wrapper]')) {
+      flowSizes.set(element, [...element.getClientRects()]);
+    }
+  }
+  if (followCaret && view.hasFocus() && view.state.selection.eq(selection) && !visible()) {
+    view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false));
+  }
+}
+
+function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: PaginationStorage,
+  scale: number, balanced?: Map<HTMLElement, SpanStart>) {
+  const prose = editor.view.dom;
   let plan: ReturnType<typeof planPagination>;
   prose.setAttribute('data-measuring', '');
   try {
-    plan = planPagination(editor, metrics, scale);
+    plan = planPagination(editor, metrics, scale, balanced);
   } finally {
     prose.removeAttribute('data-measuring');
   }
@@ -492,9 +582,7 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
 
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
   alignPages(prose, stride, scale);
-  if (followCaret && view.hasFocus() && view.state.selection.eq(selection) && !visible()) {
-    view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false));
-  }
+  return plan;
 }
 
 export function flushPagination(editor: Editor | null) {
@@ -511,7 +599,7 @@ export function schedulePaginationPass(
   editor: Editor | null,
   metrics: PaginationMetrics,
   delayMs = 0,
-  editedParagraph?: HTMLElement
+  editedBlock?: HTMLElement
 ): void {
   if (!editor || editor.isDestroyed) return;
   const storage = getStorage(editor);
@@ -519,8 +607,8 @@ export function schedulePaginationPass(
 
   storage.metrics = metrics;
   // Resize, font, media and structural changes always require a full pass.
-  if (storage.rafId === null && storage.timerId === null) storage.editedParagraph = editedParagraph;
-  else if (storage.editedParagraph !== editedParagraph) storage.editedParagraph = undefined;
+  if (storage.rafId === null && storage.timerId === null) storage.editedBlock = editedBlock;
+  else if (storage.editedBlock !== editedBlock) storage.editedBlock = undefined;
 
   // Observer callbacks must not postpone a pending document edit.
   // The queued frame reads the latest metrics, even during continuous typing.
@@ -534,14 +622,19 @@ export function schedulePaginationPass(
   const enqueueRaf = () => {
     storage.rafId = requestAnimationFrame(() => {
       storage.rafId = null;
-      const paragraph = storage.editedParagraph;
-      storage.editedParagraph = undefined;
+      const block = storage.editedBlock;
+      storage.editedBlock = undefined;
       if (storage.metrics && !editor.isDestroyed) {
-        if (paragraph?.isConnected && !paragraph.querySelector('[data-pagination-spacer]')) {
-          const before = paragraphSizes.get(paragraph);
-          const rect = paragraph.getBoundingClientRect();
-          if (before && Math.abs(before.width - rect.width) < 0.05 &&
-              Math.abs(before.height - rect.height) < 0.05) return;
+        if (block?.isConnected && sameFragments(block)) {
+          // A mapped break still fits. Refresh justification once typing pauses,
+          // without remeasuring the entire manuscript for each character.
+          if (block.tagName === 'P' && block.querySelector('[data-pagination-spacer]')) {
+            window.clearTimeout(storage.settleId);
+            storage.settleId = window.setTimeout(() => {
+              if (storage.metrics) schedulePaginationPass(editor, storage.metrics);
+            }, 250);
+          }
+          return;
         }
         runPaginationPass(editor, storage.metrics);
       }
@@ -668,11 +761,12 @@ export const PaginationExtension = Extension.create<Record<string, never>, Pagin
             update: (_view, prevState) => {
               if (!editor || editor.isDestroyed) return;
               if (_view.state.doc !== prevState.doc && extensionStorage.metrics) {
-                const paragraph = singleEditedParagraph(_view, prevState.doc);
+                const paragraph = singleEditedBlock(_view, prevState.doc);
                 schedulePaginationPass(editor, extensionStorage.metrics, 0, paragraph);
               }
             },
             destroy: () => {
+              window.clearTimeout(extensionStorage.settleId);
               if (extensionStorage.rafId !== null) {
                 cancelAnimationFrame(extensionStorage.rafId);
                 extensionStorage.rafId = null;

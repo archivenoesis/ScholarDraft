@@ -81,6 +81,16 @@ test('compact editor, abstract ranges and outside taps',async t=>{
     await button('View Paper').click();
     await button('Edit Paper').click();
   }
+  for(const width of [1120,1280,1300,1420,1440,1450,1560,1620,1701,1830,1920,2080]){
+    await page.setViewportSize({width,height:860});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const layout=await page.locator('.editor-ribbon').evaluate(el=>({
+      height:el.clientHeight,
+      fits:[...el.querySelectorAll('.tool-strip')].every(row=>row.scrollWidth<=row.clientWidth+1)
+    }));
+    assert.ok(layout.height<48&&layout.fits,width+' '+JSON.stringify(layout));
+  }
+  await page.setViewportSize({width:390,height:750});
   await button('Zoom In').click();
   await page.waitForFunction(()=>document.querySelector('.paper-viewport').scrollWidth>innerWidth);
   assert.ok((await sheet.boundingBox()).x>=0);
@@ -97,11 +107,31 @@ test('compact editor, abstract ranges and outside taps',async t=>{
   await page.waitForFunction(()=>getSelection().toString()==='Some sample');
   await clear();
   await paper.getByLabel('Row 1, column 1',{exact:true}).tap();
-  await page.locator('.block-tools-dock').getByLabel('Insert row or column').waitFor();
+  const dock=page.locator('.block-tools-dock');
+  await dock.getByLabel('Insert row or column').waitFor();
+  await button('More selection tools').click();
+  await page.waitForFunction(()=>document.querySelector('.block-tools-dock .tool-strip').scrollLeft>100);
   await clear();
   await paper.locator('figure').tap();
   await button('Delete Figure').waitFor();
   await clear();
+  await page.setViewportSize({width:1490,height:850});
+  for(const zoom of [65,165,200]){
+    await page.getByLabel('Paper Zoom Percentage').fill(String(zoom));
+    for(const target of [paper.locator('figure'),paper.getByLabel('Row 1, column 1',{exact:true})]){
+      await target.click();
+      await dock.locator('button').first().waitFor();
+      const visible=await dock.evaluate(el=>[...el.querySelectorAll('button,select')].every(b=>{
+        const r=b.getBoundingClientRect();
+        return r.left>=0&&r.right<=innerWidth&&r.top>=document.querySelector('.paper-viewport').getBoundingClientRect().bottom
+          &&r.bottom<=innerHeight&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      }));
+      assert.ok(visible,'All selected block actions visible at '+zoom+'%');
+      await clear();
+    }
+  }
+  await page.setViewportSize({width:390,height:750});
+  await button('Fit page width').click();
   await button('Insert Table').click();
   await button('Cancel').click();
   await button('Import Figure').click();

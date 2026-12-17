@@ -243,6 +243,32 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   });
   assert.deepEqual(overflow,[]);
   await checkLayout('Rapid writing above existing references');
+  // Text above a full-width table balances into two short columns. Counting it
+  // as one column used to move the last six entries onto an unnecessary page.
+  for (const [repeat, pages] of [[25,1],[40,2],[150,3]]) {
+    await prose.evaluate((el,n)=>{
+      const text=(type,text)=>({type,content:[{type:'text',text}]});
+      el.editor.commands.setContent({type:'doc',content:[
+        text('paragraph','We analyzed temperature records taken at the station. '.repeat(n)),
+        {type:'academicTable',attrs:{id:'wide',title:'Summary',span:'full',rows:Array(5).fill(['A','B','C'])}},
+        ...['Results','Conclusion','Acknowledgement'].map(title=>text('heading',title)),
+        {type:'referencesBlock'},{type:'paragraph'}
+      ]});
+    },repeat);
+    await page.getByLabel('Paper Zoom Percentage').fill(repeat===25?'65':'100');
+    assert.equal(await checkLayout('References below full table '+repeat,1),pages);
+    assert.equal(await prose.locator('[data-ref-item-idx]').count(),15);
+    if(repeat===40){
+      const remaining=await prose.evaluate(el=>{
+        const sheet=el.closest('.paper-sheet');
+        const bottom=sheet.querySelector('[data-page-card]').getBoundingClientRect().bottom;
+        const limit=bottom-parseFloat(getComputedStyle(sheet).paddingBottom);
+        return limit-Math.max(...Array.from(el.querySelectorAll('[data-ref-item-idx]'),
+          e=>e.getBoundingClientRect().bottom).filter(y=>y<bottom));
+      });
+      assert.ok(remaining<75,'Use remaining printable space before splitting references');
+    }
+  }
 
   await prose.evaluate(el => {
     const paragraph = text => ({type:'paragraph',content:[{type:'text',text}]});

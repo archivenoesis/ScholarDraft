@@ -44,51 +44,74 @@ function Reference({node,editor,selected}:NodeViewProps) {
   }
   return <NodeViewWrapper as="span" contentEditable={false}
     role={number?'link':undefined} tabIndex={number?0:undefined}
-    title={number?'Go to '+label:'Restore the item from Tables & figures or replace this reference'}
+    title={number?'Go to '+label:'Restore the item from the Library or replace this reference'}
     onClick={jump} onKeyDown={(e:React.KeyboardEvent)=>{
       if(e.key==='Enter'){e.preventDefault();e.stopPropagation();jump();}
     }}
     className={'whitespace-nowrap rounded-sm print:text-inherit print:bg-transparent '+
-      (!number?'text-red-800 bg-red-50':isViewMode?'cursor-pointer':'cursor-pointer text-blue-900 hover:bg-blue-100 hover:underline '+
+      (!number?'text-red-800 bg-red-50':isViewMode?'cursor-pointer':'cursor-pointer text-inherit hover:bg-blue-100 hover:underline '+
        (selected?'bg-blue-100 ring-1 ring-blue-800':''))}>
     {label}
   </NodeViewWrapper>;
 }
 
-const token=/\b(Fig\.|Figure|Table)[ \u00a0]+([1-9]\d*|[IVXLCDM]+)\b/;
+const token=/\b(Fig\.?|Figure|Table)[ \u00a0]+([1-9]\d*|[IVXLCDM]+)\b/i;
+const atCursor=new RegExp(token.source+'$', 'i');
 function resolve(doc:DocNode, match:RegExpMatchArray,template:TemplateId){
-  const kind=match[1]==='Table'?'academicTable':'academicFigure';
+  const kind=match[1].toLowerCase()==='table'?'academicTable':'academicFigure';
   const target=targets(doc).find(t=>t.kind===kind && (String(t.number)===match[2]||
-    (kind==='academicTable'&&template==='ieee'&&toRoman(t.number)===match[2])));
+    (kind==='academicTable'&&template==='ieee'&&toRoman(t.number)===match[2].toUpperCase())));
   return target?.id?{kind,targetId:target.id}:null;
 }
 
 export const CrossReference = Node.create<{template:()=>TemplateId}>({
+  priority:1101, // Complete Tab before the paragraph indentation shortcut.
   name:'crossReference',group:'inline',inline:true,atom:true,selectable:true,
   addAttributes(){return {kind:{default:'academicFigure'},targetId:{default:''}};},
   parseHTML(){return [{tag:'span[data-type="cross-reference"]'}];},
   renderHTML({HTMLAttributes}){return ['span',{...HTMLAttributes,'data-type':'cross-reference'}];},
   addNodeView(){return ReactNodeViewRenderer(Reference);},
+  addKeyboardShortcuts(){
+    const complete=()=>{
+      const {state,view}=this.editor;
+      const {$from,empty}=state.selection;
+      if(!empty||view.composing||!this.editor.isEditable||!$from.parent.isTextblock||
+        $from.parent.type.spec.code||$from.marks().some(mark=>mark.type.spec.code))return false;
+      const before=$from.parent.textBetween(Math.max(0,$from.parentOffset-48),$from.parentOffset,'','\ufffc');
+      const match=atCursor.exec(before);
+      if(!match)return false;
+      const attrs=resolve(state.doc,match,this.options.template());
+      if(!attrs)return false;
+      view.dispatch(state.tr.replaceWith($from.pos-match[0].length,$from.pos,
+        this.type.create(attrs,null,$from.marks())));
+      return true;
+    };
+    return {
+      Tab:complete,
+      // Complete the label, then let the normal Enter handler split the block.
+      Enter:()=>{complete();return false;},
+    };
+  },
   addInputRules(){
     return [new InputRule({
       // Wait for a delimiter so that typing 12 never links to item 1.
-      find:new RegExp(token.source+'([\\s,;:!?.)])$'),
+      find:new RegExp(token.source+'([ \\u00a0,;:!?.)\\]])$', 'i'),
       handler:({state,range,match})=>{
         const start=state.doc.resolve(range.from);
         const attrs=resolve(state.doc,match,this.options.template());
         if(!attrs||start.parent.type.spec.code||start.marks().some(m=>m.type.spec.code))return null;
-        state.tr.replaceWith(range.from,range.to,[this.type.create(attrs),state.schema.text(match[3],start.marks())]);
+        state.tr.replaceWith(range.from,range.to,[this.type.create(attrs,null,start.marks()),state.schema.text(match[3],start.marks())]);
       },
     })];
   },
   addPasteRules(){
     return [new PasteRule({
-      find:new RegExp(token.source,'g'),
+      find:new RegExp(token.source,'gi'),
       handler:({state,range,match})=>{
         const start=state.doc.resolve(range.from);
         const attrs=resolve(state.doc,match,this.options.template());
         if(!attrs||start.parent.type.spec.code||start.marks().some(m=>m.type.spec.code))return;
-        state.tr.replaceWith(range.from,range.to,this.type.create(attrs));
+        state.tr.replaceWith(range.from,range.to,this.type.create(attrs,null,start.marks()));
       },
     })];
   },
