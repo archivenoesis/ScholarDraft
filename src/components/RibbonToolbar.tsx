@@ -1,7 +1,9 @@
+import { ToolRow } from './ToolRow';
 import { AssetLibrary } from './AssetLibrary';
 import { FONT_FAMILIES, FONT_SIZES } from '../utils/fontStyles';
 import React from 'react';
-import { numberingStyles } from '../extensions/ListNumbering';
+import { NumberingPicker } from './NumberingPicker';
+import { CrossReferencePicker } from './CrossReferencePicker';
 import { PaperPartsMenu, type RemovedParts } from './PaperPartsMenu';
 import { SelectionTools } from './SelectionTools';
 import { Editor, useEditorState } from '@tiptap/react';
@@ -90,16 +92,9 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   const btnActive = 'bg-blue-900/10 text-blue-950 ring-1 ring-blue-900/30';
 
   return (
-    <div className="no-print bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none z-20">
+    <div className="editor-ribbon no-print bg-slate-50 border-b border-slate-200 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 select-none z-20">
       {/* Left: Text Formatting Controls */}
-      <div
-        className="flex flex-wrap items-center gap-1"
-        onMouseDown={(e) => {
-          if ((e.target as HTMLElement)?.tagName !== 'SELECT') {
-            e.preventDefault();
-          }
-        }}
-      >
+      <ToolRow label="formatting tools">
         {/* Undo / Redo */}
         <div className="flex items-center gap-0.5 pr-1.5 border-r border-slate-200">
           <button
@@ -290,37 +285,17 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           >
             <ListOrdered className="w-3.5 h-3.5" />
           </button>
-          <select
-            aria-label="Numbering style"
-            title="Numbering style"
-            className="rounded border border-slate-200 bg-white px-1 py-1 text-xs"
-            value={numbering}
-            onChange={event => {
-              const style = event.target.value;
-              const chain = editor.chain().focus();
-              if (!editor.isActive('orderedList')) chain.toggleOrderedList();
-              chain.updateAttributes('orderedList', {
-                numbering: style === 'decimal' ? null : style,
-              }).run();
-            }}
-          >
-            <option value="" disabled hidden>1.</option>
-            {numberingStyles.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </select>
+          <NumberingPicker editor={editor} value={numbering} />
         </div>
-      </div>
+      </ToolRow>
 
-      {/* Right: Academic Insert Tools */}
-      <div
-        className="flex flex-wrap items-center gap-1.5"
-        onMouseDown={(e) => e.preventDefault()}
-      >
+      <ToolRow label="insert tools">
         <PaperPartsMenu editor={editor} removed={removedParts} />
         <div className="inline-flex rounded border border-slate-200 bg-white overflow-hidden">
           <button
             type="button"
             onClick={() => handleInsertSectionHeading(false)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-1.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
             data-tooltip="Insert Auto-Numbered Section"
             data-shortcut={getShortcutLabel('insertSection')}
           >
@@ -349,7 +324,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           onClick={onInsertFigure}
           data-tooltip="Import Figure"
           data-shortcut={getShortcutLabel('insertFigure')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <ImagePlus className="w-3.5 h-3.5 text-blue-900" />
           <span>Import Figure</span>
@@ -359,7 +334,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           type="button"
           onClick={onInsertChart}
           data-tooltip="Create a chart from spreadsheet data"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <ChartColumn className="w-3.5 h-3.5 text-blue-900" />
           <span>Insert Chart</span>
@@ -370,7 +345,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           onClick={onInsertTable}
           data-tooltip="Insert Table"
           data-shortcut={getShortcutLabel('insertTable')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Table2 className="w-3.5 h-3.5 text-blue-900" />
           <span>Insert Table</span>
@@ -382,7 +357,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           onClick={onInsertEquation}
           data-tooltip="Insert Equation"
           data-shortcut={getShortcutLabel('insertEquation')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <Sigma className="w-3.5 h-3.5 text-blue-900" />
           <span>Equation</span>
@@ -393,23 +368,24 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           onClick={onOpenLatexImport}
           data-tooltip="Paste Entire LaTeX / .tex File"
           data-shortcut={getShortcutLabel('pasteLatex')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
         >
           <FileCode2 className="w-3.5 h-3.5 text-blue-900" />
           <span>Paste LaTeX</span>
         </button>
 
+        <CrossReferencePicker editor={editor} template={templateId} />
         <button
           type="button"
           onClick={onInsertCitation}
           data-tooltip="Insert Citation / References"
           data-shortcut={getShortcutLabel('insertCitation')}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-blue-900 hover:bg-blue-800 text-xs font-medium text-white whitespace-nowrap shadow-2xs"
+          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-blue-900 hover:bg-blue-800 text-xs font-medium text-white whitespace-nowrap shadow-2xs"
         >
           <Quote className="w-3.5 h-3.5" />
           <span>Insert Citation</span>
         </button>
-      </div>
+      </ToolRow>
     </div>
   );
 };

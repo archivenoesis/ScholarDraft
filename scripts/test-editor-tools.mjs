@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { chromium } from 'playwright-core';
+import { createServer } from 'vite';
+import { unzipSync } from 'fflate';
+
+test('live cross-references, grid editing and figure adjustments',async t=>{
+  const server=await createServer({server:{host:'127.0.0.1',port:0,hmr:false}});
+  t.after(()=>server.close());
+  await server.listen();
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1440,height:960}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(8000);
+  await page.route('https://**/*',route=>route.abort());
+  await page.goto(server.resolvedUrls.local[0]+'?template=ieee');
+  const prose=page.locator('.paper-prose');
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const get=type=>prose.evaluate((el,type)=>el.editor.getJSON().content.find(n=>n.type===type)?.attrs,type);
+  const table=prose.locator('.node-academicTable');
+  const data=await prose.evaluate(el=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=240;canvas.height=120;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='red';ctx.fillRect(0,0,120,120);
+    ctx.fillStyle='blue';ctx.fillRect(120,0,120,120);
+    const src=canvas.toDataURL();
+    el.editor.commands.setContent({type:'doc',content:[
+      {type:'paragraph',content:[{type:'text',text:'See '}]},
+      {type:'academicFigure',attrs:{id:'a',caption:'Overview',src}},
+      {type:'academicFigure',attrs:{id:'b',caption:'Results',src}},
+      {type:'academicTable',attrs:{id:'c',title:'Data',rows:[['A','B','C'],['D','E','F']]}},
+      {type:'paragraph'},
+    ]});
+    el.editor.commands.setTextSelection(5);
+    return src;
+  });
+  await button('Cross-reference').click();
+  await page.getByLabel('Search figures and tables').fill('Results');
+  await page.getByRole('button',{name:/Fig\. 2 Results/}).click();
+  const refs=prose.locator('.node-crossReference');
+  await refs.first().waitFor();
+  assert.equal(await refs.first().innerText(),'Fig. 2');
+  await page.keyboard.type(' and Table I. ');
+  await refs.nth(1).waitFor();
+  assert.equal(await refs.nth(1).innerText(),'Table I');
+  await prose.evaluate(el=>el.editor.commands.setNodeSelection(el.editor.state.doc.firstChild.nodeSize));
+  await button('Move down').click();
+  await refs.first().getByText('Fig. 1').waitFor();
+  await refs.first().click();
+  assert.equal(await prose.evaluate(el=>el.editor.state.selection.node?.attrs.id),'b');
+  // Keep the two structural edits in separate undo groups.
+  await page.waitForTimeout(550);
+  await button('Delete Figure').click();
+  await refs.first().getByText('[Missing figure]',{exact:true}).waitFor();
+  await prose.evaluate(el=>el.editor.commands.undo());
+  await refs.first().getByText('Fig. 1').waitFor();
+  const cell=(r,c)=>table.getByLabel('Row '+r+', column '+c,{exact:true});
+  await cell(1,2).click();
+  await cell(1,2).press('Enter');
+  assert.ok(await cell(2,2).evaluate(e=>document.activeElement===e));
+  await cell(2,2).press('End');
+  await cell(2,2).press('Shift+Enter');
+  await page.keyboard.type('Second');
+  assert.equal(await cell(2,2).inputValue(),'E\nSecond');
+  const input=table.getByLabel('Cell image file');
+  await input.setInputFiles({name:'Diagram.png',mimeType:'image/png',buffer:Buffer.from(data.split(',')[1],'base64')});
+  const photo=table.getByRole('img',{name:'Diagram'});
+  await photo.waitFor();
+  const insert=table.getByLabel('Insert row or column');
+  await insert.selectOption('above');
+  await cell(3,2).waitFor();
+  await cell(3,2).click();
+  await insert.selectOption('left');
+  await cell(3,4).waitFor();
+  assert.equal(await cell(3,3).inputValue(),'E\nSecond');
+  assert.deepEqual((await get('academicTable')).rows,[['A','','B','C'],['','','',''],['D','','E\nSecond','F']]);
+  assert.deepEqual(await photo.evaluate(e=>[e.closest('td').dataset.cellRow,e.closest('td').dataset.cellCol]),['2','2']);
+  await refs.first().click();
+  await button('Crop & resize').click();
+  const modal=page.getByRole('dialog',{name:'Crop and resize'});
+  const height=await modal.getByLabel('Height').inputValue();
+  await modal.getByLabel('Left',{exact:true}).fill('50');
+  await modal.getByLabel('Width',{exact:true}).fill('65');
+  assert.equal(await modal.getByLabel('Height').inputValue(),height);
+  await button('Apply').click();
+  const fig=await get('academicFigure');
+  assert.equal(fig.originalSrc,data);
+  assert.equal(fig.adjustment.left,50);
+  assert.equal(fig.adjustment.width,65);
+  await prose.evaluate(el=>el.editor.commands.setContent(el.editor.getJSON()));
+  await photo.waitFor();
+  assert.equal((await get('academicFigure')).adjustment.height,Number(height));
+  const encoded=await prose.evaluate(async el=>{
+    const {buildDocxBlob}=await import('/src/utils/exporters.ts');
+    const {blob}=await buildDocxBlob({editorJson:el.editor.getJSON(),templateId:'ieee',references:[],citationStyle:'ieee',filenameMeta:{customTitle:'Test'}});
+    const reader=new FileReader();
+    return new Promise(resolve=>{reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(blob);});
+  });
+  const xml=new TextDecoder().decode(unzipSync(Buffer.from(encoded,'base64'))['word/document.xml']);
+  assert.ok(xml.includes('Fig. 1</w:t>')&&xml.includes('Table I</w:t>'));
+  assert.equal(xml.match(/<w:drawing>/g)?.length,3);
+  await refs.first().click();
+  await button('Crop & resize').click();
+  await button('Restore original').click();
+  assert.equal((await get('academicFigure')).src,data);
+  const md=await prose.evaluate(async el=>{
+    const {exportToMarkdown}=await import('/src/utils/exporters.ts');
+    const click=HTMLAnchorElement.prototype.click;
+    let text;
+    HTMLAnchorElement.prototype.click=function(){text=fetch(this.href).then(r=>r.text());};
+    try{
+      exportToMarkdown({editorJson:el.editor.getJSON(),templateId:'ieee',references:[],citationStyle:'ieee',filenameMeta:{customTitle:'Test'}});
+      return await text;
+    }finally{HTMLAnchorElement.prototype.click=click;}
+  });
+  assert.ok(md.includes('See Fig. 1 and Table I.'));
+  assert.ok(md.includes('![Cell image](data:image/png;base64,'));
+  await cell(3,3).click();
+  await cell(3,3).press('Enter');
+  await cell(4,3).waitFor();
+  assert.ok(await cell(4,3).evaluate(e=>document.activeElement===e));
+  await prose.evaluate(el=>{
+    el.editor.commands.setTextSelection(1);
+    el.editor.view.pasteText('See Table I and Figure 2, but Table 22 is unavailable. ');
+  });
+  await refs.nth(3).waitFor();
+  assert.deepEqual(await refs.allInnerTexts(),['Table I','Fig. 2','Fig. 1','Table I']);
+  assert.ok((await prose.innerText()).includes('Table 22 is unavailable'));
+  await prose.evaluate(el=>{
+    el.editor.commands.setContent({type:'doc',content:[
+      {type:'paragraph'},
+      {type:'academicTable',attrs:{id:'grouped',title:'Data',
+        headerRows:[[{text:'Metric',rowSpan:2},{text:'Scores',colSpan:2}],[{text:'First'},{text:'Last'}]],
+        rows:[['A','5','7'],['B','8','9']],bodyMerges:[{row:0,col:0,rowSpan:2,colSpan:1}]}},
+      {type:'paragraph'}]});
+  });
+  await cell(1,2).click();
+  await insert.selectOption('right');
+  await cell(1,4).waitFor();
+  await cell(1,2).click();
+  await insert.selectOption('below');
+  await cell(3,4).waitFor();
+  const group=await get('academicTable');
+  assert.equal(group.headerRows[0][1].colSpan,3);
+  assert.equal(group.headerRows[1][2].text,'Last');
+  assert.equal(group.bodyMerges[0].rowSpan,3);
+  assert.equal(group.rows[2][3],'9');
+  assert.deepEqual(errors,[]);
+});

@@ -183,7 +183,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   assert.deepEqual((await types()).slice(2, 5), ['academicFigure', 'academicTable', 'academicFigure']);
   await header.fill('First header line');
   await header.press('End');
-  await header.press('Enter');
+  await header.press('Shift+Enter');
   await header.pressSequentially('Second header line');
   assert.equal(await header.inputValue(),'First header line\nSecond header line');
 

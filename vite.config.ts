@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => {
     optimizeDeps: {
       // A late dependency discovery can reload the editor mid-scan in dev.
       include: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime',
-        'fflate'],
+        'fflate','@tiptap/pm/gapcursor'],
     },
     server: {
       fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/dist-desktop/**', '**/models/**', '**/release/**', '**/coverage/**', '**/output/**', '**/offline.mjs*', '**/*.sdmodel'] },

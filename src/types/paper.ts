@@ -94,7 +94,16 @@ export interface TableHeaderCell {
   rowSpan?: number;
 }
 
+export interface TableImage {
+  section: 'header' | 'body';
+  row: number;
+  col: number;
+  src: string;
+  alt: string;
+}
+
 export interface AcademicTableData {
+  cellImages?: TableImage[];
   id: string;
   title: string;
   stylePreset: TableStylePreset;

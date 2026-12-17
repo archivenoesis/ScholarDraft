@@ -1,7 +1,10 @@
+import { BlockTools } from '../components/BlockTools';
+import { FigureAdjustments } from '../components/FigureAdjustments';
+import { useAssetNumber } from './CrossReference';
 import { MoveBlock } from './MoveBlock';
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
-import React, { useMemo, useRef } from 'react';
+import React, { useRef } from 'react';
 import { Edit3, Image as ImageIcon, Maximize2, Columns2, Trash2 } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
 import { FigureWidthMode } from '../types/paper';
@@ -17,6 +20,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
 }) => {
   const { selectedBlockId, isViewMode, setSelectedBlockId, onEditFigure } =
     usePaperEditorContext();
+  const image=useRef<HTMLImageElement>(null);
+  const [adjusting,setAdjusting]=React.useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const pos = typeof getPos === 'function' ? getPos() : 0;
@@ -29,20 +34,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
   const widthMode = (node.attrs.widthMode || '100%') as FigureWidthMode;
   const alt = String(node.attrs.alt || 'Academic figure');
 
-  // Compute dynamic figure number based on order in document
-  const figureNumber = useMemo(() => {
-    let count = 0;
-    let found = 1;
-    editor.state.doc.descendants((n, nPos) => {
-      if (n.type.name === 'academicFigure') {
-        count += 1;
-        if (nPos === pos) {
-          found = count;
-        }
-      }
-    });
-    return found;
-  }, [editor.state.doc, pos]);
+  const figureNumber = useAssetNumber(editor, 'academicFigure', node.attrs.id);
 
   const handleReplaceImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -51,11 +43,17 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        updateAttributes({ src: reader.result });
+        updateAttributes({ src: reader.result,originalSrc:null,adjustment:null });
       }
     };
     reader.readAsDataURL(file);
   };
+
+  function setWidth(mode:FigureWidthMode){
+    const width=mode==='50%'?50:mode==='full'?85:100;
+    const adjustment=node.attrs.adjustment;
+    updateAttributes({widthMode:mode,adjustment:adjustment?{...adjustment,width}:null});
+  }
 
   const isFullSpan = widthMode === 'full';
   const isChart = Boolean(node.attrs.chart);
@@ -76,15 +74,15 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
       }}
     >
       {/* Floating Toolbar when Figure is Selected */}
-      {isSelected && (
+      {isSelected && (<BlockTools>
         <div
-          className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+6px)] z-20 flex items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap"
+          className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+6px)] z-20 flex w-max max-w-[85vw] flex-wrap justify-center items-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans whitespace-nowrap"
           onMouseDown={(e) => e.stopPropagation()}
         >
           <MoveBlock editor={editor} getPos={getPos}/>
           <button
             type="button"
-            onClick={() => updateAttributes({ widthMode: '50%' })}
+            onClick={() => setWidth('50%')}
             className={`px-1.5 py-0.5 rounded ${
               widthMode === '50%' ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'
             }`}
@@ -95,7 +93,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => updateAttributes({ widthMode: '100%' })}
+            onClick={() => setWidth('100%')}
             className={`px-1.5 py-0.5 rounded ${
               widthMode === '100%' ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'
             }`}
@@ -108,7 +106,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => updateAttributes({ widthMode: 'full' })}
+            onClick={() => setWidth('full')}
             className={`px-1.5 py-0.5 rounded ${
               widthMode === 'full' ? 'bg-blue-600 text-white' : 'hover:bg-slate-700'
             }`}
@@ -120,6 +118,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             </span>
           </button>
           <span className="w-px h-3.5 bg-slate-700 mx-0.5" />
+          {src&&<button type="button" className="rounded px-1.5 py-0.5 hover:bg-slate-700" onClick={()=>setAdjusting(true)}>Crop &amp; resize</button>}
           {!isChart && <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -151,7 +150,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             <Trash2 className="w-3 h-3" />
           </button>
         </div>
-      )}
+      </BlockTools>)}
 
       <input
         ref={fileInputRef}
@@ -161,6 +160,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
         className="hidden"
       />
 
+      {adjusting&&image.current&&<FigureAdjustments image={image.current} original={node.attrs.originalSrc||src}
+        settings={node.attrs.adjustment} close={()=>setAdjusting(false)} apply={changes=>{updateAttributes(changes);setAdjusting(false);}}/>}
       <figure
         onDoubleClick={editFigure}
         data-chart-type={node.attrs.chart?.kind}
@@ -175,6 +176,8 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
       >
         {src ? (
           <img
+            ref={image}
+            style={node.attrs.adjustment?{width:node.attrs.adjustment.width+'%',height:node.attrs.adjustment.height,objectFit:'fill'}:undefined}
             src={src}
             alt={alt}
             referrerPolicy="no-referrer"
@@ -217,6 +220,9 @@ export const AcademicFigureNode = Node.create({
     return {
       id: { default: '' },
       src: { default: '' },
+      originalSrc:{default:null},
+      adjustment:{default:null,renderHTML:attrs=>attrs.adjustment?{'data-adjustment':JSON.stringify(attrs.adjustment)}:{},
+        parseHTML:el=>{try{return JSON.parse(el.dataset.adjustment||'null');}catch{return null;}}},
       caption: { default: '' },
       widthMode: { default: '100%' },
       alt: { default: 'Research figure' },

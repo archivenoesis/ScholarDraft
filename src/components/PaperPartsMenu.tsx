@@ -61,7 +61,7 @@ export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: R
       if (editor.isDestroyed) return;
       const el = editor.view.nodeDOM(pos) as HTMLElement | null;
       el?.scrollIntoView({ block: 'center' });
-      el?.querySelector<HTMLElement>('[contenteditable="true"], textarea')?.focus({ preventScroll: true });
+      el?.querySelector<HTMLElement>('[contenteditable="true"], [contenteditable="plaintext-only"], textarea')?.focus({ preventScroll: true });
     });
   }
 
@@ -71,7 +71,7 @@ export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: R
         className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 border border-slate-200 bg-white rounded hover:bg-blue-50 aria-expanded:bg-blue-50">
         <LayoutList size={14} className="text-blue-900"/> Paper Parts <ChevronDown size={12}/>
       </button>
-      {open && <div className="absolute top-full left-0 mt-1.5 rounded-lg border border-slate-200 bg-white shadow-xl w-64 p-1.5 z-40">
+      {open && <div className="parts-menu absolute top-full left-0 mt-1.5 rounded-lg border border-slate-200 bg-white shadow-xl w-64 p-1.5 z-40">
         {parts.map(({ type, label, Icon }) => {
           const action = find(type) !== undefined ? 'Go to' : removed.has(type) ? 'Restore' : 'Insert';
           return <button key={type} type="button" onClick={() => show(type)} aria-label={action + ' ' + label}

@@ -30,7 +30,7 @@ export function LocalPapersModal({
           <button className="ml-auto text-slate-500" aria-label="Close" onClick={onClose}><X size={17}/></button>
         </header>
         {creating ? (
-          <form className="p-5 space-y-4 text-xs overflow-y-auto" onSubmit={e => {
+          <form className="project-create p-5 space-y-4 text-xs overflow-y-auto" onSubmit={e => {
             e.preventDefault();
             onStartNewPaper(template, name.trim());
           }}>
@@ -51,7 +51,7 @@ export function LocalPapersModal({
               </div>
             </fieldset>
             <p className="text-slate-600 leading-5">Your current draft stays in Recent Projects. The new project starts with its own file and undo history.</p>
-            <div className="flex justify-end gap-2">
+            <div className="sticky bottom-0 bg-white flex justify-end gap-2 py-1">
               <button type="button" className="px-4 py-2 border rounded-md border-slate-200" onClick={onClose}>Cancel</button>
               <button className="rounded-md bg-blue-900 text-white px-4 py-2 font-medium">Create Project</button>
             </div>

@@ -1,3 +1,4 @@
+import { exportContent } from './crossReferences';
 import {
   AlignmentType,
   BorderStyle,
@@ -33,6 +34,7 @@ import {
 import { getDesktopBridge } from './desktopBridge';
 import {
   buildBodyGridMap,
+  buildHeaderGrid,
   columnWidths,
   tableWidth,
   getHeaderColCount,
@@ -186,7 +188,7 @@ export async function buildDocxBlob(
 ): Promise<{ blob: Blob; fileName: string }> {
   const { templateId, citationStyle, references, editorJson, filenameMeta } = docState;
   const content = Array.isArray(editorJson?.content)
-    ? (editorJson.content as Array<Record<string, unknown>>)
+    ? exportContent(editorJson.content, templateId)
     : [];
 
   const isIEEE = templateId === 'ieee';
@@ -741,7 +743,8 @@ export async function buildDocxBlob(
       const pngData = await dataUrlToPngBytes(src, attrs.chart ? 2040 : 720);
       if (pngData) {
         // Keep the high-resolution source, but size the drawing to the Word column.
-        const width = Math.round(Math.min(pngData.width, isIEEE ? 280 : 440) * (attrs.widthMode === '50%' ? 0.5 : 1));
+        const frame=attrs.adjustment as {width:number;height:number} | undefined;
+        const width = frame ? Math.round((isIEEE?280:440)*frame.width/100) : Math.round(Math.min(pngData.width, isIEEE ? 280 : 440) * (attrs.widthMode === '50%' ? 0.5 : 1));
         bodyChildren.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -753,7 +756,7 @@ export async function buildDocxBlob(
                 altText: { title: caption, description: String(attrs.alt || caption), name: `Figure ${figureCounter}` },
                 transformation: {
                   width,
-                  height: Math.round(width * pngData.height / pngData.width),
+                  height: frame ? frame.height : Math.round(width * pngData.height / pngData.width),
                 },
                 type: 'png',
               }),
@@ -830,6 +833,26 @@ export async function buildDocxBlob(
       // section's text area (a single Word column in the IEEE body).
       const gridWidth = (isIEEE ? (11906 - 2 * 936 - 360) / 2 : 11906 - 2 * 1440) * percent / 100;
       const columns = columnWidths(tbl.columnWidths, colCount).map(w => Math.round(gridWidth * w / 100));
+      const headerGrid=buildHeaderGrid(tbl.headerRows??[],colCount).placements;
+      const pictures=new Map<string,Paragraph>();
+      for(const item of tbl.cellImages??[]){
+        const image=await dataUrlToPngBytes(item.src,600);
+        if(!image)continue;
+        const factor=Math.min(1,Math.max(10,(columns[item.col]??0)/15-12)/image.width,128/image.height);
+        pictures.set([item.section,item.row,item.col].join(','),new Paragraph({
+          alignment:AlignmentType.CENTER,children:[new ImageRun({type:'png',data:image.bytes,
+            altText:{title:item.alt,description:item.alt,name:item.alt},
+            transformation:{width:Math.max(1,Math.round(image.width*factor)),height:Math.max(1,Math.round(image.height*factor))}})]
+        }));
+      }
+      function picture(section:string,row:number,col:number,rowSpan=1,colSpan=1){
+        const images:Paragraph[]=[];
+        for(let r=row;r<row+rowSpan;r++)for(let c=col;c<col+colSpan;c++){
+          const image=pictures.get([section,r,c].join(','));
+          if(image)images.push(image);
+        }
+        return images;
+      }
       const cellRuns = (value: string, bold: boolean, color: string) =>
         value.split(/\r?\n/).map((text, i) => new TextRun({
           text, bold, font: fontName, size: 16, color, break: i ? 1 : undefined,
@@ -853,7 +876,7 @@ export async function buildDocxBlob(
             tableHeader: true,
             cantSplit: true,
             children: hRow.map(
-              (cell) =>
+              (cell,cellIndex) =>
                 new TableCell({
                   columnSpan: cell.colSpan,
                   rowSpan: cell.rowSpan,
@@ -885,6 +908,7 @@ export async function buildDocxBlob(
                     right: visual.borders === 'all' ? gridBorder : noneBorder,
                   },
                   children: [
+                    ...picture('header',rIdx,headerGrid[rIdx][cellIndex]?.gridCol??cellIndex,cell.rowSpan,cell.colSpan),
                     new Paragraph({
                       alignment: resolveDocxAlignment(
                         visual.cellAlign === 'auto' ? 'center' : visual.cellAlign,
@@ -964,6 +988,7 @@ export async function buildDocxBlob(
                 right: visual.borders === 'all' ? gridBorder : noneBorder,
               },
               children: [
+                ...picture('body',rIdx,cIdx,anchor?.rowSpan,anchor?.colSpan),
                 new Paragraph({
                   alignment: align,
                   children: cellRuns(val, Boolean(format.fontWeight), '000000'),
@@ -1156,7 +1181,7 @@ export async function saveDocxToComputer(
 export function exportToMarkdown(docState: PaperDocumentState): void {
   const { templateId, citationStyle, references, editorJson, filenameMeta } = docState;
   const content = Array.isArray(editorJson?.content)
-    ? (editorJson.content as Array<Record<string, unknown>>)
+    ? exportContent(editorJson.content, templateId)
     : [];
 
   const lines: string[] = [];
@@ -1309,9 +1334,13 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
         flatHeaders.push(`Column ${flatHeaders.length + 1}`);
       }
       const cellText = (value: string) => value.replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
-      lines.push(`| ${flatHeaders.slice(0, colCount).map(cellText).join(' | ')} |`);
+      const cellMarkdown=(section:string,row:number,col:number,value:string)=>{
+        const images=(tbl.cellImages??[]).filter(i=>i.section===section&&i.col===col&&(section==='header'||i.row===row));
+        return [...images.map(i=>'![Cell image]('+i.src+')'),cellText(value)].filter(Boolean).join('<br>');
+      };
+      lines.push('| '+flatHeaders.slice(0,colCount).map((text,c)=>cellMarkdown('header',0,c,text)).join(' | ')+' |');
       lines.push(`| ${flatHeaders.slice(0, colCount).map(() => '---').join(' | ')} |`);
-      tbl.rows.forEach((r) => lines.push(`| ${r.map(cellText).join(' | ')} |`));
+      tbl.rows.forEach((r,row)=>lines.push('| '+r.map((v,c)=>cellMarkdown('body',row,c,v)).join(' | ')+' |'));
       if (tbl.footnote) lines.push(`*${tbl.footnote}*`);
       lines.push('');
     } else if (type === 'referencesBlock') {

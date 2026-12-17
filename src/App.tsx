@@ -1,3 +1,5 @@
+import { GapCursor } from '@tiptap/pm/gapcursor';
+import { CrossReference } from './extensions/CrossReference';
 import { PaperAssets, isInlineEdit } from './extensions/PaperAssets';
 import ResearchPanel from './components/CheckEntry';
 import { reviewHistory } from './research/history';
@@ -273,9 +275,22 @@ export default function App() {
   const [updateStatus, setUpdateStatus] = useState<DesktopUpdateStatus | null>(null);
   const [saveFlash, setSaveFlash] = useState<boolean>(false);
 
-  const [zoom, setZoom] = useState<number>(100);
+  const [fitZoom,setFitZoom]=useState(100);
+  const [customZoom,setCustomZoom]=useState<number|null>(null);
+  const zoom=customZoom??fitZoom;
+  const setZoom=useCallback((next:React.SetStateAction<number>)=>{
+    setCustomZoom(previous=>typeof next==='function'?next(previous??fitZoom):next);
+  },[fitZoom]);
+  const [compact,setCompact]=useState(()=>window.matchMedia('(max-width: 1119px)').matches);
+  const [sidebarOpen,setSidebarOpen]=useState(!compact);
+  useEffect(()=>{
+    const query=window.matchMedia('(max-width: 1119px)');
+    const change=()=>{setCompact(query.matches);setSidebarOpen(!query.matches);};
+    query.addEventListener('change',change);
+    return ()=>query.removeEventListener('change',change);
+  },[]);
   const [pageCount, setPageCount] = useState<number>(1);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('outline');
   const [highlightedRefId, setHighlightedRefId] = useState<string | null>(null);
   const [highlightTick, setHighlightTick] = useState<number>(0);
@@ -351,6 +366,7 @@ export default function App() {
       AcademicEquationNode,
       InlineEquationNode,
       CitationNode,
+      CrossReference.configure({ template: () => templateRef.current }),
       ReferencesBlockNode,
       PaginationExtension,
       ListNumbering,
@@ -425,23 +441,21 @@ export default function App() {
 
   const clearAllSelections = useCallback(() => {
     setSelectedBlockId(null);
+    const active = document.activeElement;
+    if(active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && active.selectionEnd!=null)){
+      active.setSelectionRange(active.selectionEnd,active.selectionEnd);
+    }
+    if(active instanceof HTMLElement)active.blur();
     if (editor && !editor.isDestroyed) {
-      if (editor.state.selection instanceof NodeSelection) {
-        const { from } = editor.state.selection;
-        const safePos = Math.min(from, editor.state.doc.content.size);
-        editor.view.dispatch(
-          editor.state.tr.setSelection(
-            TextSelection.near(editor.state.doc.resolve(safePos))
-          )
-        );
+      // A nearby block may itself be selectable. Seek an actual caret, not another block.
+      const {selection,doc,tr}=editor.state;
+      if(!selection.empty){
+        const head=doc.resolve(selection.head);
+        const caret=TextSelection.findFrom(head,1,true)??TextSelection.findFrom(head,-1,true)??new GapCursor(head);
+        editor.view.dispatch(tr.setSelection(caret).setMeta('addToHistory',false));
       }
-      editor.commands.blur();
     }
     window.getSelection()?.removeAllRanges();
-    const activeEl = document.activeElement as HTMLElement | null;
-    if (activeEl && typeof activeEl.blur === 'function') {
-      activeEl.blur();
-    }
   }, [editor]);
 
   useEffect(() => {
@@ -857,6 +871,7 @@ export default function App() {
       if (figure?.type.name !== 'academicFigure') return;
       const tr = editor.state.tr.setNodeMarkup(figureModal.editPos, undefined, {
         ...data,
+        ...(figure.attrs.src===data.src ? {adjustment:figure.attrs.adjustment,originalSrc:figure.attrs.originalSrc} : {}),
         id: figure.attrs.id || `fig-${Date.now()}`,
       });
       editor.view.dispatch(tr);
@@ -872,6 +887,7 @@ export default function App() {
     if (typeof tableModal.editPos === 'number') {
       const tr = editor.state.tr.setNodeMarkup(tableModal.editPos, undefined, {
         ...data,
+        cellImages: tableModal.initial?.cellImages,
         id: tableModal.initial?.id || `tbl-${Date.now()}`,
       });
       editor.view.dispatch(tr);
@@ -949,6 +965,7 @@ export default function App() {
   };
 
   const handleCiteReference = (refId: string) => {
+    if(compact)setSidebarOpen(false);
     if (!editor) return;
     editor
       .chain()
@@ -961,6 +978,7 @@ export default function App() {
   };
 
   const handleJumpToHeading = (headingText: string) => {
+    if(compact)setSidebarOpen(false);
     const headings = document.querySelectorAll('.paper-prose h1, .paper-prose h2, .paper-prose h3');
     for (const h of Array.from(headings)) {
       if (h.textContent?.trim() === headingText.trim()) {
@@ -1280,7 +1298,7 @@ export default function App() {
         setZoom((z) => Math.min(200, z + 10));
       }),
       desktop.onMenuCommand('scholardraft:menu-zoom-out', () => {
-        setZoom((z) => Math.max(50, z - 10));
+        setZoom((z) => Math.max(25, z - 10));
       }),
       desktop.onMenuCommand('scholardraft:menu-zoom-reset', () => {
         setZoom(100);
@@ -1327,7 +1345,7 @@ export default function App() {
 
     return () => unsubs.forEach((fn) => fn());
   }, [
-    clearAllSelections,
+    clearAllSelections,setZoom,
     handleExportPdf,
     handleOpenFile,
     handleSaveAsDocx,
@@ -1507,6 +1525,7 @@ export default function App() {
           setIsViewMode(false);
           return;
         }
+        if(compact&&sidebarOpen){setSidebarOpen(false);return;}
         clearAllSelections();
         return;
       }
@@ -1543,7 +1562,7 @@ export default function App() {
         }
         if (matchesShortcut(e, 'zoomOut')) {
           e.preventDefault();
-          setZoom((z) => Math.max(50, z - 10));
+          setZoom((z) => Math.max(25, z - 10));
           return;
         }
         if (matchesShortcut(e, 'zoomReset')) {
@@ -1614,7 +1633,7 @@ export default function App() {
       }
       if (matchesShortcut(e, 'zoomOut')) {
         e.preventDefault();
-        setZoom((z) => Math.max(50, z - 10));
+        setZoom((z) => Math.max(25, z - 10));
         return;
       }
       if (matchesShortcut(e, 'zoomReset')) {
@@ -1757,7 +1776,7 @@ export default function App() {
     window.addEventListener('keydown', onGlobalKeyDown, true);
     return () => window.removeEventListener('keydown', onGlobalKeyDown, true);
   }, [
-    findRequest,
+    findRequest,compact,sidebarOpen,setZoom,
     clearAllSelections,
     editor,
     equationModal.open,
@@ -1912,10 +1931,17 @@ export default function App() {
           onOpenLatexImport={() => setLatexModalOpen(true)}
         />
       ) : (
-        <div className="h-screen w-screen flex flex-col bg-slate-100 overflow-hidden print-reset-layout">
+        <div className="editor-shell h-dvh w-full flex flex-col bg-slate-100 overflow-hidden print-reset-layout"
+          onPointerDownCapture={e=>{
+            const target=e.target as Element;
+            // Commands such as Bold, Insert Citation and the word counter need the active range.
+            if(!e.isPrimary||e.button!==0||!e.currentTarget.contains(target)||
+               target.closest('.paper-viewport,button,a,label,input,select,textarea,dialog,[role="dialog"],[role="menu"],.fixed,.block-tools-dock'))return;
+            clearAllSelections();
+          }}>
           {isViewMode ? (
             /* Distraction-Free View Paper Floating Bar */
-            <div className="no-print fixed top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-full shadow-lg px-3.5 py-1.5 text-xs select-none max-w-[95vw]">
+            <div className="reading-bar no-print fixed top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 bg-white/95 backdrop-blur-sm border border-slate-200/90 rounded-full shadow-lg px-3.5 py-1.5 text-xs select-none max-w-[95vw]">
               <span className="font-semibold text-slate-900 truncate max-w-[200px]">
                 {currentTitle}
               </span>
@@ -1931,7 +1957,7 @@ export default function App() {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.max(50, z - 10))}
+                  onClick={() => setZoom((z) => Math.max(25, z - 10))}
                   className="p-1 rounded-full text-slate-600 hover:bg-slate-100"
                   data-tooltip="Zoom Out"
                   data-shortcut={getShortcutLabel('zoomOut')}
@@ -2149,13 +2175,15 @@ export default function App() {
             </>
           )}
 
+          <div className="block-tools-dock no-print" />
           {/* Zone 3 & 4: Center Paper Canvas + Collapsible Right Sidebar */}
-          <div className="flex-1 min-w-0 min-h-0 flex overflow-hidden print-reset-layout">
+          <div className="editor-workspace relative flex-1 min-w-0 min-h-0 flex overflow-hidden print-reset-layout">
             <PaperCanvas
               editor={editor}
               templateId={templateId}
               paperSize={paperSize}
               zoom={zoom}
+              onFitZoom={setFitZoom}
               onChangeZoom={setZoom}
               isViewMode={isViewMode}
               onPageCountChange={setPageCount}
@@ -2165,6 +2193,8 @@ export default function App() {
               onClearBlockSelection={() => setSelectedBlockId(null)}
             />
 
+            {!isViewMode && compact && sidebarOpen && <button type="button" aria-label="Dismiss sidebar"
+              className="absolute inset-0 z-20 bg-slate-950/25" onClick={()=>{setSidebarOpen(false);clearAllSelections();}}/>}
             {!isViewMode && (
               <RightSidebar
                 referenceCheck={editor && sidebarOpen && (
@@ -2206,6 +2236,7 @@ export default function App() {
               fileName={linkedFileName}
               stats={stats}
               zoom={zoom}
+              onFit={()=>setCustomZoom(null)}
               lastSavedAt={lastSavedAt}
               hasActivePaper={hasActivePaper}
               templateId={templateId}

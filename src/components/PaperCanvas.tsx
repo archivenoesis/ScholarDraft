@@ -15,6 +15,7 @@ interface PaperCanvasProps {
   templateId: TemplateId;
   paperSize: PaperSize;
   zoom: number;
+  onFitZoom: (zoom:number)=>void;
   onChangeZoom?: (nextZoom: number) => void;
   isViewMode?: boolean;
   onPageCountChange: (pages: number) => void;
@@ -24,7 +25,7 @@ interface PaperCanvasProps {
   onClearBlockSelection?: () => void;
 }
 
-const MIN_ZOOM = 50;
+const MIN_ZOOM = 25;
 const MAX_ZOOM = 200;
 
 function clampZoom(value: number): number {
@@ -51,7 +52,7 @@ function placeMarginCaret(editor: Editor, x: number, y: number, page: DOMRect, v
     if (!blank && (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim())) continue;
     const parent = node.parentElement;
     if (!parent?.isContentEditable) continue;
-    const host = parent.closest<HTMLElement>('[contenteditable="true"]');
+    const host = parent.closest<HTMLElement>('[contenteditable="true"], [contenteditable="plaintext-only"]');
     const field = host === root ? null : host;
     range.selectNodeContents(node);
     for (const rect of blank ? parent.getClientRects() : range.getClientRects()) {
@@ -89,6 +90,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   templateId,
   paperSize,
   zoom,
+  onFitZoom,
   onChangeZoom,
   isViewMode = false,
   onPageCountChange,
@@ -483,6 +485,16 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     };
   }, []);
 
+  useEffect(()=>{
+    const main=mainRef.current!;
+    const observer=new ResizeObserver(([entry])=>{
+      const available=entry.contentRect.width;
+      if(available>0)onFitZoom(Math.min(100,clampZoom(Math.floor(100*available/pageWidthPx))));
+    });
+    observer.observe(main);
+    return ()=>observer.disconnect();
+  },[pageWidthPx,onFitZoom]);
+
   const scale = zoom / 100;
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -519,28 +531,30 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     placeMarginCaret(editor, e.clientX, e.clientY, page, mainRef.current.getBoundingClientRect());
   };
 
-  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLElement>) => {
-    if (isViewMode) return;
-    const target = e.target as HTMLElement | null;
-    if (!sheetRef.current || !sheetRef.current.contains(target)) {
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if(e.button!==0||!e.isPrimary)return;
+    const target=e.target as HTMLElement;
+    const sheet=sheetRef.current;
+    // Portalled dialogs and editor controls keep the selection they act on.
+    if(!sheet||!e.currentTarget.contains(target)||target.closest('button, input, textarea, select, .no-print'))return;
+    const box=sheet.getBoundingClientRect();
+    const y=(e.clientY-box.top)*pageWidthPx/box.width;
+    if(!sheet.contains(target)||y%pageStridePx>=pageHeightPx){
+      if(e.pointerType==='mouse')e.preventDefault();
       onClearSelection();
       return;
     }
-    // Clicking inside body prose or paper sheet padding should dismiss floating block toolbars
-    // without wiping active text highlights or stealing drag-selection focus.
-    if (!target?.closest('[data-node-view-wrapper]')) {
-      onClearBlockSelection?.();
-    }
+    if(!target.closest('[data-node-view-wrapper]'))onClearBlockSelection?.();
   };
 
   return (
     <main
       ref={mainRef}
-      onMouseDown={handleCanvasMouseDown}
+      onPointerDownCapture={handleCanvasPointerDown}
       onDragOver={isViewMode ? undefined : handleDragOver}
       onDragLeave={isViewMode ? undefined : () => setIsDraggingFile(false)}
       onDrop={isViewMode ? undefined : handleDrop}
-      className={`print-reset-layout flex-1 min-w-0 overflow-auto relative flex justify-center px-4 xl:px-8 ${
+      className={`paper-viewport print-reset-layout flex-1 min-w-0 overflow-auto relative flex px-2 sm:px-4 xl:px-8 ${
         isViewMode ? 'bg-[#cfd7e3] pt-16 pb-10' : 'bg-[#e6ebf2] py-6'
       }`}
     >
@@ -559,7 +573,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       {/* Zoom outer sizing box */}
       <div
         ref={wrapperRef}
-        className="paper-zoom-wrapper relative shrink-0"
+        className="paper-zoom-wrapper relative mx-auto shrink-0"
         style={{
           width: `${Math.round(baseWidthPx * scale)}px`,
           height: `${Math.round(baseHeightPx * scale)}px`,

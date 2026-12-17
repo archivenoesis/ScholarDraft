@@ -71,6 +71,7 @@ export const ShortcutTooltipLayer: React.FC = () => {
     };
 
     const handleMouseOver = (e: MouseEvent) => {
+      if(!window.matchMedia('(any-hover: hover)').matches)return;
       const raw = e.target as HTMLElement | null;
       const el = raw?.closest?.('[data-tooltip]') as HTMLElement | null;
       if (!el) {

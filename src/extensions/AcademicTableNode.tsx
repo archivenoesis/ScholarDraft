@@ -1,3 +1,7 @@
+import { BlockTools } from '../components/BlockTools';
+import { insertTableLine } from '../utils/tableInsert';
+import type { TableImage } from '../types/paper';
+import { useAssetNumber } from './CrossReference';
 import { MoveBlock } from './MoveBlock';
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
@@ -68,7 +72,7 @@ function TableField(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   }, [value]);
   return (
     <div className={`table-field ${className}`} data-value={props.value} style={style}>
-      <textarea rows={1} {...input} ref={field} defaultValue={value} />
+      <textarea title="Enter moves down. Shift+Enter adds a line." rows={1} {...input} ref={field} defaultValue={value} />
     </div>
   );
 }
@@ -221,20 +225,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     [visual, rows, highlightLastRow]
   );
 
-  // Compute dynamic table number
-  const tableNumber = useMemo(() => {
-    let count = 0;
-    let found = 1;
-    editor.state.doc.descendants((n, nPos) => {
-      if (n.type.name === 'academicTable') {
-        count += 1;
-        if (nPos === pos) {
-          found = count;
-        }
-      }
-    });
-    return found;
-  }, [editor.state.doc, pos]);
+  const tableNumber = useAssetNumber(editor, 'academicTable', node.attrs.id);
 
   const leafColCount = getHeaderColCount(headerRows, rows);
   const [previewWidths,setPreviewWidths]=useState<number[] | null>(null);
@@ -323,13 +314,79 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     updateAttributes({ rows: next });
   };
 
-  const addRow = () => {
-    const newRow: string[] = Array.from({ length: leafColCount }, () =>
-      stylePreset === 'gap-matrix' ? '✗' : ''
-    );
-    updateAttributes({ rows: [...rows, newRow] });
+  const cellImages: TableImage[]=Array.isArray(node.attrs.cellImages)?node.attrs.cellImages:[];
+  const upload=useRef<HTMLInputElement>(null);
+  const [imageError,setImageError]=useState('');
+  function imageAt(section:'header'|'body',row:number,col:number,rowSpan:number,colSpan:number){
+    return cellImages.filter(x=>x.section===section&&x.row>=row&&x.row<row+rowSpan&&x.col>=col&&x.col<col+colSpan)
+      .map(image=><img key={image.row+','+image.col} src={image.src} alt={image.alt} draggable={false} className="mx-auto mb-1 max-h-32 max-w-full object-contain"/>);
+  }
+  const currentImage=cellImages.find(x=>x.section===cellRange?.section&&
+    x.row>=cellRange.startRow&&x.row<=cellRange.endRow&&x.col>=cellRange.startCol&&x.col<=cellRange.endCol);
+  const importImage=async(file:File)=>{
+    setImageError('');
+    if(!cellRange||cellRange.section==='both')return;
+    const section=cellRange.section;
+    const row=currentImage?.row??cellRange.startRow,col=currentImage?.col??cellRange.startCol;
+    try{
+      if(!['image/png','image/jpeg','image/webp','image/svg+xml'].includes(file.type))throw Error();
+      const url=URL.createObjectURL(file);
+      const img=new Image();
+      try{
+        img.src=url;
+        await img.decode();
+      }finally{URL.revokeObjectURL(url);}
+      const canvas=document.createElement('canvas');
+      const scale=Math.min(1,1200/Math.max(img.naturalWidth,img.naturalHeight));
+      canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+      canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+      canvas.getContext('2d')!.drawImage(img,0,0,canvas.width,canvas.height);
+      const src=canvas.toDataURL('image/png');
+      const pos=getPos();
+      const live=typeof pos==='number'?editor.state.doc.nodeAt(pos):null;
+      if(!live||live.attrs.id!==node.attrs.id||live.attrs.rows!==node.attrs.rows||live.attrs.headerRows!==node.attrs.headerRows)throw Error();
+      updateAttributes({cellImages:[...(live.attrs.cellImages??[]).filter((x:TableImage)=>x.section!==section||x.row!==row||x.col!==col),
+        {section,row,col,src,alt:file.name.replace(/\.[^.]+$/,'')}]});
+    }catch{setImageError('Could not add image. Select a cell and try a PNG, JPEG, WebP or SVG.');}
   };
-
+  const focusCell=(section:'body'|'header',row:number,col:number)=>{
+    const fields=root.current?.querySelectorAll<HTMLElement>('[data-cell-section="'+section+'"]');
+    for(const cell of fields??[]){
+      const {cellRow,cellCol,cellRspan,cellCspan}=cell.dataset;
+      const r=Number(cellRow),c=Number(cellCol),endRow=r+Number(cellRspan||1)-1,endCol=c+Number(cellCspan||1)-1;
+      if(row<r||row>endRow||col<c||col>endCol)continue;
+      const field=cell.querySelector<HTMLElement>('textarea,button');
+      if(!field)continue;
+      const rect={section,startRow:r,startCol:c,endRow,endCol};
+      anchorRectRef.current=rect;
+      setCellRange(rect);
+      field.focus();
+      if(field instanceof HTMLTextAreaElement)field.select();
+      return;
+    }
+  };
+  const insertLine=(axis:'row'|'col',at:number)=>{
+    updateAttributes(insertTableLine(axis,at,rows,headerRows,widths,bodyMerges,cellImages,stylePreset==='gap-matrix'?'✗':''));
+    const col=axis==='col'?at:cellRange?.startCol??0;
+    const row=axis==='row'?at:cellRange?.startRow??0;
+    requestAnimationFrame(()=>focusCell(axis==='col'&&cellRange?.section==='header'?'header':'body',row,col));
+  };
+  const addRow=()=>insertLine('row',rows.length);
+  const addColumn=()=>insertLine('col',leafColCount);
+  function enterCell(e:React.KeyboardEvent<HTMLDivElement>){
+    if(e.key!=='Enter'||e.shiftKey||e.nativeEvent.isComposing||!(e.target instanceof HTMLTextAreaElement))return;
+    const cell=e.target.closest<HTMLElement>('[data-cell-section]');
+    if(!cell)return;
+    e.preventDefault();
+    e.stopPropagation();
+    const {cellSection,cellRow,cellCol,cellRspan}=cell.dataset;
+    const next=Number(cellRow)+Number(cellRspan||1),col=Number(cellCol);
+    if(cellSection==='header'){
+      if(next<headerRows.length)focusCell('header',next,col);
+      else focusCell('body',0,col);
+    }else if(next<rows.length)focusCell('body',next,col);
+    else addRow();
+  }
   const removeRow = () => {
     if (rows.length <= 1) return;
     const nextRows = rows.slice(0, -1);
@@ -338,22 +395,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       nextRows.length,
       leafColCount
     );
-    updateAttributes({ rows: nextRows, bodyMerges: nextMerges });
+    updateAttributes({ rows: nextRows, bodyMerges: nextMerges,cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
     setCellRange(null);
-  };
-
-  const addColumn = () => {
-    // One new leaf column, even when a grouped header spans several rows.
-    const nextHeaders = headerRows.map((row, i) => i ? row : [
-      ...row, { text: `Column ${leafColCount + 1}`, rowSpan: headerRows.length },
-    ]);
-    const nextRows = rows.map((row) => [
-      ...row,
-      stylePreset === 'gap-matrix' ? '✗' : '',
-    ]);
-    const scale=leafColCount/(leafColCount+1);
-    updateAttributes({ headerRows: nextHeaders, rows: nextRows,
-      columnWidths:columnWidths([...widths.map(w=>w*scale),100/(leafColCount+1)],leafColCount+1) });
   };
 
   const removeColumn = () => {
@@ -365,7 +408,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     setCellRange(null);
 
     if (headerRows.length === 0) {
-      updateAttributes({ rows: nextRows, bodyMerges: nextMerges, columnWidths:nextWidths });
+      updateAttributes({ rows: nextRows, bodyMerges: nextMerges, cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths });
       return;
     }
 
@@ -383,14 +426,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         );
         updateAttributes({
           headerRows: [updatedRow],
-          columnWidths:nextWidths,
+          cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths,
           rows: nextRows,
           bodyMerges: nextMerges,
         });
       } else {
         updateAttributes({
           headerRows: [headerRows[0].slice(0, -1)],
-          columnWidths:nextWidths,
+          cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths,
           rows: nextRows,
           bodyMerges: nextMerges,
         });
@@ -420,7 +463,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     const nextHeaders = subRow.length > 0 ? [topRow, subRow] : [topRow];
     updateAttributes({
       headerRows: nextHeaders,
-      columnWidths:nextWidths,
+      cellImages:cellImages.filter(i=>i.col<nextCols),columnWidths:nextWidths,
       rows: nextRows,
       bodyMerges: nextMerges,
     });
@@ -718,7 +761,16 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
           showToolbar && parts.length===1 ? 'ring-1 ring-blue-900/60 bg-blue-50/20' : ''
         }`}
         onMouseDownCapture={() => selectThisTableOnly()}
-        onFocusCapture={() => selectThisTableOnly()}
+        onFocusCapture={e=>{
+          selectThisTableOnly();
+          const cell=e.target.closest<HTMLElement>('[data-cell-section]');
+          if(!cell||isDraggingCellsRef.current)return;
+          const d=cell.dataset,startRow=Number(d.cellRow),startCol=Number(d.cellCol);
+          const range:ActiveCellRange={section:d.cellSection==='body'?'body':'header',startRow,startCol,
+            endRow:startRow+Number(d.cellRspan)-1,endCol:startCol+Number(d.cellCspan)-1};
+          anchorRectRef.current=range;
+          setCellRange(range);
+        }}
         onCopy={e=>{
           if(!cellRange||e.target!==root.current)return;
           e.preventDefault();
@@ -726,6 +778,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
           e.clipboardData.setData('text/plain',selectedGrid().text);
         }}
         onKeyDown={(e) => {
+          enterCell(e);
           if(cellRange && e.target===root.current && ['Delete','Backspace'].includes(e.key)){
             e.preventDefault();
             e.stopPropagation();
@@ -733,7 +786,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               deleteNode();
             }else{
               const {nextHeaders,nextRows}=selectedGrid();
-              updateAttributes({rows:nextRows,headerRows:nextHeaders});
+              updateAttributes({rows:nextRows,headerRows:nextHeaders,cellImages:cellImages.filter(i=>!isCellInSelection(i.section,i.row,i.col,1,1))});
             }
             return;
           }
@@ -751,10 +804,34 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
         }}
       >
         {/* Floating Table Toolbar */}
-        {showToolbar && (
-          <div className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+4px)] w-max max-w-[min(480px,85vw)] z-20 flex items-center justify-center">
+        {showToolbar && (<BlockTools>
+          <div className="no-print absolute top-0 left-1/2 -translate-x-1/2 -translate-y-[calc(100%+4px)] w-max max-w-[min(544px,83vw)] z-20 flex items-center justify-center">
             <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-900 text-white px-2 py-1 rounded-md shadow-lg text-[11px] font-sans max-w-[95vw]">
               <MoveBlock editor={editor} getPos={getPos}/>
+              <select aria-label="Insert row or column" value="" disabled={!cellRange||cellRange.section==='both'}
+                onChange={e=>{
+                  if(!cellRange)return;
+                  const {startRow,endRow,startCol,endCol}=cellRange;
+                  const value=e.target.value;
+                  if(value==='above'||value==='below')insertLine('row',cellRange.section==='header'?0:value==='above'?startRow:endRow+1);
+                  else insertLine('col',value==='left'?startCol:endCol+1);
+                }}
+                className="rounded bg-slate-800 px-1 py-1 text-white disabled:opacity-50 max-w-20">
+                <option value="" disabled>Insert…</option>
+                {cellRange?.section!=='header'&&<option value="above">Row above</option>}
+                <option value="below">Row below</option>
+                <option value="left">Column left</option>
+                <option value="right">Column right</option>
+              </select>
+              <input ref={upload} type="file" className="hidden" aria-label="Cell image file" accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importImage(file);}}/>
+              <button type="button" disabled={!cellRange||cellRange.section==='both'||isMultiCellSelected} onClick={()=>upload.current?.click()}
+                className="rounded px-1.5 py-1 hover:bg-slate-700 disabled:opacity-40" aria-label="Import cell image">
+                {currentImage?'Replace image':'Image'}
+              </button>
+              {currentImage&&!isMultiCellSelected&&<button type="button" className="text-red-200" onClick={()=>updateAttributes({cellImages:cellImages.filter(x=>x!==currentImage)})}>Remove image</button>}
+              {imageError&&<span role="alert">{imageError}</span>}
+
               <button type="button" className="p-1 hover:bg-slate-700 rounded" onMouseDown={e=>e.preventDefault()}
                 onClick={()=>{
                   anchorRectRef.current={section:'header',startRow:0,endRow:0,startCol:0,endCol:0};
@@ -939,7 +1016,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               </button>
             </div>
           </div>
-        )}
+        </BlockTools>)}
 
         {/* Academic Table Title ABOVE the table */}
         <div
@@ -1075,8 +1152,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                                 : ''
                             } ${alignClass}`}
                           >
+                            {imageAt('header',p.gridRow,p.gridCol,p.rowSpan,p.colSpan)}
                             {isViewMode || start>0 || print ? (
-                              <span>{p.cell.text}</span>
+                              <span className="whitespace-pre-wrap">{p.cell.text}</span>
                             ) : (
                               <TableField
                                 aria-label={`Header row ${p.gridRow+1}, column ${p.gridCol+1}`}
@@ -1177,9 +1255,10 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                               : ''
                           } ${alignClass}`}
                         >
+                          {imageAt('body',rIdx,cIdx,rowSpan,colSpan)}
                           {isViewMode || print ? (
                             <span
-                              className={`block min-h-[18px] ${
+                              className={`block whitespace-pre-wrap min-h-[18px] ${
                                 isHighlightedProposed ? 'font-bold' : ''
                               }`}
                             >
@@ -1281,6 +1360,16 @@ export const AcademicTableNode = Node.create({
           ['', '', ''],
           ['', '', ''],
         ],
+      },
+      cellImages: {
+        default: [],
+        renderHTML:attrs=>attrs.cellImages?.length?{'data-cell-images':JSON.stringify(attrs.cellImages)}:{},
+        parseHTML:el=>{
+          try{
+            const images=JSON.parse(el.dataset.cellImages||'[]');
+            return Array.isArray(images)?images.filter(img=>typeof img?.src==='string'&&img.src.startsWith('data:image/png;base64,')):[];
+          }catch{return [];}
+        },
       },
       bodyMerges: { default: [] },
       borderStyle: { default: 'default' },

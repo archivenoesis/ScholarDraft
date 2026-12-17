@@ -101,6 +101,7 @@ interface EditableRunInProps {
   className?: string;
   onChange: (val: string) => void;
   onFocusBlock?: () => void;
+  label: string;
 }
 
 const EditableRunIn: React.FC<EditableRunInProps> = ({
@@ -108,7 +109,7 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
   placeholder,
   className = '',
   onChange,
-  onFocusBlock,
+  onFocusBlock, label,
 }) => {
   const spanRef = useRef<HTMLSpanElement>(null);
   const focusedRef = useRef(false);
@@ -125,7 +126,23 @@ const EditableRunIn: React.FC<EditableRunInProps> = ({
   return (
     <span
       ref={spanRef}
-      contentEditable
+      contentEditable="plaintext-only"
+      role="textbox"
+      aria-label={label}
+      onMouseDown={e=>{
+        // A press inside an existing range otherwise starts a drag of the
+        // selected text, instead of anchoring a fresh selection.
+        const selection=window.getSelection();
+        if(e.button===0&&e.detail===1&&!e.shiftKey&&!selection?.isCollapsed&&
+          selection&&e.currentTarget.contains(selection.anchorNode))selection.removeAllRanges();
+      }}
+      onDragStart={e=>e.preventDefault()}
+      onKeyDown={e=>{
+        if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='a'){
+          e.preventDefault();
+          window.getSelection()?.selectAllChildren(e.currentTarget);
+        }
+      }}
       spellCheck
       suppressContentEditableWarning
       data-placeholder={placeholder}
@@ -256,7 +273,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
               }
             >
               {!isAPA && (
-                <span contentEditable={false} className="font-bold italic">
+                <span contentEditable={false} className="select-none font-bold italic">
                   Abstract—
                 </span>
               )}
@@ -266,6 +283,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
                 </span>
               ) : (
                 <EditableRunIn
+                  label="Abstract"
                   value={data.abstract}
                   placeholder="Write a concise 150–250 word abstract summarizing problem, method, results, and conclusion..."
                   className={isIEEE ? 'font-bold' : ''}
@@ -288,7 +306,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
                   : 'mt-2 text-[9.5pt] text-slate-950'
             }
           >
-            <span contentEditable={false} className="italic font-bold mr-0.5">
+            <span contentEditable={false} className="select-none italic font-bold mr-0.5">
               {isIEEE ? 'Keywords—' : 'Keywords:'}
             </span>
             {isViewMode ? (
@@ -297,6 +315,7 @@ const AbstractBlockComponent: React.FC<NodeViewProps> = ({
               </span>
             ) : (
               <EditableRunIn
+                label="Keywords"
                 value={data.keywords}
                 placeholder="component, formatting, style, styling, insert (key words)"
                 className={isIEEE ? 'italic' : ''}
@@ -315,7 +334,7 @@ export const AbstractBlockNode = Node.create({
   name: 'abstractBlock',
   group: 'block',
   atom: true,
-  selectable: true,
+  selectable: false,
   draggable: false,
 
   addAttributes() {

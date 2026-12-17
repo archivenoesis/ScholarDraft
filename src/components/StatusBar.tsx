@@ -34,11 +34,13 @@ export function SelectedWordCount() {
     document.addEventListener('selectionchange', update);
     document.addEventListener('select', update);
     document.addEventListener('focusin', update);
+    document.addEventListener('focusout', update);
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('selectionchange', update);
       document.removeEventListener('select', update);
       document.removeEventListener('focusin', update);
+      document.removeEventListener('focusout', update);
     };
   }, []);
 
@@ -60,6 +62,7 @@ interface StatusBarProps {
   lastSavedAt: string;
   hasActivePaper?: boolean;
   templateId?: TemplateId;
+  onFit:()=>void;
   onChangeZoom: (z: number) => void;
   onOpenReferencesTab: () => void;
 }
@@ -71,7 +74,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   lastSavedAt,
   hasActivePaper = true,
   templateId = 'ieee',
-  onChangeZoom,
+  onFit, onChangeZoom,
   onOpenReferencesTab,
 }) => {
   const isBlankTemplate = templateId === 'blank';
@@ -84,10 +87,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
     : 'Just now';
 
   return (
-    <footer className="no-print h-8 bg-slate-50 border-t border-slate-200 px-3 flex items-center justify-between text-xs text-slate-600 shrink-0 select-none z-20">
+    <footer className="editor-status no-print h-8 bg-slate-50 border-t border-slate-200 px-3 flex items-center justify-between text-xs text-slate-600 shrink-0 select-none z-20">
       {/* Left: Document Metrics */}
       <div className="flex items-center gap-3 font-mono-tabular whitespace-nowrap overflow-x-auto">
-        <span>Pages: {stats.pageCount}</span>
+        <span className="page-total">Pages: {stats.pageCount}</span>
         <span className="text-slate-300" aria-hidden="true">
           ·
         </span>
@@ -96,7 +99,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <span className="text-slate-300" aria-hidden="true">
           ·
         </span>
-        <span>
+        <span className="extra-stat">
           Figures: {stats.figureCount} · Tables: {stats.tableCount}
         </span>
         <span className="text-slate-300" aria-hidden="true">
@@ -105,7 +108,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         <button
           type="button"
           onClick={onOpenReferencesTab}
-          className={`inline-flex items-center gap-1 font-medium transition-colors ${
+          className={`extra-stat inline-flex items-center gap-1 font-medium transition-colors ${
             isBlankTemplate
               ? 'text-slate-600 hover:text-slate-900'
               : meetsRefMinimum
@@ -143,9 +146,10 @@ export const StatusBar: React.FC<StatusBarProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 border-l border-slate-200 pl-3">
+          <button type="button" aria-label="Fit page width" onClick={onFit} className="rounded px-1 py-0.5 font-medium text-blue-900 hover:bg-blue-100">Fit</button>
           <button
             type="button"
-            onClick={() => onChangeZoom(Math.max(50, zoom - 10))}
+            onClick={() => onChangeZoom(Math.max(25, zoom - 10))}
             className="p-0.5 text-slate-500 hover:text-slate-900"
             data-tooltip="Zoom Out"
             data-shortcut={getShortcutLabel('zoomOut')}
@@ -156,9 +160,9 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           </button>
           <input
             type="range"
-            min={50}
+            min={25}
             max={200}
-            step={5}
+            step={1}
             value={zoom}
             onChange={(e) => onChangeZoom(Number(e.target.value))}
             aria-label="Paper Zoom Percentage"

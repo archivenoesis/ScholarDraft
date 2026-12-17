@@ -42,11 +42,11 @@ export function HomePage(props: HomePageProps) {
     .filter(p => [p.filename, p.title, p.templateId].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <main className="h-screen overflow-y-auto bg-slate-50 text-slate-900"
+    <main className="h-dvh overflow-y-auto bg-slate-50 text-slate-900"
       onDragOver={e=>e.preventDefault()} onDrop={e=>e.preventDefault()}
       onClick={() => setMenu(null)} onKeyDown={e => { if (e.key === 'Escape') setMenu(null); }}>
       <header className="bg-white border-b border-slate-200">
-        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-3">
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 py-4 flex flex-wrap items-center gap-2 sm:gap-3">
           <img src={logo} alt="" width={36} height={36} />
           <span className="font-display text-lg font-bold tracking-tight">ScholarDraft</span>
           <span className="border-l border-slate-200 pl-3 text-sm text-slate-500">{checker?'AI Check':'Home'}</span>
@@ -57,7 +57,7 @@ export function HomePage(props: HomePageProps) {
       </header>
       {checker?<React.Suspense fallback={<p role="status" className="p-10 text-center">Opening AI Check…</p>}>
         <ResearchPanel home initialFile={checker===true?undefined:checker}/>
-      </React.Suspense>:<div className="max-w-5xl mx-auto px-6 pt-10 sm:pt-16 pb-40">
+      </React.Suspense>:<div className="max-w-5xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 pb-40">
         <h1 className="font-display text-3xl font-semibold tracking-tight">Your projects</h1>
         <div className="flex flex-wrap gap-3 mt-6 mb-7 text-sm font-medium">
           <button onClick={props.onStartNewPaper} className="flex gap-2 items-center rounded-lg px-5 py-3 bg-blue-900 text-white hover:bg-blue-800 shadow-sm">

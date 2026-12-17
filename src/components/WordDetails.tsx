@@ -39,7 +39,7 @@ export function WordDetails({ total, text, paragraphs, selection }: {
     <button type="button" onMouseDown={e => e.preventDefault()} aria-expanded={!!data}
       className="underline decoration-dotted underline-offset-4 hover:text-blue-900"
       title="Word count details" onClick={() => setSnapshot(data ? null : selection())}>Words: {total.toLocaleString()}</button>
-    {data && <section aria-label="Word count details" className="fixed bottom-10 left-3 z-50 bg-white rounded-xl border border-slate-200 p-4 shadow-xl text-slate-800 w-[min(360px,94vw)] whitespace-normal">
+    {data && <section aria-label="Word count details" className="fixed bottom-10 left-3 z-50 bg-white rounded-xl border border-slate-200 p-4 shadow-xl text-slate-800 w-[min(360px,92vw)] max-h-[calc(100dvh-52px)] overflow-auto whitespace-normal">
       <div className="flex items-center justify-between mb-3">
         <h2 className="font-semibold text-sm">Word count</h2>
         <button type="button" aria-label="Close word count" onClick={() => setSnapshot(null)}><X size={16}/></button>

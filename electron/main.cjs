@@ -473,8 +473,8 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
-    minWidth: 1024,
-    minHeight: 700,
+    minWidth: 540,
+    minHeight: 420,
     title: 'ScholarDraft — Academic Research Paper Editor',
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: {

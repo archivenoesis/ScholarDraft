@@ -255,7 +255,8 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
     ]});
     el.editor.commands.setTextSelection(el.editor.view.posAtDOM(el.querySelector('li p'),0));
   });
-  await page.getByLabel('Numbering style').selectOption('dot-paren');
+  await page.getByRole('button',{name:'Numbering style'}).click();
+  await page.getByRole('menuitemradio',{name:'1.) 2.) 3.)'}).click();
   await prose.locator('ol[data-numbering="dot-paren"] .pagination-page-break').first().waitFor();
   await checkLayout('Numbering across columns and pages');
   assert.equal(await prose.locator('ol').getAttribute('start'), '5');

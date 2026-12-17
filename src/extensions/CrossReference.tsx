@@ -1,0 +1,95 @@
+import React from 'react';
+import { InputRule, Node, PasteRule } from '@tiptap/core';
+import { NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type Editor, type NodeViewProps } from '@tiptap/react';
+import type { Node as DocNode } from '@tiptap/pm/model';
+import { usePaperEditorContext } from '../context/PaperContext';
+import { paperAssets } from './PaperAssets';
+import { assetLabel, type AssetKind } from '../utils/crossReferences';
+import { toRoman } from '../utils/academicHelpers';
+import type { TemplateId } from '../types/paper';
+
+type Target = {id:string; kind:AssetKind; number:number; pos:number; title:string};
+const cache = new WeakMap<DocNode,Target[]>();
+export function targets(doc:DocNode) {
+  let items=cache.get(doc);
+  if(!items){
+    let figures=0,tables=0;
+    items=paperAssets(doc).map(({node,pos})=>{
+      const kind=node.type.name as AssetKind;
+      const {id,title,caption,alt}=node.attrs;
+      return {id,kind,pos,number:kind==='academicFigure'?++figures:++tables,
+        title:String(title||caption||alt||'Untitled')};
+    });
+    cache.set(doc,items);
+  }
+  return items;
+}
+
+export function useAssetNumber(editor:Editor,kind:AssetKind,id:string) {
+  return useEditorState({editor,selector:({editor})=>
+    targets(editor.state.doc).find(t=>t.id===id&&t.kind===kind)?.number??0});
+}
+
+function Reference({node,editor,selected}:NodeViewProps) {
+  const {templateId,isViewMode}=usePaperEditorContext();
+  const {kind,targetId}=node.attrs;
+  const number=useAssetNumber(editor,kind,targetId);
+  const label=assetLabel(kind,number,templateId);
+  function jump(){
+    const target=targets(editor.state.doc).find(t=>t.id===targetId&&t.kind===kind);
+    if(!target)return;
+    if(!isViewMode)editor.chain().focus().setNodeSelection(target.pos).run();
+    const el=editor.view.nodeDOM(target.pos);
+    if(el instanceof HTMLElement)el.scrollIntoView({block:'center'});
+  }
+  return <NodeViewWrapper as="span" contentEditable={false}
+    role={number?'link':undefined} tabIndex={number?0:undefined}
+    title={number?'Go to '+label:'Restore the item from Tables & figures or replace this reference'}
+    onClick={jump} onKeyDown={(e:React.KeyboardEvent)=>{
+      if(e.key==='Enter'){e.preventDefault();e.stopPropagation();jump();}
+    }}
+    className={'whitespace-nowrap rounded-sm print:text-inherit print:bg-transparent '+
+      (!number?'text-red-800 bg-red-50':isViewMode?'cursor-pointer':'cursor-pointer text-blue-900 hover:bg-blue-100 hover:underline '+
+       (selected?'bg-blue-100 ring-1 ring-blue-800':''))}>
+    {label}
+  </NodeViewWrapper>;
+}
+
+const token=/\b(Fig\.|Figure|Table)[ \u00a0]+([1-9]\d*|[IVXLCDM]+)\b/;
+function resolve(doc:DocNode, match:RegExpMatchArray,template:TemplateId){
+  const kind=match[1]==='Table'?'academicTable':'academicFigure';
+  const target=targets(doc).find(t=>t.kind===kind && (String(t.number)===match[2]||
+    (kind==='academicTable'&&template==='ieee'&&toRoman(t.number)===match[2])));
+  return target?.id?{kind,targetId:target.id}:null;
+}
+
+export const CrossReference = Node.create<{template:()=>TemplateId}>({
+  name:'crossReference',group:'inline',inline:true,atom:true,selectable:true,
+  addAttributes(){return {kind:{default:'academicFigure'},targetId:{default:''}};},
+  parseHTML(){return [{tag:'span[data-type="cross-reference"]'}];},
+  renderHTML({HTMLAttributes}){return ['span',{...HTMLAttributes,'data-type':'cross-reference'}];},
+  addNodeView(){return ReactNodeViewRenderer(Reference);},
+  addInputRules(){
+    return [new InputRule({
+      // Wait for a delimiter so that typing 12 never links to item 1.
+      find:new RegExp(token.source+'([\\s,;:!?.)])$'),
+      handler:({state,range,match})=>{
+        const start=state.doc.resolve(range.from);
+        const attrs=resolve(state.doc,match,this.options.template());
+        if(!attrs||start.parent.type.spec.code||start.marks().some(m=>m.type.spec.code))return null;
+        state.tr.replaceWith(range.from,range.to,[this.type.create(attrs),state.schema.text(match[3],start.marks())]);
+      },
+    })];
+  },
+  addPasteRules(){
+    return [new PasteRule({
+      find:new RegExp(token.source,'g'),
+      handler:({state,range,match})=>{
+        const start=state.doc.resolve(range.from);
+        const attrs=resolve(state.doc,match,this.options.template());
+        if(!attrs||start.parent.type.spec.code||start.marks().some(m=>m.type.spec.code))return;
+        state.tr.replaceWith(range.from,range.to,this.type.create(attrs));
+      },
+    })];
+  },
+});

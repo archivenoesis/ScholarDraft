@@ -719,3 +719,93 @@
 
 /* Only the toolbar grip should start a drag while selecting cells. */
 .paper-prose .node-academicTable { -webkit-user-drag: none; }
+
+/* Editor chrome can shrink without reflowing the print layout. */
+@media screen {
+  .paper-zoom-wrapper { overflow-x: clip; }
+  .tool-row {display:flex;min-width:0;align-items:center;}
+  .tool-strip {min-width:0;}
+  .tool-scroll {padding:8px 6px;border-left:1px solid #e2e8f0;}
+  .block-tools-dock {flex:none;min-width:0;overflow-x:auto;background:#0f172a;}
+  .block-tools-dock > div, .block-tools-dock > div > div {
+    position:static;transform:none;translate:none;max-width:none;width:max-content;flex-wrap:nowrap;
+    gap:5px;box-shadow:none;
+  }
+  .block-tools-dock :is(button,select) {min-height:34px;min-width:30px;}
+  .block-tools-dock > div {min-width:100%;justify-content:center;}
+  .reference-manager {overflow-y:auto;}
+  .reference-manager > div:last-child {flex:none;overflow:visible;}
+  .editor-header .header-menu { max-height: calc(100dvh - 64px); overflow-y: auto; }
+  .editor-shell > .fixed.inset-0 > :is(div,form) { max-height: calc(100dvh - 32px); }
+  .editor-shell > .fixed.inset-0 > div:not(.flex) { overflow-y: auto; }
+  .editor-header [data-tooltip="Edit Academic Filename Convention"] { min-width: 0; }
+}
+@media screen and (max-width: 1119px) {
+  .editor-workspace > aside { position: absolute; right: 0; inset-block: 0; width: min(355px,94vw); box-shadow: -6px 0 22px #0f172a1c; }
+  .editor-header .font-display { display:none; }
+  .editor-header .header-menu { position:fixed; left:50%; right:auto; top:48px; translate:-50% 0; margin:0; max-width:calc(100vw - 16px); }
+}
+@media screen and (max-width: 1240px), screen and (max-height: 600px) {
+  .editor-ribbon { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; padding: 2px 0; }
+  .editor-ribbon .tool-strip { flex-wrap:nowrap; overflow-x:auto; overscroll-behavior-inline:contain; padding: 2px 8px; scrollbar-width:thin; }
+  .editor-ribbon .tool-strip > * { flex-shrink:0; }
+  .editor-ribbon .parts-menu { position:fixed; top:124px; max-height:calc(100dvh - 144px); overflow-y:auto; left:8px; }
+  .editor-status { gap: 8px; }
+}
+@media screen and (max-width: 759px) {
+  .editor-header { padding-inline: 6px; gap: 2px; }
+  .editor-header > div { gap: 3px; }
+  .editor-header > div > span, .editor-header .compact-label, .editor-header [data-tooltip="Distraction-Free View Mode"] span { display: none; }
+  .editor-header .compact-icon { display:block; }
+  .editor-header .compact-icon ~ svg, .editor-header .compact-label + svg { display:none; }
+  .editor-header button:not(.header-menu *) { padding: 6px; min-height: 36px; min-width: 34px; justify-content:center; }
+  .editor-header button:not(.header-menu *) svg { width:17px; height:17px; }
+  .editor-header button[aria-label="Home"] { padding: 2px; }
+  .editor-header button[aria-label="Home"] img { width:26px; }
+  .editor-header .header-menu { width: min(400px, calc(100vw - 16px)); }
+  .editor-header .header-menu button { min-height:34px; }
+  .editor-ribbon .tool-strip { scrollbar-width:none; }
+  .editor-ribbon .tool-strip > button, .editor-ribbon .tool-strip > div > button, .editor-ribbon select { min-height:34px; }
+  .editor-ribbon .tool-row:first-child .tool-strip button { min-width:32px; }
+  .editor-ribbon .parts-menu { top:128px; }
+  .editor-status .extra-stat,.editor-status [role="status"] ~ span {display:none;}
+  .editor-status > div:first-child:has([role="status"]) .page-total,
+  .editor-status > div:first-child:has([role="status"]) .page-total + span,
+  .editor-status .extra-stat + span, .editor-status span:has(+ .extra-stat) {display:none;}
+  .editor-status [role="status"] {font-size:10px;padding-inline:3px;}
+  .editor-status { height:38px; padding-inline:6px; font-size:11px; }
+  .editor-status > div, .editor-status > div > div { gap:4px; }
+  .editor-status input[type="range"], .editor-status > div:last-child > div:first-child {display:none;}
+  .editor-status > div:last-child > div { padding-left:5px; }
+  .editor-status > div:last-child button { min-width:26px; height:32px; }
+  .paper-viewport:not(:has(.paper-view-mode)) {padding-block:12px;}
+  .reading-bar { gap: 2px; padding:4px 6px; }
+  .reading-bar > span:not([role="status"]) {display:none;}
+  .reading-bar button {padding:6px; min-height:32px;}
+  .reading-bar [role="status"] {position:fixed;top:48px;}
+  .editor-shell > .fixed.inset-0 {padding:6px;}
+  .editor-shell > .fixed.inset-0 > :is(div,form) {max-height:calc(100dvh - 12px);overflow-wrap:anywhere;}
+  .editor-shell > .fixed.inset-0 :is(.px-5,.p-5) {padding-inline:12px;}
+  .editor-shell > .fixed.inset-0 :is(input,select,textarea) {min-width:0;max-width:100%;}
+  .editor-shell > .fixed.inset-0 .grid > * {min-width:0;}
+  .editor-shell > .fixed.inset-0 .shrink-0.justify-end {flex-wrap:wrap;}
+  .editor-shell [role="search"] {max-height:32dvh;overflow:auto;}
+}
+@media screen and (max-width: 380px) {
+  .editor-header > div {gap:1px;}
+  .editor-header button:not(.header-menu *) {min-width:32px;padding:4px;}
+  .editor-header .header-menu .justify-between {flex-wrap:wrap;}
+}
+@media screen and (max-height: 500px) {
+  .editor-header {height:40px;}
+  .editor-header .header-menu {top:40px;max-height:calc(100dvh - 48px);}
+  .editor-ribbon .tool-strip {padding-block:0;scrollbar-width:none;}
+  .editor-ribbon .tool-strip :is(button,select),.editor-ribbon .tool-strip > div > button {min-height:30px;}
+  .editor-ribbon .tool-scroll {padding-block:5px;}
+  .editor-ribbon .parts-menu {top:108px;max-height:calc(100dvh - 118px);}
+  .editor-status {height:32px;}
+  .project-create {padding-block:10px;}
+  .project-create > * + * {margin-top:8px;}
+  .project-create fieldset button {padding-block:6px;}
+  .project-create p {line-height:1.3;}
+}

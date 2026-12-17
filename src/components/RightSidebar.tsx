@@ -380,7 +380,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
         </div>
       ) : (
         /* Tab 2: Reference Manager */
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div className="reference-manager flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Style Switcher & Actions */}
           <div className="p-3 border-b border-slate-200 space-y-2.5 bg-slate-50/60 shrink-0">
             <div className="flex items-center justify-between gap-2">

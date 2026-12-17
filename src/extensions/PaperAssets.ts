@@ -32,13 +32,18 @@ export function isInlineEdit(tr:Transaction) {
 // Only detached blocks need a second home. Live blocks are always read from the paper.
 export const PaperAssets = Extension.create({
   name:'paperAssets',
+  onCreate(){
+    // Loaded projects may predate stable asset IDs.
+    const {state,view}=this.editor;
+    view.dispatch(state.tr.setMeta('initializeAssets',true));
+  },
   addGlobalAttributes(){
     return [{types:['doc'],attributes:{storedAssets:{default:null,rendered:false}}}];
   },
   addProseMirrorPlugins(){
     return [new Plugin({
       appendTransaction(transactions, before, after){
-        if(!transactions.some(t=>t.docChanged&&!isInlineEdit(t))) return null;
+        if(!transactions.some(t=>t.getMeta('initializeAssets')||(t.docChanged&&!isInlineEdit(t)))) return null;
         const tr=after.tr;
         const ids=new Set<string>();
         const live=paperAssets(after.doc);

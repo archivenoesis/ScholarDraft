@@ -1,0 +1,76 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { Editor } from '@tiptap/react';
+import { ArrowUpRight, Image, Link2, Search, Table2, X } from 'lucide-react';
+import { targets } from '../extensions/CrossReference';
+import { assetLabel } from '../utils/crossReferences';
+import type { TemplateId } from '../types/paper';
+
+export function CrossReferencePicker({editor,template}:{editor:Editor;template:TemplateId}){
+  const [open,setOpen]=useState(false);
+  return <>
+    <button type="button" aria-haspopup="dialog" onClick={()=>setOpen(true)}
+      data-tooltip="Refer to a figure or table"
+      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-medium text-slate-800 hover:border-blue-900/50 hover:bg-blue-50">
+      <Link2 size={14} className="text-blue-900"/>Cross-reference
+    </button>
+    {open&&createPortal(<Picker editor={editor} template={template} close={()=>setOpen(false)}/>,document.body)}
+  </>;
+}
+
+function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const [query,setQuery]=useState('');
+  const [filter,setFilter]=useState('All');
+  useEffect(()=>{
+    const el=dialog.current!;
+    el.showModal();
+    el.querySelector('input')?.focus();
+    return ()=>el.close();
+  },[]);
+  const items=targets(editor.state.doc);
+  const matches=items.filter(item=>{
+    const group=item.kind==='academicFigure'?'Figures':'Tables';
+    const text=[assetLabel(item.kind,item.number,template),group.slice(0,-1)+' '+item.number,item.title].join(' ');
+    return (filter==='All'||filter===group)&&text.toLowerCase().includes(query.trim().toLowerCase());
+  });
+  const {from,to,$from}=editor.state.selection;
+  const valid=$from.parent.inlineContent&&!$from.parent.type.spec.code&&$from.sameParent(editor.state.selection.$to);
+  function insert(item:typeof items[number]){
+    if(!valid||!item.id)return;
+    close();
+    editor.chain().focus().insertContentAt({from,to},{type:'crossReference',attrs:{kind:item.kind,targetId:item.id}}).run();
+  }
+  return <dialog ref={dialog} aria-label="Insert cross-reference" onCancel={close}
+    onMouseDown={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}
+    className="m-auto w-[min(490px,94vw)] overflow-hidden rounded-2xl bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/35">
+    <div className="flex items-center justify-between px-5 pt-5">
+      <h2 className="font-semibold">Insert cross-reference</h2>
+      <button type="button" onClick={close} aria-label="Close cross-reference picker"><X size={18}/></button>
+    </div>
+    <div className="px-5 pt-3">
+      <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-slate-500 focus-within:border-blue-800">
+        <Search size={15}/><input type="search" aria-label="Search figures and tables" placeholder="Search by number or caption"
+          className="w-full text-sm text-slate-900 outline-none" value={query} onChange={e=>setQuery(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Enter'&&matches.length)insert(matches[0]);}}/>
+      </label>
+      <div className="my-3 flex gap-1">{['All','Figures','Tables'].map(group=>
+        <button key={group} type="button" onClick={()=>setFilter(group)} aria-pressed={filter===group}
+          className="rounded-md px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-900">{group}</button>)}</div>
+    </div>
+    <div className="max-h-[45vh] overflow-auto border-y border-slate-100 p-2">
+      {!matches.length&&<p className="p-6 text-center text-sm text-slate-500">{items.length?'No matching figures or tables.':'Insert a figure, chart or table in the paper first.'}</p>}
+      {matches.map(item=>{
+        const Icon=item.kind==='academicFigure'?Image:Table2;
+        return <button key={item.id} type="button" disabled={!valid||!item.id} onClick={()=>insert(item)}
+          className="group flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm enabled:hover:bg-slate-50 disabled:opacity-50">
+          <Icon size={17} className="shrink-0 text-slate-500"/>
+          <strong className="shrink-0 font-semibold text-blue-900">{assetLabel(item.kind,item.number,template)}</strong>
+          <span className="flex-1 truncate text-slate-600" title={item.title}>{item.title}</span>
+          <ArrowUpRight size={15} className="shrink-0 text-slate-400 group-hover:text-blue-900"/>
+        </button>;
+      })}
+    </div>
+    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Numbers update automatically. Click a reference to jump to its target.':'Place the cursor in a paragraph before inserting a reference.'}</p>
+  </dialog>;
+}
