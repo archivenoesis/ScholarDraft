@@ -132,10 +132,13 @@ test('compact editor, abstract ranges and outside taps',async t=>{
   }
   await page.setViewportSize({width:390,height:750});
   await button('Fit page width').click();
+  await button('Insert').click();
   await button('Insert Table').click();
   await button('Cancel').click();
+  await button('Insert').click();
   await button('Import Figure').click();
   await button('Cancel').click();
+  await button('Insert').click();
   await button('Insert Chart').click();
   await button('Cancel').click();
   // A selected block hides the outer editor caret, but the abstract owns its own caret.

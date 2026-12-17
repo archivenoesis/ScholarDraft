@@ -1,4 +1,5 @@
 import { currentList } from '../extensions/ListNumbering';
+import {InsertTools} from './InsertTools';
 import { ToolRow } from './ToolRow';
 import { AssetLibrary } from './AssetLibrary';
 import { FONT_FAMILIES, FONT_SIZES } from '../utils/fontStyles';
@@ -24,12 +25,7 @@ import {
   Redo2,
   Heading2,
   IndentIncrease,
-  ImagePlus,
-  ChartColumn,
-  Table2,
-  Sigma,
   Quote,
-  FileCode2,
 } from 'lucide-react';
 import { TemplateId } from '../types/paper';
 import {
@@ -335,60 +331,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         </div>
 
         <span className="ribbon-divider" aria-hidden="true" />
-        <button aria-label="Insert Table"
-          type="button"
-          onClick={onInsertTable}
-          data-tooltip="Insert Table"
-          data-shortcut={getShortcutLabel('insertTable')}
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <Table2 className="w-3.5 h-3.5 text-blue-900" />
-          <span className="action-label"><span className="action-prefix">Insert </span>Table</span>
-        </button>
-
-        <button aria-label="Import Figure"
-          type="button"
-          onClick={onInsertFigure}
-          data-tooltip="Import Figure"
-          data-shortcut={getShortcutLabel('insertFigure')}
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <ImagePlus className="w-3.5 h-3.5 text-blue-900" />
-          <span className="action-label"><span className="action-prefix">Import </span>Figure</span>
-        </button>
-
-        <button aria-label="Insert Chart"
-          type="button"
-          onClick={onInsertChart}
-          data-tooltip="Create a chart from spreadsheet data"
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <ChartColumn className="w-3.5 h-3.5 text-blue-900" />
-          <span className="action-label"><span className="action-prefix">Insert </span>Chart</span>
-        </button>
-
-        <button aria-label="Equation"
-          type="button"
-          onClick={onInsertEquation}
-          data-tooltip="Insert Equation"
-          data-shortcut={getShortcutLabel('insertEquation')}
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <Sigma className="w-3.5 h-3.5 text-blue-900" />
-          <span className="action-label">Equation</span>
-        </button>
-
-        <button aria-label="Paste LaTeX"
-          type="button"
-          onClick={onOpenLatexImport}
-          data-tooltip="Paste Entire LaTeX / .tex File"
-          data-shortcut={getShortcutLabel('pasteLatex')}
-          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 hover:bg-blue-50/40 text-xs font-medium text-slate-800 whitespace-nowrap"
-        >
-          <FileCode2 className="w-3.5 h-3.5 text-blue-900" />
-          <span className="action-label"><span className="action-prefix">Paste </span>LaTeX</span>
-        </button>
-
+        <InsertTools editor={editor} table={onInsertTable} figure={onInsertFigure} chart={onInsertChart}
+          equation={onInsertEquation} latex={onOpenLatexImport}/>
         <span className="ribbon-divider" aria-hidden="true" />
         <CrossReferencePicker editor={editor} template={templateId} />
         <button aria-label="Insert Citation"

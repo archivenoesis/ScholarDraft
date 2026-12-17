@@ -1,3 +1,5 @@
+import {passageDecision} from '../research/offline.mjs';
+import {scoreBand,signalNote} from '../research/scoreGuide';
 import {reviewInContext, type PaperContext} from '../research/offline.mjs';
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
@@ -23,6 +25,7 @@ function PatternComparison({result}:{result:Measurement}){
   const {family}=result.comparison;
   return <div className="mt-2 rounded-md bg-slate-50 px-2 py-1.5 text-[11px]">
     <h5 className="font-medium text-slate-500">Writing patterns · Experimental</h5>
+    <p>{scoreBand(result.value).label}</p>
     <p className="font-semibold text-slate-900">{label||(match?patterns[match]:'No clear match')}</p>
     {label&&match&&<p>Closest pattern · {patterns[match]}</p>}
     {match==='combined'&&<p>The combined check found a strong match but could not distinguish the two styles.</p>}
@@ -74,6 +77,8 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Combined Deep signal before wording check':result?.support?displayScore(result.support.joint):'',
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
+    'Overall score range':scoreBand(summary.score).label,
+    'Passage score range':result?scoreBand(result.value).label:'',
     'Overall interpretation at 75 or higher':style.label,
     'Passage interpretation at 75 or higher':result?styleSummary(result.value,[result]).label:'',
     'Flagged words without a style match (%)':style.unclassifiedShare.toFixed(1),
@@ -217,10 +222,10 @@ export function ResearchResults({review,editor,history=[],archived=false}:{revie
   const {mode,selected,pdf,paragraphs}=review;
   const unit=!paragraphs?'section':review.findings.some(f=>f.endParagraph)?'passage':'paragraph';
   const findings=React.useMemo(()=>review.findings.map(row=>{
-    const result=row.result;
-    if(!result)return row;
+    if(!row.result)return row;
+    const result=passageDecision(row.kind,row.result,strict);
     const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement,result.extra?.prior);
-    return signal===result.signal?row:{...row,result:{...result,signal}};
+    return result===row.result&&signal===result.signal?row:{...row,result:{...result,signal}};
   }),[review,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
@@ -267,7 +272,9 @@ export function ResearchResults({review,editor,history=[],archived=false}:{revie
         <strong className="text-[32px] tracking-tight leading-none">{displayScore(summary.score)}</strong>
         <span className="text-blue-200">/ 100</span><span className="ml-auto text-[11px]">AI signal</span>
       </div>
-      {style.label&&<p className="mt-2 text-sm font-semibold text-amber-100">{style.label} <span className="text-xs font-normal">· 75+ signal</span></p>}
+      <p className="mt-2 text-sm font-semibold">{scoreBand(summary.score).label}</p>
+      <p className="mt-1 text-[11px] text-blue-100">{signalNote}</p>
+      {style.label&&<p className="mt-2 text-sm font-semibold text-amber-100">{style.label}</p>}
       <div className="my-3 rounded-full h-1.5 bg-white/20 overflow-hidden"><div className="h-full rounded-full bg-cyan-300" style={{width:summary.score+'%'}} /></div>
       <dl className="text-[11px] grid grid-cols-2 gap-x-2 gap-y-1.5">
         {review.paper&&<>
@@ -441,10 +448,11 @@ export function ResearchResults({review,editor,history=[],archived=false}:{revie
           <summary className="cursor-pointer text-blue-900 font-semibold">Read {pdf?'PDF':'saved'} {unit}</summary>
           <p className="whitespace-pre-wrap break-words max-h-44 overflow-auto mt-1">{excerpt}</p>
         </details>}
-        {result?.extra?.conflict&&<p className="mt-2 rounded bg-violet-50 p-2 text-[11px]">{conflictNote}</p>}
+        {result?.extra?.conflict&&<p className="mt-2 rounded bg-violet-50 p-2 text-[11px]">{result.extra.name}. {conflictNote}</p>}
         {result?.extra&&!result.extra.conflict&&<p className="mt-2 rounded bg-slate-50 p-2 text-[11px]">
           <strong>Enhanced match · {result.extra.name}</strong><br/>
           Before this comparison {displayScore(result.extra.prior)}/100. This pattern also occurs in human writing.
+          {result.extra.priorConflict&&' Other comparisons disagreed. Stricter review marks this passage uncertain.'}
           {strict&&result.extra.prior<75&&' Stricter flags keeps this result uncertain.'}
         </p>}
         {strict&&result&&result.value>=75&&!result.comparison.support&&!(result.extra&&result.extra.prior<75)&&<p className="text-[11px]">Stricter flags · weak supporting patterns</p>}

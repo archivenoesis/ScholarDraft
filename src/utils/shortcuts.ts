@@ -19,6 +19,8 @@ export type ShortcutId =
   | 'orderedList'
   | 'insertSection'
   | 'insertSubsection'
+  | 'insertChart'
+  | 'insertAlgorithm'
   | 'insertFigure'
   | 'insertTable'
   | 'insertEquation'
@@ -150,6 +152,20 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
     win: 'Ctrl+Alt+3',
     macCombo: { code: ['Digit3', 'Numpad3'], meta: true, alt: true },
     winCombo: { code: ['Digit3', 'Numpad3'], ctrl: true, alt: true },
+  },
+  insertChart: {
+    id: 'insertChart',
+    mac: '⌘⌥G',
+    win: 'Alt+Shift+G',
+    macCombo: { code: 'KeyG', meta: true, alt: true },
+    winCombo: { code: 'KeyG', alt: true, shift: true },
+  },
+  insertAlgorithm: {
+    id: 'insertAlgorithm',
+    mac: '⌘⌥A',
+    win: 'Alt+Shift+A',
+    macCombo: { code: 'KeyA', meta: true, alt: true },
+    winCombo: { code: 'KeyA', alt: true, shift: true },
   },
   insertFigure: {
     id: 'insertFigure',

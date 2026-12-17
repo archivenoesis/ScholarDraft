@@ -22,6 +22,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   const types = () => editor.evaluate(el => el.editor.getJSON().content.map(node => node.type));
   const original = await types();
 
+  await button('Insert').click();
   await button('Insert Chart').click();
   const input = dialog.getByLabel('Chart data');
   const canvas = dialog.getByRole('img', { name: 'Chart preview' });
@@ -98,6 +99,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await figure.dblclick();
   await selected('Classic');
   await button('Update Chart', dialog).click();
+  await button('Insert').click();
   await button('Insert Table').click();
   await page.getByRole('button', { name: /Column Heatmap/ }).click();
   await button('Insert Table', page.locator('form')).click();

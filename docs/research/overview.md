@@ -10,6 +10,16 @@ Public web builds need no engine access. The desktop release is prepared with a 
 
 ## Interpreting results
 
+### Version 1.8.1
+
+Enhanced Standard compares an abstract, introduction or conclusion with writing patterns for that type of section. It also checks structured abstracts with and without their headings. Either comparison can set a minimum score of 75. A change in passage scores can affect the overall paper score. Deep and Hybrid do not use the new comparisons.
+
+A high score can still be uncertain. For example, a conclusion stays uncertain if both section classifiers dispute a high flag based on general agreement alone. A passage under 100 words with no separate match needs a base score of at least 75 and a final score of at least 80 to keep a high flag. An abstract with a direct draft match disputed by the abstract checks needs at least 150 words, a base score of 75 and a final score of 85. If the research comparison disputes it, both the base and the direct pattern must also reach 85. Stricter review preserves the disagreement.
+
+On the same development samples the default desktop checker flagged 371 more generated passages and one more human passage than the previous local build. Structured abstracts from one dataset accounted for 191 of the additional detections. The checker may perform differently on other formats or generators. We used these results to select the rules, so the changes are estimates on familiar data.
+
+On an additional set of 1,216 pre-2022 human sections the number of false flags fell from eight to five (0.411%). We used these examples to refine the conclusion check. The controls are separate from the main benchmark and should not be pooled.
+
 ### Version 1.7.3
 
 Enhanced Standard checks whether the evidence for a high flag holds up when section headings are removed. A score of 75 or more can still be uncertain if the checks disagree. The editor and exports label those conflicts as uncertain. The table counts high flags before rounding and includes uncertain results among unflagged passages.
@@ -62,7 +72,9 @@ The checker flagged 128 of 137 substantially paraphrased Phi-4 passages and 21 o
 
 ### Earlier evaluations
 
-This is an experimental English drafting aid. A high result cannot establish authorship. On the [45,943-passage comparison](current-benchmark.json), Enhanced Standard flagged 59.66% of generated samples and 1.92% of historical human samples. It flagged 38.79% of a separate group of 1,191 contemporary human-labelled abstracts where actual AI use is unknown. The passage results do not evaluate whole-paper scoring, Deep or Hybrid.
+The score measures signal strength from 0 to 100. Below 20 is consistent with human writing. At 20 to under 40, AI assistance is unclear. At 40 to under 75, mixed signals suggest possible assistance. A score of 75 or higher indicates a strong AI signal. These ranges cannot establish authorship or quantify AI use.
+
+The [30,667-passage development benchmark](passage-benchmark.json) uses the default desktop decisions after Enhanced Standard scoring and review. The desktop checker flagged 11,297 of 12,547 generated passages (90.04%), 1,129 of 7,705 mixed revisions (14.65%) and 41 of 10,415 pre-2022 human passages (0.394%). Uncertain results count as unflagged, including 108 of the 149 human scores at or above 75. Each group lists raw score counts in ascending range order. The results cover passages only. The [older comparison](current-benchmark.json) used a broader human sample and a different engine.
 
 The overall paper result can be high even when every passage scores lower. With Enhanced draft check enabled, recurring sentence patterns in separate parts of a paper can set a minimum score of 75. The report also shows the weighted score before that step. A 75/100 signal does not mean that 75% of the paper was written by AI.
 

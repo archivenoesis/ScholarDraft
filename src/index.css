@@ -922,3 +922,37 @@
     display: flow-root;
   }
 }
+
+/* Insert tools use the browser top layer to escape the scrolling ribbon. */
+.editor-ribbon .insert-trigger {background:#edf3fc;color:#1e3a8a!important}
+.editor-ribbon .insert-pop {
+  position:fixed;inset:auto;margin:0;width:min(240px,calc(100vw - 16px));max-height:calc(100dvh - 16px);
+  overflow:auto;border:1px solid #dae2ed!important;padding:6px;border-radius:12px;
+  color:#1e293b;background:white;box-shadow:0 12px 35px #142e531f,0 2px 6px #142e5312;
+}
+.editor-ribbon [aria-label="insert tools"] .tool-strip .insert-pop button {
+  display:flex;width:100%;height:39px;padding:0 10px;justify-content:flex-start;gap:12px;
+  font-size:13px;font-weight:500;border-radius:6px;
+}
+.insert-pop svg {color:#1e4290}
+.insert-pop kbd {margin-left:auto;color:#64748b;font:11px system-ui}
+.sd-dialog {width:min(870px,94vw);max-height:92dvh;margin:auto;border:0;padding:0;border-radius:16px;
+  box-shadow:0 24px 80px #0f172a44;color:#1e293b;background:white;font:14px/1.45 system-ui}
+.sd-dialog::backdrop {background:#0f172a66}
+.sd-dialog :is(input,textarea) {display:block;width:100%;border:1px solid #cbd5e1;border-radius:7px;
+  margin-top:5px;padding:8px 10px;font-weight:400;text-transform:none;outline-color:#1e40af}
+.sd-dialog textarea {font:13px/1.55 monospace;tab-size:2;resize:vertical}
+.sd-dialog button,.sd-edit {cursor:pointer}
+/* The first algorithm creates its counter in the editor. */
+.sd-algorithm {position:relative;counter-increment:sd-algo;text-indent:0;text-align:left;line-height:1.35;
+  border-block:1.5px solid currentColor;margin:1em 0;padding-bottom:.3em;overflow-wrap:anywhere;break-inside:avoid}
+.sd-dialog .sd-algorithm {font:16px/1.45 "Times New Roman",serif;color:#141a24}
+.sd-caption {border-bottom:1px solid currentColor;padding:.25em 0;margin-bottom:.3em}
+.sd-auto:before {content:"Algorithm " counter(sd-algo) " "}
+.sd-step {display:grid;grid-template-columns:2.1em minmax(0,1fr)}
+.sd-step>span {text-align:right;padding-right:.8em;font-size:.85em;font-variant-numeric:tabular-nums}
+.sd-step>div {white-space:pre-wrap}
+.sd-algorithm .sd-edit {position:absolute;right:0;top:0;background:#1e3a8a;color:white;
+  padding:4px 12px;border-radius:5px;font:12px system-ui;opacity:0}
+.sd-algorithm:is(:hover,:focus-within,.ProseMirror-selectednode) .sd-edit {opacity:1}
+[contenteditable=false].paper-prose .sd-edit {display:none}

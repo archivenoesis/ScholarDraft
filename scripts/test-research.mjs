@@ -146,8 +146,8 @@ test('AI Check is optional and local on all five templates', async t => {
   await panel.getByText(/Text changed/).waitFor();
   const history = panel.locator('details').filter({has:page.getByText(/^Check history/)});
   await history.locator('summary').click();
-  await history.getByRole('button',{name:'Save',exact:true}).first().click();
-  await history.getByRole('button',{name:'Saved',exact:true}).first().waitFor();
+  await history.getByRole('button',{name:'Bookmark report',pressed:false}).first().click();
+  await history.getByRole('button',{name:'Bookmark report',pressed:true}).first().waitFor();
   await history.getByRole('button').first().click();
   await panel.getByText('Paper results').waitFor();
   assert.equal(await panel.getByRole('button',{name:/^Jump to /}).count(),0);
@@ -160,11 +160,11 @@ test('AI Check is optional and local on all five templates', async t => {
   await button('Check paper').click();
   await panel.getByText(/No eligible sections/).waitFor();
   await panel.getByText('1 of 80 words needed').waitFor();
-  await panel.getByText(/Benchmark .*45,943 passages/).click();
-  await panel.getByRole('row').filter({hasText:'AI-generated'}).getByText('59.66%').waitFor();
-  await panel.getByRole('row').filter({hasText:'Human-written'}).getByText('1.92%').waitFor();
-  await panel.getByText(/missed 5,061 AI passages/).waitFor();
-  await panel.getByText(/heavily rewritten AI drafts/).waitFor();
+  await panel.getByText(/Benchmark .*30,667 passages/).click();
+  await panel.getByRole('row').filter({hasText:'Generated'}).getByText('90.04%').waitFor();
+  await panel.getByRole('row').filter({hasText:'Human'}).getByText('0.394%').waitFor();
+  await panel.getByText(/missed 1,250 generated passages/).waitFor();
+  await panel.getByText(/most AI revisions/).waitFor();
   await open('blank');
   await panel.getByText('English v2 · On device').waitFor();
   assert.equal(downloads().length, 0);

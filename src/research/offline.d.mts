@@ -9,7 +9,7 @@ type Part={kind:Kind;text:string};
 type Match='direct'|'edited'|'rewritten'|'ambiguous';
 type Comparison={match:Match|null;support:boolean;family?:string};
 type Effect={phrase:string;delta:number};
-type Extra={name:string;points:number;prior:number;conflict?:boolean;span?:{start:number;end:number}};
+type Extra={name:string;points:number;prior:number;conflict?:boolean;priorConflict?:boolean;span?:{start:number;end:number}};
 export interface Measurement {
   words:number;value:number;signal:Signal;parts:number;comparison:Comparison;
   enhanced:boolean;standard?:number;deep?:number;extra?:Extra;
@@ -44,3 +44,5 @@ export function summarize(rows:Measurement[],words:number,paper?:DocumentScore):
   uncertain:number;directShare:number;rewrittenShare:number;combinedShare:number;
   coverage:number;flaggedShare:number;agreement:number;
 };
+
+export function passageDecision(kind:Kind,row:Measurement,strict?:boolean):Measurement;

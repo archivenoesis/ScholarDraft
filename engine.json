@@ -1,8 +1,8 @@
 {
   "engine": {
     "name": "offline.mjs",
-    "bytes": 19426098,
-    "sha256": "dd2c21a460bb096cc0d5ec0c170557992f70b056328f735cf88578fa85b5c90d"
+    "bytes": 19440967,
+    "sha256": "f40eaafe1711f70aafcf54ce3a5315695862677d28fbeff6acc23d9c179ba58a"
   },
   "standard": {
     "name": "english-v2.sdmodel",

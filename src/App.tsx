@@ -38,6 +38,7 @@ import {
   AcademicEquationNode,
   InlineEquationNode,
 } from './extensions/AcademicEquationNode';
+import {Algorithm, openAlgorithm} from './extensions/Algorithm';
 import { CitationNode } from './extensions/CitationNode';
 import { ReferencesBlockNode } from './extensions/ReferencesBlockNode';
 import { flushPagination, PaginationExtension } from './extensions/PaginationExtension';
@@ -371,6 +372,7 @@ export default function App() {
       AbstractBlockNode,
       AcademicFigureNode,
       AcademicTableNode,
+      Algorithm,
       AcademicEquationNode,
       InlineEquationNode,
       CitationNode,
@@ -1686,6 +1688,16 @@ export default function App() {
       }
 
       // Academic Inserts
+      if (matchesShortcut(e, 'insertChart')) {
+        e.preventDefault();
+        setFigureModal({ open: true, chartMode: true });
+        return;
+      }
+      if (matchesShortcut(e, 'insertAlgorithm')) {
+        e.preventDefault();
+        if (editor && !e.repeat) void openAlgorithm(editor);
+        return;
+      }
       if (matchesShortcut(e, 'insertFigure')) {
         e.preventDefault();
         setFigureModal({ open: true });

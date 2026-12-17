@@ -1,3 +1,4 @@
+import {algorithmLines} from '../extensions/Algorithm';
 import { bulletStyles } from '../extensions/ListNumbering';
 import { assetLabel, exportContent } from './crossReferences';
 import {
@@ -227,6 +228,7 @@ export async function buildDocxBlob(
 
   let figureCounter = 0;
   let tableCounter = 0;
+  let algorithmCounter = 0;
   let equationCounter = 0;
 
   for (let nodeIdx = 0; nodeIdx < content.length; nodeIdx += 1) {
@@ -706,6 +708,20 @@ export async function buildDocxBlob(
         });
       };
       emitList(node, type === 'orderedList', 0);
+    } else if (type === 'academicAlgorithm') {
+      const rule={style:BorderStyle.SINGLE,size:6,color:'222222'};
+      const rows=algorithmLines(String(attrs.steps||''));
+      const line=(text:string,bold=false)=>new TextRun({text,bold,font:fontName,size:bodySizeHalfPt});
+      bodyChildren.push(new Paragraph({keepNext:true,border:{top:rule,bottom:rule},
+        children:[line('Algorithm '+(++algorithmCounter)+' ',true),line(String(attrs.caption||''))]}));
+      for(const [key,label] of [['input','Input'],['output','Output']]){
+        if(attrs[key])bodyChildren.push(new Paragraph({keepNext:true,children:[line(label+': ',true),line(String(attrs[key]))]}));
+      }
+      rows.forEach(({keyword,text,indent},i)=>{
+        const last=i===rows.length-1;
+        bodyChildren.push(new Paragraph({keepNext:!last,border:last?{bottom:rule}:undefined,
+          children:[line((i+1)+'.  '+' '.repeat(Math.min(indent,24))),line(keyword,true),line(text.slice(keyword.length))]}));
+      });
     } else if (type === 'academicEquation') {
       equationCounter += 1;
       const latex = String(attrs.latex || '');
@@ -1215,6 +1231,7 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
   const lines: string[] = [];
   let figNum = 0;
   let tblNum = 0;
+  let algoNum = 0;
   let eqNum = 0;
 
   const inlineToMd = (nodes: Array<Record<string, unknown>>): string => {
@@ -1331,6 +1348,12 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
         });
       };
       emitMdList(node, type === 'orderedList', 0);
+      lines.push('');
+    } else if (type === 'academicAlgorithm') {
+      lines.push('**Algorithm '+(++algoNum)+'** '+String(attrs.caption||''),'');
+      if(attrs.input)lines.push('**Input:** '+String(attrs.input),'');
+      if(attrs.output)lines.push('**Output:** '+String(attrs.output),'');
+      algorithmLines(String(attrs.steps||'')).forEach(({indent,text},i)=>lines.push('    '+(i+1)+'. '+' '.repeat(indent)+text));
       lines.push('');
     } else if (type === 'academicEquation') {
       eqNum += 1;

@@ -1,9 +1,9 @@
 import type { Review } from '../components/ResearchResults';
 
-export type HistoryItem = Review & { saved?: boolean };
-export type HistoryChange = Review | string | {save:string};
+export type HistoryItem = Review & { saved?: boolean; unsavedAt?: number };
+export type HistoryChange = Review | string | {save:string;saved:boolean};
 const hour = 60 * 60 * 1000;
-const expires = (item:HistoryItem) => item.saved ? Infinity : Date.parse(item.checkedAt) + hour;
+const expires = (item:HistoryItem) => item.saved ? Infinity : (item.unsavedAt ?? Date.parse(item.checkedAt)) + hour;
 const timers = new Map<string,number>();
 
 // Keep expiring checks even if the user closes the panel or switches projects.
@@ -59,7 +59,11 @@ export async function reviewHistory(project: string, change?: HistoryChange) {
       else if (typeof change === 'string') reports = reports.filter(r => r.checkedAt !== change);
       else if (change && 'save' in change) {
         const item=reports.find(r=>r.checkedAt===change.save);
-        if(item)item.saved=true;
+        if(item && !!item.saved!==change.saved){
+          item.saved=change.saved;
+          if(item.saved)delete item.unsavedAt;
+          else item.unsavedAt=now;
+        }
       } else if(change) reports.unshift(change);
       if (reports.length) store.put(reports, project);
       else store.delete(project);

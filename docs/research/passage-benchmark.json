@@ -1,0 +1,38 @@
+{
+  "engine": "f40eaafe1711f70aafcf54ce3a5315695862677d28fbeff6acc23d9c179ba58a",
+  "model": "f8bdfc39710f2d6243408cd18bd5973ed9a0b583b1556868a8bfacf63fc17f94",
+  "checkpoints": 193,
+  "groups": {
+    "human": {
+      "tested": 10415,
+      "flagged": 41,
+      "bands": [
+        4590,
+        4116,
+        1560,
+        149
+      ]
+    },
+    "generated": {
+      "tested": 12547,
+      "flagged": 11297,
+      "bands": [
+        60,
+        387,
+        613,
+        11487
+      ]
+    },
+    "revised": {
+      "tested": 7705,
+      "flagged": 1129,
+      "bands": [
+        380,
+        1687,
+        3479,
+        2159
+      ]
+    }
+  },
+  "reviewPolicy": "84a22342cd1c36fb16843f6144338265539041e7adc3db55a683da58e1fbe89f"
+}

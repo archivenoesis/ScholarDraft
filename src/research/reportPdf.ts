@@ -1,3 +1,4 @@
+import {scoreBand,scoreGuide,signalNote} from './scoreGuide';
 import pdfMake from 'pdfmake/build/pdfmake';
 import fonts from 'pdfmake/build/vfs_fonts';
 import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces';
@@ -167,6 +168,7 @@ function overview(review:Review,strict:boolean):Content[] {
       ]}]]},layout:tableLayout,
     },note(count(summary.words)+' of '+count(review.words)+' words checked in '+count(rows.length)+' of '+count(review.findings.length)+' passages. '+
         'The passage average weights each passage by its checked word count.'),
+      field('Score range',scoreBand(summary.score).label),
       ...(style.label?[field('Overall interpretation (75+)',style.label)]:[]),
       priorities(review,summary),distribution(review),
       field('Share of checked words','AI-generated style '+percent(summary.directShare)+
@@ -222,7 +224,7 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
     {table:{widths:[126,44,40,36,'*'],body},layout:compact,fontSize:9},
     note('Each passage counts once. These are shares of checked words, independent of the score bands. Routine editing, translation and subject vocabulary can produce similar patterns.'),
     label('How flags are assigned'),
-    field('Score bands','Lower is below 40. Uncertain is 40 to under 75. Higher starts at 75. Grouped paragraphs share one score. Skipped text does not affect the score.'),
+    field('Score bands',scoreGuide+' '+signalNote),
     field('Mixed evidence','A strong generated or rewritten match moves a lower reading to uncertain. '+(strict?
       'Stricter flags also move higher readings to uncertain if the comparison is weak or the joint or enhanced draft check was needed to reach 75.':'Stricter flags were off.')),
     ...(review.paper?[note('The Paper column repeats the overall score for context. It is not the percentage of AI-written words. Alone and Signal describe only the individual passage.')]:[]),
@@ -260,7 +262,8 @@ function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):
       (f.withoutSection!=null?'Without this section the paper scores '+score(f.withoutSection)+'. ':'')+
       (f.spanMatch?'This passage overlaps a sustained draft pattern that may cross a section break.':
         paper.score>=75&&r.signal!=='higher'?'The high paper score does not flag this passage.':'')));
-    if(r.extra)stack.push(field('Enhanced draft check',r.extra.name+'. Signal before this comparison '+displayScore(r.extra.prior)+'/100. Edited human writing can also match.'));
+    if(r.extra)stack.push(field('Enhanced draft check',r.extra.name+'. Signal before this comparison '+displayScore(r.extra.prior)+'/100. Edited human writing can also match.'+
+      (r.extra.priorConflict?' Other comparisons disagreed. Stricter review marks this passage uncertain.':'')));
     const raw=signalFor(r.value);
     if(raw!==r.signal)stack.push(field('Score band changed',raw==='lower'?
       'Lower to uncertain. The writing comparison and low score disagree.':
@@ -282,6 +285,7 @@ function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):
         displayScore(r.beforeAgreement!)+'. The two draft checks set a minimum for each mode. They share wording features and can make the same mistake.'));
     }
     const match=patternOf(r);
+    stack.push(field('Score range',scoreBand(r.value).label));
     const interpretation=styleSummary(r.value,[r]).label;
     if(interpretation)stack.push(field('Passage interpretation (75+)',interpretation));
     const {family}=r.comparison;

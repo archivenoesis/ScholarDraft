@@ -4,7 +4,7 @@ import { reviewHistory, type HistoryItem, type HistoryChange } from '../research
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
-import { Download, CloudUpload, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
+import { Bookmark, Download, CloudUpload, FileUp, LockKeyhole, ScanText, Trash2, X } from 'lucide-react';
 import type { TemplateId } from '../types/paper';
 import { verifyModel } from '../research/install';
 import bundledStandard from '../../models/english-v2.sdmodel?inline';
@@ -12,18 +12,19 @@ import { MIN_WORDS, eligibleProse, tokenCount, skippedReason, type Model } from 
 import { reviewUnits, sectionsOf } from '../research/sections';
 import {paperShare,scoreDocument} from '../research/offline.mjs';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
-import benchmark from '../../docs/research/current-benchmark.json';
+import benchmark from '../../docs/research/passage-benchmark.json';
+import {scoreBands,signalNote} from '../research/scoreGuide';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
 import spec from '../research/deep-manifest.json';
 import { deepVersion, measure, type Mode } from '../research/offline.mjs';
 import { ResearchResults, type Review, type Finding } from './ResearchResults';
 const benchmarkRows = [
-  ['AI-generated', benchmark.labels.Generated],
-  ['Human-written', benchmark.labels.Human],
-  ['AI-revised', benchmark.labels.Revised],
-  ['Recent publications', benchmark.labels['Contemporary human label']],
+  ['Generated', benchmark.groups.generated],
+  ['Human', benchmark.groups.human],
+  ['AI-revised', benchmark.groups.revised],
 ] as const;
+const tested=benchmarkRows.reduce((sum,[,row])=>sum+row.tested,0);
 const count = (n:number) => n.toLocaleString('en-US');
 
 function bodySelected(editor: Editor) {
@@ -352,8 +353,12 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
               {item.pdf?'PDF':item.sectionOnly?(item.findings[0]?.title||'Section'):item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
               {score!=null&&<strong className="block">Signal {score}/100</strong>}
             </button>
-            <button type="button" className="text-blue-900 disabled:text-slate-500" disabled={item.saved}
-              onClick={()=>refresh({save:item.checkedAt})}>{item.saved?'Saved':'Save'}</button>
+            <button type="button" className="shrink-0 rounded-md p-2 text-blue-900 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600"
+              aria-label="Bookmark report" aria-pressed={!!item.saved}
+              title={item.saved?'Remove bookmark (expires in one hour)':'Save report on this device'}
+              onClick={()=>refresh({save:item.checkedAt,saved:!item.saved})}>
+              <Bookmark size={18} aria-hidden="true" fill={item.saved?'currentColor':'none'}/>
+            </button>
             <button type="button" className="w-20 shrink-0 whitespace-nowrap text-red-700" onBlur={()=>setDeleting(undefined)} onClick={()=>{
               if(deleting!==item.checkedAt){setDeleting(item.checkedAt);return;}
               setDeleting(undefined);
@@ -416,7 +421,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
             onChange={e=>{clearResults();setEnhanced(e.target.checked);}}/>Enhanced draft check
         </label>
         <p className="text-[11px]">Looks for patterns in newer AI drafts and humanized text. Heavily edited human writing can also match. Switch off for the earlier scoring method.</p>
-        <p className="text-[11px] mt-1">Unsaved checks and excerpts expire after one hour. Choose Save in Check history to keep a report on this device.{!home&&' To check a PDF, open AI Check on Home.'}</p>
+        <p className="text-[11px] mt-1">Unsaved checks and excerpts expire after one hour. Bookmark a report in Check history to keep it on this device. Removing the bookmark starts a new one-hour timer.{!home&&' To check a PDF, open AI Check on Home.'}</p>
       </div>}
 
       {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}
@@ -458,14 +463,17 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
 
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
-        <p>Below 40 is lower, 40 to under 75 is uncertain, and 75 or above is higher. The passage average weights each score by its checked word count.</p>
+        <p>{signalNote}</p>
+        {scoreBands.map(b=><p key={b.min}><strong>{b.range}</strong> {b.label}</p>)}
+        <p>Passage flags group both ranges below 40 as lower. Conflicting evidence can make a flag uncertain. The passage average weights each score by its checked word count.</p>
         <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. For 1,000 to 20,000 checked words, an enhanced match across all eligible sections can raise the weighted score. The combined whole-paper comparison uses three models together. It is experimental and can flag human writing. For a high enhanced match, each checked passage shows the paper score alongside its own score. A recurring sentence match can set a minimum of 75 for the paper. It leaves individual passage scores unchanged. A sustained draft pattern means two overlapping 150-word samples matched, sometimes across a section break. For 4–10 sections and up to 5,000 checked words, the checker can also show how the result changes without each section. At least 1,000 checked words must remain. Selections and papers without a whole-paper reading use the passage average alone.</p>
         <p>The paper check uses wording across the checked text and the passage average. Deep also uses neural evidence. When two or more sections match draft patterns, a second check measures how consistently those patterns recur. The stronger reading supplies the whole-paper score.</p>
         <p>Whole-paper and passage results can disagree, especially with a mixture of original and generated sections. Inspect individual passages before drawing conclusions.</p>
         <p>For long introductions and body text with a draft signal, the checker averages wording features across sentence groups. A separate check looks for wording shared by generated and rewritten drafts.</p>
         <p>A strong draft match is averaged with a lower base score. When both draft checks support the match, their joint score sets a minimum for each mode. The checks share wording features, so they can make the same mistake. Conclusions, conflicting matches and matches to edited human writing keep their base scores.</p>
         <p>A low score with a distinct draft match appears as uncertain. With stricter flags, weak support or a high score reached only through the joint or enhanced check makes the result uncertain. The numbers stay the same.</p>
-        <p>Enhanced draft check uses the strongest qualifying comparison as a minimum score for each mode. It checks scientific abstracts, technical reasoning in non-abstract passages of at least 250 words and generated or rewritten drafts. It skips conflicting matches and recognized edits of human originals. When both new comparisons disagree with a high abstract score, its flag becomes uncertain. The comparisons can make the same mistake.</p>
+        <p>Enhanced draft check uses the strongest qualifying comparison as a minimum score for each mode. It checks scientific abstracts, technical reasoning in non-abstract passages of at least 250 words and generated or rewritten drafts. It skips ambiguous draft matches and recognized edits of human originals. For passages under 100 words, Enhanced Standard keeps a high score uncertain if it has no separate match and either the base score is below 75 or the final score is below 80.</p>
+        <p>Enhanced Standard also compares writing patterns by section. For structured abstracts it checks the wording with and without headings. These checks can raise the signal to 75 or flag a high score despite conflicting evidence. Conclusions stay uncertain when both section classifiers oppose a flag based on general agreement alone. Stricter review keeps disputed high scores uncertain. The checks share evidence and can make the same mistake.</p>
         <p>Coverage counts checked words among extracted prose. The flagged share counts words in higher-signal passages. Agreement counts where both models chose the same band. Amber highlights mean higher, lilac uncertain and blue lower.</p>
         <p>Each passage needs {MIN_WORDS} English word tokens. The editor checks a structured abstract as one block and skips metadata, citations, tables, figures, equations and reference blocks. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
         <p>Comparisons look for patterns in generated drafts, AI-polished human writing and AI drafts rewritten by paraphrasers or humanizers. Style, subject and translation can produce similar patterns. A weak match cannot rule out editing.</p>
@@ -473,22 +481,28 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Its base score for conclusions and body text needs both combined and wording evidence to reach 75. Open “Why this score?” for the calculation.</p>
       </details>
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
-        <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Benchmark • {count(benchmark.all.tested)} passages</summary>
-        <p>Enhanced Standard checked abstracts, introductions and conclusions. Each row counts passages, and one paper can contribute several.</p>
+        <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Benchmark • {count(tested)} passages</summary>
+        <p>Enhanced Standard development benchmark used to tune passage flags for abstracts, introductions and conclusions. Human samples predate 2022. These results do not cover whole papers, Deep or Hybrid.</p>
         <table className="w-full text-right tabular-nums">
           <caption className="text-left font-semibold text-slate-800 pb-1">High flags with default settings</caption>
           <thead><tr><th className="text-left">Writing</th><th>Tested</th><th>Flagged</th><th>Rate</th></tr></thead>
           <tbody>{benchmarkRows.map(([label,row])=>
             <tr key={label} className="border-t border-slate-200">
               <th scope="row" className="py-1 text-left font-medium">{label}</th>
-              <td>{count(row.tested)}</td><td>{count(row.high)}</td><td>{row.highPct}%</td>
+              <td>{count(row.tested)}</td><td>{count(row.flagged)}</td><td>{(100*row.flagged/row.tested).toFixed(row===benchmark.groups.human?3:2)}%</td>
             </tr>
           )}</tbody>
         </table>
-        <p>Uncertain scores count as unflagged. AI-revised passages include edits and paraphrases. The recent publications were labeled human, but their actual AI use is unknown.</p>
-        <p><strong>What we missed.</strong> The checker missed {count(benchmark.labels.Generated.notFlagged)} AI passages, especially older GPT-3 abstracts. It falsely flagged {count(benchmark.labels.Human.high)} human passages. Human introductions had the highest false-positive rate ({benchmark.sections['Human/introduction'].highPct}%).</p>
-        <p><strong>Stricter flags</strong> cut human false positives to {benchmark.labels.Human.strictPct}% but caught only {benchmark.labels.Generated.strictPct}% of AI passages.</p>
-        <p><strong>What we’re improving.</strong> We’re working on heavily rewritten AI drafts and reducing false flags on human introductions. A match across different passage lengths can raise the paper score to 75 even when individual passages score low.</p>
+        <p>Human flags are false positives. The checker missed {count(benchmark.groups.generated.tested-benchmark.groups.generated.flagged)} generated passages and most AI revisions, which include edits and paraphrases.</p>
+        <table className="w-full text-right tabular-nums">
+          <caption className="text-left font-semibold pb-1">Raw scores before review checks</caption>
+          <thead><tr><th className="text-left">Range</th>{benchmarkRows.map(([label])=><th key={label}>{label}</th>)}</tr></thead>
+          <tbody>{scoreBands.map((b,i)=><tr key={b.min} className="border-t border-slate-200">
+            <th scope="row" className="py-1 text-left font-medium">{b.range}</th>
+            {benchmarkRows.map(([label,row])=><td key={label}>{count(row.bands[i])}</td>)}
+          </tr>)}</tbody>
+        </table>
+        <p>Scores overlap across groups. Of {count(benchmark.groups.human.bands[3])} human passages scoring 75 or above, {benchmark.groups.human.flagged} were flagged. Uncertain decisions count as unflagged.</p>
         <p>Use flags to guide review. A score cannot establish authorship.</p>
       </details>
       </div>
