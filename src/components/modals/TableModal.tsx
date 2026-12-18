@@ -1,3 +1,4 @@
+import { tableSeparators } from '../../utils/tableSeparators';
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Table as TableIcon, Eye } from 'lucide-react';
 import {
@@ -294,6 +295,7 @@ export const TableModal: React.FC<TableModalProps> = ({
         stylePreset,
         span,
         widthPercent,
+        separators: initialData.separators,
         columnWidths: widths ?? [],
         headerRows: initialData.headerRows || [],
         rows: initialData.rows,
@@ -345,6 +347,7 @@ export const TableModal: React.FC<TableModalProps> = ({
     previewStructure.headerRows,
     previewStructure.rows
   );
+  const lines = tableSeparators(initialData?.separators, previewStructure.headerRows.length, previewStructure.rows.length, previewColCount);
   const previewWidths = columnWidths(widths, previewColCount);
   const previewPadding = (col: number, span: number) => {
     const narrow = span === 1 && previewWidths[col] * widthPercent / 100 < 8;
@@ -848,6 +851,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                                 return (
                                   <th
                                     key={idx}
+                                    style={lines.css(p.gridRow-previewStructure.headerRows.length,p.gridCol,p.rowSpan,p.colSpan)}
                                     colSpan={p.colSpan}
                                     rowSpan={p.rowSpan}
                                     className={`${
@@ -917,7 +921,7 @@ export const TableModal: React.FC<TableModalProps> = ({
                               return (
                                 <td
                                   key={cIdx}
-                                  style={cellFormat(rIdx, cIdx)}
+                                  style={{...cellFormat(rIdx,cIdx),...lines.css(rIdx,cIdx,anchor?.rowSpan,anchor?.colSpan)}}
                                   colSpan={anchor?.colSpan || 1}
                                   rowSpan={anchor?.rowSpan || 1}
                                   className={`${

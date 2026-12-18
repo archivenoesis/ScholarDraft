@@ -4,16 +4,35 @@ import type { EditorState } from '@tiptap/pm/state';
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
 import { toRoman } from '../utils/academicHelpers';
+import { letters } from '../utils/crossReferences';
+import { newAssetId } from './PaperAssets';
 
-function letters(n: number) {
-  let result = '';
-  while (n > 0) {
-    n--;
-    result = String.fromCharCode(65 + n % 26) + result;
-    n = Math.floor(n / 26);
-  }
-  return result;
-}
+// Headings are reference targets in every template, including unnumbered papers.
+const headingTargets = new Plugin({
+  appendTransaction(transactions, _, state) {
+    if (!transactions.some(t => t.docChanged || t.getMeta('initializeAssets'))) return;
+    const tr = state.tr;
+    const ids = new Set<string>();
+    let appendix = 0;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name !== 'heading') return !node.isTextblock;
+      const at = tr.mapping.map(pos);
+      let id = node.attrs.id;
+      if (!id || ids.has(id)) {
+        id = newAssetId();
+        tr.setNodeAttribute(at, 'id', id);
+      }
+      ids.add(id);
+      const match = /^Appendix ([A-Z]+)\./.exec(node.textContent);
+      if (match && node.attrs.level === 2) {
+        const next = letters(++appendix);
+        const from = at + 1 + 'Appendix '.length;
+        if (next !== match[1]) tr.insertText(next, from, from + match[1].length);
+      }
+    });
+    return tr.docChanged ? tr : null;
+  },
+});
 
 // Only a visible numbering prefix opts a heading into the sequence.
 function prefix(node: Node, ieee: boolean) {
@@ -40,6 +59,10 @@ function removeNumber(state: EditorState, template: TemplateId, backwards: boole
 export const SectionNumbering = Extension.create<{ template: () => TemplateId }>({
   name: 'sectionNumbering',
 
+  addGlobalAttributes() {
+    return [{ types: ['heading'], attributes: { id: { default: null, keepOnSplit: false } } }];
+  },
+
   addKeyboardShortcuts() {
     // Treat the prefix as one unit so a partial "III" isn't immediately rebuilt.
     const remove = (backwards: boolean) => {
@@ -52,7 +75,7 @@ export const SectionNumbering = Extension.create<{ template: () => TemplateId }>
   },
 
   addProseMirrorPlugins() {
-    return [new Plugin({
+    return [headingTargets, new Plugin({
       appendTransaction: (transactions, before, after) => {
         if (!transactions.some(tr => tr.docChanged)) return;
         const template = this.options.template();

@@ -598,7 +598,7 @@ test('table selection, moving blocks and restoring stored items', async t => {
   await button('Move down',page.locator('.block-tools-dock')).click();
   assert.equal((await types())[2],'academicTable');
   await editor.evaluate(el=>el.editor.commands.deleteSelection());
-  await button('Tables, figures & equations').click();
+  await button('Library').click();
   await dialog.getByText('Stored only').first().waitFor();
   await button('Insert at cursor',dialog).click();
   assert.ok((await types()).includes('academicTable'));
@@ -607,7 +607,7 @@ test('table selection, moving blocks and restoring stored items', async t => {
     ed.commands.deleteRange({from:0,to:ed.state.doc.content.size});
     ed.commands.setContent(ed.getJSON());
   });
-  await button('Tables, figures & equations').click();
+  await button('Library').click();
   assert.equal(await dialog.getByText('Stored only').count(),2);
   page.once('dialog',d=>d.accept());
   await button('Delete from storage',dialog).first().click();
@@ -616,25 +616,25 @@ test('table selection, moving blocks and restoring stored items', async t => {
   await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
     {type:'paragraph',content:[{type:'inlineEquation',attrs:{latex:'x_i'}}]},
     {type:'academicEquation',attrs:{latex:'a^2+b^2'}}]}));
-  await button('Tables, figures & equations').click();
+  await button('Library').click();
   assert.equal(await dialog.locator('.katex').count(),1);
   const equations=dialog.getByRole('switch',{name:'Equations'});
   await equations.click();
   assert.equal(await dialog.locator('.katex').count(),0);
   await button('Close library').click();
-  await button('Tables, figures & equations').click();
+  await button('Library').click();
   assert.equal(await equations.getAttribute('aria-checked'),'false');
   await equations.click();
   assert.equal(await dialog.locator('.katex').count(),1);
   await button('Close library').click();
   await editor.evaluate(el=>el.editor.commands.deleteRange({from:1,to:2}));
   await editor.evaluate(el=>el.editor.commands.deleteRange({from:2,to:3}));
-  await button('Tables, figures & equations').click();
+  await button('Library').click();
   assert.equal(await dialog.locator('article').filter({hasText:'x_i'}).count(),0);
   const equationRow=dialog.locator('article').filter({hasText:'a^2+b^2'});
   await equationRow.getByText('Stored only').waitFor();
   await button('Insert at cursor',equationRow).click();
-  await button('Tables, figures & equations').click();
+  await button('Library').click();
   await equationRow.getByText('In paper',{exact:true}).waitFor();
   assert.equal(await dialog.locator('.katex').count(),1);
   await button('Close library').click();

@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type { Node as PaperNode } from '@tiptap/pm/model';
-import { BookOpen, ChevronDown, LayoutList, Text, Type } from 'lucide-react';
+import { BookOpen, ChevronDown, LayoutList, Text, Type, FilePlus2, SeparatorHorizontal, Superscript } from 'lucide-react';
+import { canRunPaperAction, runPaperAction, type PaperAction } from '../extensions/AuthorTools';
+import { getShortcutLabel } from '../utils/shortcuts';
+import type { TemplateId } from '../types/paper';
 
 const parts = [
   { type: 'paperHeader', label: 'Title & Authors', Icon: Type },
@@ -22,7 +25,7 @@ export function rememberRemovedParts(before: PaperNode, after: PaperNode, remove
   });
 }
 
-export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: RemovedParts }) {
+export function PaperPartsMenu({ editor, removed, templateId }: { editor: Editor; removed: RemovedParts; templateId: TemplateId }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -43,6 +46,11 @@ export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: R
       if (node.type.name === type && position === undefined) position = pos;
     });
     return position;
+  }
+
+  function run(action: PaperAction) {
+    setOpen(false);
+    runPaperAction(editor, templateId, action);
   }
 
   function show(type: string) {
@@ -71,7 +79,7 @@ export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: R
         className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 border border-slate-200 bg-white rounded hover:bg-blue-50 aria-expanded:bg-blue-50">
         <LayoutList size={14} className="text-blue-900"/> <span className="action-label">Paper Parts</span> <ChevronDown size={12}/>
       </button>
-      {open && <div className="parts-menu absolute top-full left-0 mt-1.5 rounded-lg border border-slate-200 bg-white shadow-xl w-64 p-1.5 z-40">
+      {open && <div className="parts-menu absolute top-full left-0 mt-1.5 rounded-lg border border-slate-200 bg-white shadow-xl w-64 max-h-[calc(100dvh-110px)] overflow-y-auto p-1.5 z-40">
         {parts.map(({ type, label, Icon }) => {
           const action = find(type) !== undefined ? 'Go to' : removed.has(type) ? 'Restore' : 'Insert';
           return <button key={type} type="button" onClick={() => show(type)} aria-label={action + ' ' + label}
@@ -80,6 +88,25 @@ export function PaperPartsMenu({ editor, removed }: { editor: Editor; removed: R
             <span className="ml-auto text-[11px] font-medium text-blue-900">{action}</span>
           </button>;
         })}
+        <button type="button" aria-label="Insert Appendix" onClick={() => run('insertAppendix')}
+          data-tooltip="Add an appendix" data-shortcut={getShortcutLabel('insertAppendix')}
+          className="flex items-center text-left px-2.5 py-2.5 text-xs text-slate-800 gap-2 hover:bg-blue-50 w-full rounded">
+          <FilePlus2 size={15} className="text-blue-900"/> Appendix
+          <span className="ml-auto text-[11px] font-medium text-blue-900">Insert</span>
+        </button>
+        <div className="mt-1 border-t border-slate-200 pt-1">
+          {([
+            ['insertFootnote', 'Footnote', Superscript],
+            ['insertPageBreak', 'Page break', SeparatorHorizontal],
+          ] as const).map(([action, label, Icon]) =>
+            <button key={action} type="button" aria-label={label} onClick={() => run(action)}
+              disabled={!canRunPaperAction(editor, action)}
+              className="flex items-center gap-2 rounded w-full px-2.5 py-2.5 text-xs text-slate-800 enabled:hover:bg-blue-50 disabled:opacity-40">
+              <Icon size={15} className="text-blue-900"/> {label}
+              <kbd className="ml-auto text-[11px] font-sans text-slate-500">{getShortcutLabel(action)}</kbd>
+            </button>
+          )}
+        </div>
       </div>}
     </div>
   );

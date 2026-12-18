@@ -1,11 +1,11 @@
 import React, {useRef} from 'react';
-import {Plus, ChevronDown, Table2, ImagePlus, ChartColumn, Sigma, ListTree, FileCode2} from 'lucide-react';
+import {Plus, ChevronDown, Table2, ImagePlus, ChartColumn, Sigma, ListTree} from 'lucide-react';
 import {getShortcutLabel} from '../utils/shortcuts';
 import {openAlgorithm} from '../extensions/Algorithm';
 import type {Editor} from '@tiptap/react';
 
-export function InsertTools({editor,table,figure,chart,equation,latex}:{
-  editor:Editor; table:()=>void; figure:()=>void; chart:()=>void; equation:()=>void; latex:()=>void;
+export function InsertTools({editor,table,figure,chart,equation}:{
+  editor:Editor; table:()=>void; figure:()=>void; chart:()=>void; equation:()=>void;
 }){
   const panel=useRef<HTMLDivElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -16,7 +16,6 @@ export function InsertTools({editor,table,figure,chart,equation,latex}:{
     ['Insert Chart','Chart',ChartColumn,chart,'insertChart'],
     ['Equation','Equation',Sigma,equation,'insertEquation'],
     ['Insert Algorithm','Algorithm',ListTree,()=>openAlgorithm(editor),'insertAlgorithm'],
-    ['Paste LaTeX','Paste LaTeX',FileCode2,latex,'pasteLatex'],
   ] as const;
   const id=React.useId();
   return <>
@@ -31,7 +30,7 @@ export function InsertTools({editor,table,figure,chart,equation,latex}:{
         const r=trigger.current!.getBoundingClientRect();
         const el=e.currentTarget;
         el.style.left=Math.max(8,Math.min(innerWidth-248,r.left))+'px';
-        el.style.top=Math.max(8,Math.min(innerHeight-264,r.bottom+6))+'px';
+        el.style.top=Math.max(8,Math.min(innerHeight-(items.length*39+24),r.bottom+6))+'px';
       }}
       onKeyDown={e=>{
         if(!['ArrowDown','ArrowUp'].includes(e.key))return;

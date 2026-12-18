@@ -104,7 +104,14 @@ export interface TableImage {
   alt: string;
 }
 
+export interface TableSeparators {
+  weights?: Record<string, number>;
+  row: number[];
+  col: number[];
+}
+
 export interface AcademicTableData {
+  separators?: TableSeparators | null;
   cellAlignments?: CellAlignments;
   cellImages?: TableImage[];
   id: string;

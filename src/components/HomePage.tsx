@@ -12,6 +12,7 @@ interface HomePageProps {
   savedPapers: SavedPaperEntry[];
   onStartNewPaper: () => void;
   onOpenFile: () => void;
+  onImportPdf: () => void;
   onOpenLatexImport: () => void;
   onOpenSavedPaper: (entry: SavedPaperEntry) => void;
   onDownloadSavedDocx: (entry: SavedPaperEntry) => void;
@@ -74,6 +75,9 @@ export function HomePage(props: HomePageProps) {
           </button>
           <button onClick={props.onOpenFile} className="flex gap-2 items-center rounded-lg px-5 py-3 bg-white border border-slate-300 hover:bg-blue-50 shadow-sm">
             <FolderOpen size={18} className="text-blue-900"/> Open File
+          </button>
+          <button onClick={props.onImportPdf} className="flex gap-2 items-center rounded-lg px-3 py-3 text-slate-600 hover:bg-slate-100">
+            <FileText size={17}/> Import PDF
           </button>
           <button onClick={props.onOpenLatexImport} className="flex gap-2 items-center rounded-lg px-3 py-3 text-slate-600 hover:bg-slate-100">
             <FileCode2 size={17}/> Import LaTeX

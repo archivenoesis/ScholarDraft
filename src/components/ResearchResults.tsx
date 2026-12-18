@@ -51,7 +51,7 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
   const {mode,selected,findings,standardVersion}=review;
   const style=styleSummary(summary.score,findings.flatMap(f=>f.result?[f.result]:[]),review.paper);
   const rows=findings.map(({kind,result,paragraph,endParagraph,page,withoutSection,spanMatch},index)=>({
-    Scope:review.pdf?'PDF':review.sectionOnly?'Section':selected?'Selection':'Paper',
+    Scope:review.sectionOnly?'Section':review.pdf?'PDF':selected?'Selection':'Paper',
     Unit:endParagraph?'Paragraph group':review.paragraphs?'Paragraph':'Section',
     Paragraph:paragraph??'',
     'Last paragraph':endParagraph??paragraph??'',
@@ -265,7 +265,7 @@ export function ResearchResults({review,editor,history=[],archived=false}:{revie
   return <div className="space-y-2.5 tabular-nums">
     <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
       <div className="flex justify-between items-center">
-        <h4 className="font-semibold">{pdf?'PDF':review.sectionOnly?'Section':selected?'Selection':'Paper'} results</h4>
+        <h4 className="font-semibold">{review.sectionOnly?'Section':pdf?'PDF':selected?'Selection':'Paper'} results</h4>
         <span className="text-blue-200 capitalize">{mode}</span>
       </div>
       {summary?<><div className="mt-2 flex items-baseline gap-1">

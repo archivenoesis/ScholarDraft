@@ -154,6 +154,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   const importPdf=async(input:File)=>{
     if(!home||busy||job.current)return;
     setPast(undefined);
+    resetPicker();
     setPdf(undefined);
     const controller=new AbortController();
     job.current=controller;
@@ -211,7 +212,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     }
   },[busy]);
 
-  const check = async (selected:boolean,index?:number) => {
+  const check = async (selected:boolean,scope?:number|'abstract') => {
     if(busy||editor?.isDestroyed||(!editor&&!pdf))return;
     const controller=new AbortController();
     job.current=controller;
@@ -228,9 +229,12 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       const findings:Finding[]=[];
       let words=0;
       const all=editor?sectionsOf(editor.state.doc,template,selected?editor.state.selection:undefined,splitSubsections):pdf!.sections;
+      const index=scope==='abstract'?all.findIndex(section=>section.kind==='abstract'):scope;
+      if(index===-1)throw Error('No abstract found. Add text in the Abstract block or under an Abstract heading.');
       if(index!=null&&!all[index])throw Error('Choose a section again.');
       const source=index==null?all:[all[index]];
-      const {units:sections,parts}=reviewUnits(source,paragraphs,groupShort);
+      const byParagraph=paragraphs&&!(index!=null&&source[0].kind==='abstract');
+      const {units:sections,parts}=reviewUnits(source,byParagraph,groupShort);
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
         const sample=eligibleProse(text);
@@ -249,7 +253,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           }
           engine=await startDeep(bytes,signal);
         }
-        const status=(paragraphs?'Passage ':'Section ')+(i+1)+' of '+sections.length;
+        const status=(byParagraph?'Passage ':'Section ')+(i+1)+' of '+sections.length;
         setBusy(status);
         const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
@@ -265,7 +269,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         await explainPaper(paper,sections,findings,paragraphs,signal);
       }
       if(id===scan.current&&!signal.aborted){
-        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:pdf?.excluded,paragraphs,checkedAt:new Date().toISOString(),
+        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:'v2'};
         setReview(report);
         setPast(undefined);
@@ -311,7 +315,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
               <button type="button" className="rounded-lg bg-blue-900 px-5 py-2.5 text-white font-semibold hover:bg-blue-800 disabled:opacity-50" disabled={!!busy}
                 onClick={()=>pdfFile.current?.click()}>{pdf?'Replace PDF':'Choose PDF'}</button>
               {pdf&&<button type="button" disabled={!!busy} className="flex items-center gap-1 text-blue-900"
-                onClick={()=>{clearResults();setPdf(undefined);setPast(undefined);}}><X size={14}/>Remove PDF</button>}
+                onClick={()=>{clearResults();resetPicker();setPdf(undefined);setPast(undefined);}}><X size={14}/>Remove PDF</button>}
             </div>
           </div>
         {pdf&&<div className="mt-4 space-y-2 text-sm">
@@ -350,7 +354,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-2 py-2">
             <button type="button" className="min-w-0 flex-1 break-words text-left text-blue-900 hover:underline" onClick={()=>setPast(item.checkedAt)}>
               {new Date(item.checkedAt).toLocaleString()}<br/>
-              {item.pdf?'PDF':item.sectionOnly?(item.findings[0]?.title||'Section'):item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
+              {item.sectionOnly?(item.findings[0]?.title||'Section'):item.pdf?'PDF':item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
               {score!=null&&<strong className="block">Signal {score}/100</strong>}
             </button>
             <button type="button" className="shrink-0 rounded-md p-2 text-blue-900 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600"
@@ -368,9 +372,9 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         </div>
       </details>}
       <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-2">
-        {editor&&<details ref={picker} onToggle={e=>{
+        {(editor||pdf)&&<details ref={picker} onToggle={e=>{
           if(e.currentTarget.open){
-            setChoices(sectionsOf(editor.state.doc,template,undefined,splitSubsections).map(s=>s.title));
+            setChoices((editor?sectionsOf(editor.state.doc,template,undefined,splitSubsections):pdf!.sections).map(s=>s.title));
             setSectionIndex(-1);
           }
         }}>
@@ -443,6 +447,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         </div>}
         {ready&&<div className="space-y-2">
           <button type="button" className={primary} disabled={home&&!pdf} onClick={()=>check(false)}>{home?'Check PDF':'Check paper'}</button>
+          {(editor||pdf?.sections.some(s=>s.kind==='abstract'))&&<button type="button" className={secondary}
+            onClick={()=>check(false,'abstract')}>Check abstract</button>}
           {!home&&hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
           {stale&&<p>Text changed. Open Check history for earlier reports or run a new check.</p>}
         </div>}

@@ -153,7 +153,7 @@ function priorities(review:Review,s:Summary):Content {
 function overview(review:Review,strict:boolean):Content[] {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
-  const scope=review.pdf?'Imported PDF':review.sectionOnly?'Editor section':review.selected?'Editor selection':'Editor paper';
+  const scope=review.sectionOnly?(review.pdf?'PDF section':'Editor section'):review.pdf?'Imported PDF':review.selected?'Editor selection':'Editor paper';
   const content:Content[]=[
     {text:'AI Check report',fontSize:26,bold:true,color:charcoal,id:'overview'},
     {text:[scope,titleCase(review.mode),review.paragraphs?'Paragraphs':'Sections',

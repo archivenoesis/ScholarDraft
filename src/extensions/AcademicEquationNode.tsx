@@ -1,3 +1,4 @@
+import {useAssetNumber} from './CrossReference';
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
 import katex from 'katex';
@@ -22,19 +23,7 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
   const isSelected =
     !isViewMode && selected && (!selectedBlockId || selectedBlockId === blockKey);
 
-  const equationNumber = useMemo(() => {
-    let count = 0;
-    let found = 1;
-    editor.state.doc.descendants((n, nPos) => {
-      if (n.type.name === 'academicEquation') {
-        count += 1;
-        if (nPos === pos) {
-          found = count;
-        }
-      }
-    });
-    return found;
-  }, [editor.state.doc, pos]);
+  const equationNumber = useAssetNumber(editor,'academicEquation',node.attrs.id);
 
   const renderedHtml = useMemo(() => {
     try {

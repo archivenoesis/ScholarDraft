@@ -147,9 +147,20 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
     });
     text = text.trim();
     if (!text) return;
+    // Run-in headings are common in IEEE papers and pasted PDF text.
+    const inline = type==='paragraph' && list==null && /^(abstract|introduction|conclusions?)\s*[:.—–-]\s*(.+)$/i.exec(text);
+    if(inline){
+      title=inline[1][0].toUpperCase()+inline[1].slice(1).toLowerCase();
+      kind=kindFor(title);
+      parentTitle=title;
+      current=undefined;
+      subsection=undefined;
+      excluded=false;
+      text=inline[2].trim();
+    }
     const name = headingName(text);
     if (type === 'heading' || (list==null && text.length < 64 && standalone.test(name))) {
-      if (type === 'heading' && node.attrs.level > 2 && !backMatter.test(name)) {
+      if (type === 'heading' && node.attrs.level > 2 && !standalone.test(name) && !backMatter.test(name)) {
         if(splitSubsections){
           current=undefined;
           title=parentTitle+' / '+text;
@@ -178,6 +189,8 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
       text = text.trim();
       if (!text) return;
     }
+    if(kind==='abstract')text=text.replace(/\s+(?:key\s*words|index terms)\s*[:.—–-].*$/i,'').trim();
+    if (!text) return;
     if (!current) {
       current = { kind, title, text, pos, ranges:[] };
       sections.push(current);

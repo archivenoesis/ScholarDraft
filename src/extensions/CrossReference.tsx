@@ -3,8 +3,8 @@ import { InputRule, Node, PasteRule } from '@tiptap/core';
 import { NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type Editor, type NodeViewProps } from '@tiptap/react';
 import type { Node as DocNode } from '@tiptap/pm/model';
 import { usePaperEditorContext } from '../context/PaperContext';
-import { paperAssets } from './PaperAssets';
-import { assetLabel, type AssetKind } from '../utils/crossReferences';
+
+import { assetLabel, sectionLabel, type AssetKind } from '../utils/crossReferences';
 import { toRoman } from '../utils/academicHelpers';
 import type { TemplateId } from '../types/paper';
 
@@ -13,12 +13,14 @@ const cache = new WeakMap<DocNode,Target[]>();
 export function targets(doc:DocNode) {
   let items=cache.get(doc);
   if(!items){
-    let figures=0,tables=0;
-    items=paperAssets(doc).map(({node,pos})=>{
+    const counts:Record<string,number>={};
+    items=[];
+    doc.descendants((node,pos)=>{
       const kind=node.type.name as AssetKind;
-      const {id,title,caption,alt}=node.attrs;
-      return {id,kind,pos,number:kind==='academicFigure'?++figures:++tables,
-        title:String(title||caption||alt||'Untitled')};
+      if(!['academicFigure','academicTable','academicAlgorithm','academicEquation','heading'].includes(kind))return !node.isTextblock;
+      const {id,title,caption,alt,latex}=node.attrs;
+      const number=counts[kind]=(counts[kind]||0)+1;
+      items!.push({id,kind,pos,number,title:String(node.textContent||title||caption||alt||latex||'Untitled')});
     });
     cache.set(doc,items);
   }
@@ -34,7 +36,8 @@ function Reference({node,editor,selected}:NodeViewProps) {
   const {templateId,isViewMode}=usePaperEditorContext();
   const {kind,targetId}=node.attrs;
   const number=useAssetNumber(editor,kind,targetId);
-  const label=assetLabel(kind,number,templateId);
+  const title=useEditorState({editor,selector:({editor})=>kind==='heading'?targets(editor.state.doc).find(t=>t.id===targetId)?.title:null});
+  const label=title?sectionLabel(title):assetLabel(kind,number,templateId);
   function jump(){
     const target=targets(editor.state.doc).find(t=>t.id===targetId&&t.kind===kind);
     if(!target)return;

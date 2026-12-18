@@ -4,6 +4,8 @@ import {createRoot} from 'react-dom/client';
 import type {Editor} from '@tiptap/core';
 import type {Node} from '@tiptap/pm/model';
 import {algorithmLines,type AlgorithmData} from '../../extensions/Algorithm';
+import {newAssetId} from '../../extensions/PaperAssets';
+import {AlgorithmPreview} from '../AlgorithmPreview';
 import {ListTree,X} from 'lucide-react';
 
 const sample={caption:'Find the maximum value',input:'A nonempty list A',output:'The largest element in A',
@@ -31,7 +33,7 @@ export function open(editor:Editor,target?:Node){
       if(editor.isDestroyed||!editor.isEditable||editor.state.doc!==doc||(target&&pos==null)){
         fail('The paper changed. Close this window and try again.');return;
       }
-      const attrs={caption:a.caption.trim(),input:a.input.trim(),output:a.output.trim(),steps:a.steps.trimEnd()};
+      const attrs={id:target?.attrs.id??newAssetId(),caption:a.caption.trim(),input:a.input.trim(),output:a.output.trim(),steps:a.steps.trimEnd()};
       if(target&&pos!=null){
         const tr=closeHistory(editor.state.tr);
         editor.view.dispatch(remove?tr.delete(pos,pos+target.nodeSize):tr.setNodeMarkup(pos,undefined,attrs));
@@ -57,13 +59,7 @@ export function open(editor:Editor,target?:Node){
         </div>
         <div className="bg-slate-50 p-6">
           <div className="mb-4 text-xs font-semibold tracking-widest text-slate-500">LIVE PREVIEW</div>
-          <div className="sd-algorithm">
-            <div className="sd-caption"><strong>Algorithm {number} </strong>{a.caption}</div>
-            {a.input&&<div><strong>Input: </strong>{a.input}</div>}
-            {a.output&&<div><strong>Output: </strong>{a.output}</div>}
-            {rows.map(({keyword,text,indent},i)=><div className="sd-step" key={i}><span>{i+1}</span>
-              <div style={{paddingLeft:Math.min(indent,24)+'ch'}}><strong>{keyword}</strong>{text.slice(keyword.length)}</div></div>)}
-          </div>
+          <AlgorithmPreview data={a} number={number} rows={rows}/>
           {error&&<p role="alert" className="text-red-700">{error}</p>}
         </div>
       </div>

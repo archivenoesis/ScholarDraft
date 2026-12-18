@@ -3,14 +3,14 @@ import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
 import { ArrowUpRight, Image, Link2, Search, Table2, X } from 'lucide-react';
 import { targets } from '../extensions/CrossReference';
-import { assetLabel } from '../utils/crossReferences';
+import { assetLabel,sectionLabel } from '../utils/crossReferences';
 import type { TemplateId } from '../types/paper';
 
 export function CrossReferencePicker({editor,template}:{editor:Editor;template:TemplateId}){
   const [open,setOpen]=useState(false);
   return <>
     <button type="button" aria-haspopup="dialog" aria-label="Cross-reference" onClick={()=>setOpen(true)}
-      data-tooltip="Refer to a figure or table"
+      data-tooltip="Link to a numbered item or section"
       className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-1 text-xs font-medium text-slate-800 hover:border-blue-900/50 hover:bg-blue-50">
       <Link2 size={14} className="text-blue-900"/><span className="action-label">Cross-reference</span>
     </button>
@@ -29,9 +29,11 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
     return ()=>el.close();
   },[]);
   const items=targets(editor.state.doc);
+  const groups={academicFigure:'Figures',academicTable:'Tables',academicEquation:'Equations',academicAlgorithm:'Algorithms',heading:'Sections'};
+  const label=(item:typeof items[number])=>item.kind==='heading'?sectionLabel(item.title):assetLabel(item.kind,item.number,template);
   const matches=items.filter(item=>{
-    const group=item.kind==='academicFigure'?'Figures':'Tables';
-    const text=[assetLabel(item.kind,item.number,template),group.slice(0,-1)+' '+item.number,item.kind==='academicFigure'?'Fig '+item.number:'',item.title].join(' ');
+    const group=groups[item.kind];
+    const text=[label(item),group.slice(0,-1)+' '+item.number,item.kind==='academicFigure'?'Fig '+item.number:'',item.title].join(' ');
     return (filter==='All'||filter===group)&&text.toLowerCase().includes(query.trim().toLowerCase());
   });
   const {from,to,$from}=editor.state.selection;
@@ -50,22 +52,22 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
     </div>
     <div className="px-5 pt-3">
       <label className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-slate-500 focus-within:border-blue-800">
-        <Search size={15}/><input type="search" aria-label="Search figures and tables" placeholder="Search by number or caption"
+        <Search size={15}/><input type="search" aria-label="Search reference targets" placeholder="Search by number or caption"
           className="w-full text-sm text-slate-900 outline-none" value={query} onChange={e=>setQuery(e.target.value)}
           onKeyDown={e=>{if(e.key==='Enter'&&matches.length)insert(matches[0]);}}/>
       </label>
-      <div className="my-3 flex gap-1">{['All','Figures','Tables'].map(group=>
+      <div className="my-3 flex flex-wrap gap-1">{['All',...Object.values(groups)].map(group=>
         <button key={group} type="button" onClick={()=>setFilter(group)} aria-pressed={filter===group}
           className="rounded-md px-3 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 aria-pressed:bg-blue-50 aria-pressed:text-blue-900">{group}</button>)}</div>
     </div>
     <div className="max-h-[45vh] overflow-auto border-y border-slate-100 p-2">
-      {!matches.length&&<p className="p-6 text-center text-sm text-slate-500">{items.length?'No matching figures or tables.':'Insert a figure, chart or table in the paper first.'}</p>}
+      {!matches.length&&<p className="p-6 text-center text-sm text-slate-500">{items.length?'No matching items.':'Insert a section or numbered item first.'}</p>}
       {matches.map(item=>{
         const Icon=item.kind==='academicFigure'?Image:Table2;
         return <button key={item.id} type="button" disabled={!valid||!item.id} onClick={()=>insert(item)}
           className="group flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm enabled:hover:bg-slate-50 disabled:opacity-50">
           <Icon size={17} className="shrink-0 text-slate-500"/>
-          <strong className="shrink-0 font-semibold text-blue-900">{assetLabel(item.kind,item.number,template)}</strong>
+          <strong className="max-w-[60%] truncate font-semibold text-blue-900">{label(item)}</strong>
           <span className="flex-1 truncate text-slate-600" title={item.title}>{item.title}</span>
           <ArrowUpRight size={15} className="shrink-0 text-slate-400 group-hover:text-blue-900"/>
         </button>;

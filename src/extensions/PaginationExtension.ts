@@ -18,6 +18,7 @@ export interface PaginationMetrics {
   marginTopPx: number;
   marginBottomPx: number;
   pageGapPx: number;
+  noteHeights?:number[];
   onPageCountChange?: (pages: number) => void;
   onRefPaginationChange?: (plan: Record<number, RefPaginationPlan>) => void;
 }
@@ -256,7 +257,8 @@ interface SpanStart {
 function planPagination(editor: Editor, metrics: PaginationMetrics, scale: number,
   balanced?: Map<HTMLElement, SpanStart>) {
   const twoColumns = metrics.templateId === 'ieee';
-  const pageHeight = metrics.pageHeightPx - metrics.marginTopPx - metrics.marginBottomPx;
+  const usableHeight = metrics.pageHeightPx - metrics.marginTopPx - metrics.marginBottomPx;
+  let pageHeight=usableHeight-(metrics.noteHeights?.[0]||0);
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
   const items = collectFlowItems(editor, twoColumns, scale);
   const breaks: Break[] = [];
@@ -273,6 +275,7 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
     if (nextPage) {
       pageGap = Math.max(0, stride - Math.max(leftBottom, y));
       pages++;
+      pageHeight=usableHeight-(metrics.noteHeights?.[pages-1]||0);
       columnTop = leftBottom = y = 0;
       right = false;
     } else {
@@ -317,6 +320,7 @@ function planPagination(editor: Editor, metrics: PaginationMetrics, scale: numbe
   }
 
   items.forEach((item, index) => {
+    if(index && items[index-1].element.hasAttribute('data-manual-break'))advance(item,true);
     // Chromium balances the last run of columns before a full-width block,
     // even with column-fill:auto. In the linear measurement that same run
     // can be almost twice as tall. Use the actual break on the second pass.
@@ -485,6 +489,9 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
     return caret.bottom > canvas.top && caret.top < canvas.bottom;
   };
   const followCaret = visible();
+  const notes=Array.from(prose.querySelectorAll<HTMLElement>('[data-paper-note]'));
+  notes.forEach((el,i)=>{if(el.textContent!==String(i+1))el.textContent=String(i+1)});
+  sheet.querySelectorAll('.paper-notes').forEach(el=>el.remove());
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
   // Reuse verified offsets so resize observers don't toggle the same breaks
   // back and forth. Check them against live boxes even if the lengths match.
@@ -511,6 +518,38 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
     }
     storage.balanced = balanced;
     if (changed) result = applyPagination(editor, metrics, storage, scale, balanced);
+  }
+  if(notes.length){
+    const heights:number[]=[];
+    for(let pass=0;pass<4;pass++){
+      sheet.querySelectorAll('.paper-notes').forEach(el=>el.remove());
+      const groups=new Map<number,string[]>();
+      const top=sheet.getBoundingClientRect().top;
+      for(const el of notes){
+        const page=Math.max(0,Math.floor((el.getBoundingClientRect().top-top)/scale/stride));
+        const lines=groups.get(page)||[];
+        lines.push(el.textContent+'. '+el.title);
+        groups.set(page,lines);
+      }
+      let reflow=false;
+      for(const [page,lines] of groups){
+        const box=document.createElement('aside');
+        box.className='paper-notes';
+        box.textContent=lines.join('\n');
+        box.style.left=box.style.right=getComputedStyle(sheet).paddingLeft;
+        sheet.append(box);
+        const height=box.offsetHeight;
+        const printable=metrics.pageHeightPx-metrics.marginTopPx-metrics.marginBottomPx;
+        box.style.setProperty('--print-note-top',((page+1)*printable-height-5)+'px');
+        box.style.top=page*stride+metrics.pageHeightPx-metrics.marginBottomPx-height+'px';
+        if(height+10>(heights[page]||0)){
+          heights[page]=Math.min(height+10,metrics.pageHeightPx/2);
+          reflow=true;
+        }
+      }
+      if(!reflow||pass===3)break;
+      result=applyPagination(editor,{...metrics,noteHeights:heights},storage,scale,storage.balanced);
+    }
   }
   // Natural single-column heights are not comparable to the painted fragments
   // of a paragraph split by a page, a list or a balanced column set.

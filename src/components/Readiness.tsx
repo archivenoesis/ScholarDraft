@@ -91,6 +91,11 @@ export function Readiness({editor,paper,project,stats,close,references}:Props){
       if(!used.has(key)&&!mentions.has(kind+number))
         mention('Check whether '+label+' is mentioned in the text',{pos});
     }
+    doc.descendants(node=>{
+      if(['academicEquation','academicAlgorithm','heading'].includes(node.type.name)&&node.attrs.id)
+        keys.add(node.type.name+':'+node.attrs.id);
+      return !node.isTextblock;
+    });
     for(const call of calls)if(!keys.has(call.key))links('Broken cross-reference',{pos:call.pos});
     const seen=new Set<string>();
     for(const {text,pos} of texts){

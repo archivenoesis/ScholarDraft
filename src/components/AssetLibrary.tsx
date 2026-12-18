@@ -1,3 +1,5 @@
+import {AlgorithmPreview} from './AlgorithmPreview';
+import type {AlgorithmData} from '../extensions/Algorithm';
 import katex from 'katex';
 import { buildBodyGridMap, getHeaderColCount } from '../utils/tableHelpers';
 import React, { useEffect, useRef, useState } from 'react';
@@ -11,7 +13,7 @@ import type { TableHeaderCell } from '../types/paper';
 export function AssetLibrary({editor}:{editor:Editor}) {
   const [open,setOpen]=useState(false);
   return <>
-    <button type="button" aria-label="Tables, figures &amp; equations" data-tooltip="Tables, figures &amp; equations" onMouseDown={e=>e.preventDefault()} onClick={()=>setOpen(true)}
+    <button type="button" aria-label="Library" data-tooltip="Project library" onMouseDown={e=>e.preventDefault()} onClick={()=>setOpen(true)}
       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white border border-slate-200 hover:border-blue-900/50 text-xs font-medium whitespace-nowrap">
       <Library size={14}/><span className="action-label">Library</span>
     </button>
@@ -19,7 +21,7 @@ export function AssetLibrary({editor}:{editor:Editor}) {
   </>;
 }
 
-const categories=['Tables','Figures','Charts','Equations'] as const;
+const categories=['Tables','Figures','Charts','Equations','Algorithms'] as const;
 type Category=typeof categories[number];
 const filterKey='scholardraft.library.hidden';
 function readHidden():Category[]{
@@ -50,14 +52,14 @@ function LibraryDialog({editor,close}:{editor:Editor;close:()=>void}){
   ];
   const visible=items.filter(({block})=>{
     const category=block.type==='academicTable'?'Tables':block.type==='academicFigure'
-      ? block.attrs?.chart?'Charts':'Figures' : 'Equations';
+      ? block.attrs?.chart?'Charts':'Figures' : block.type==='academicAlgorithm'?'Algorithms':'Equations';
     return !hidden.includes(category);
   });
   const action='rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-100';
-  return <dialog ref={ref} onCancel={close} onKeyDown={e=>e.stopPropagation()} aria-label="Tables, figures and equations"
+  return <dialog ref={ref} onCancel={close} onKeyDown={e=>e.stopPropagation()} aria-label="Project library"
     className="m-auto w-[min(740px,94vw)] max-h-[86vh] rounded-xl shadow-xl backdrop:bg-slate-950/40 text-slate-800 overflow-auto">
     <div className="flex items-start justify-between p-5 border-b">
-      <div><h2 className="font-semibold text-lg">Tables, figures &amp; equations ({visible.length} of {items.length})</h2>
+      <div><h2 className="font-semibold text-lg">Project library ({visible.length} of {items.length})</h2>
         <p className="text-xs text-slate-600 mt-1">Removing an item from the paper keeps it here. Save the project to keep stored items in the file.</p>
       </div>
       <button aria-label="Close library" onClick={close}><X size={18}/></button>
@@ -71,20 +73,23 @@ function LibraryDialog({editor,close}:{editor:Editor;close:()=>void}){
       </button>)}
     </div>
     <div className="max-h-[52vh] overflow-auto bg-slate-50 p-4 space-y-4">
-      {!items.length&&<p className="text-sm p-4">Insert a table, chart, figure or equation to see it here.</p>}
+      {!items.length&&<p className="text-sm p-4">Insert a table, chart, figure, equation or algorithm to see it here.</p>}
       {!!items.length&&!visible.length&&<p className="text-sm p-4">No items match. Turn on a category above to see its items.</p>}
       {visible.map(({block,pos},i)=>{
         const attrs=block.attrs!;
         const table=block.type==='academicTable';
         const grid=table?buildBodyGridMap(attrs.rows?.length??0,getHeaderColCount(attrs.headerRows??[],attrs.rows??[]),attrs.bodyMerges):null;
         const equation=block.type==='academicEquation';
-        const name=equation?'Equation':table?'Table':attrs.chart?'Chart':'Figure';
-        return <article key={i} className="rounded-lg border bg-white p-4 space-y-3">
+        const algorithm=block.type==='academicAlgorithm';
+        const name=algorithm?'Algorithm':equation?'Equation':table?'Table':attrs.chart?'Chart':'Figure';
+        return <article key={attrs.id??i} className="rounded-lg border bg-white p-4 space-y-3">
           <div className="flex justify-between gap-3 items-center text-sm">
             <strong className="break-words min-w-0">{name} · {String(attrs.latex||attrs.title||attrs.caption||attrs.alt||'Untitled')}</strong>
             <span className="text-xs shrink-0 text-slate-500">{pos<0?'Stored only':'In paper'}</span>
           </div>
-          {equation?<div className="text-center overflow-auto p-2" dangerouslySetInnerHTML={{__html:
+          {algorithm?<div className="max-h-72 overflow-auto text-sm">
+            <AlgorithmPreview data={attrs as AlgorithmData}/>
+          </div>:equation?<div className="text-center overflow-auto p-2" dangerouslySetInnerHTML={{__html:
             katex.renderToString(String(attrs.latex??''),{displayMode:true,throwOnError:false,trust:false})
           }}/>:table?<div className="max-h-72 overflow-auto"><table className="text-xs w-full text-left">
             <thead>{attrs.headerRows?.map((row:TableHeaderCell[],r:number)=><tr key={r}>{row.map((cell,c)=>

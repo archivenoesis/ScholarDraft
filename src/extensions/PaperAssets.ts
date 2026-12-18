@@ -3,14 +3,14 @@ import type { Node } from '@tiptap/pm/model';
 import { ReplaceStep } from '@tiptap/pm/transform';
 import { Plugin, type Transaction } from '@tiptap/pm/state';
 
-const newId = () => crypto.randomUUID?.() ?? 'asset-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+export const newAssetId = () => crypto.randomUUID?.() ?? 'asset-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 
-const assetTypes = new Set(['academicTable','academicFigure','academicEquation']);
+const assetTypes = new Set(['academicTable','academicFigure','academicEquation','academicAlgorithm']);
 
-export function paperAssets(doc: Node, includeEquations = false) {
+export function paperAssets(doc: Node, includeAll = false) {
   const items: {node:Node; pos:number}[] = [];
   doc.descendants((node,pos)=>{
-    if (includeEquations ? assetTypes.has(node.type.name) :
+    if (includeAll ? assetTypes.has(node.type.name) :
       node.type.name === 'academicTable' || node.type.name === 'academicFigure') items.push({node,pos});
     return !node.isTextblock;
   });
@@ -42,7 +42,7 @@ export const PaperAssets = Extension.create({
     view.dispatch(state.tr.setMeta('initializeAssets',true));
   },
   addGlobalAttributes(){
-    return [{types:['academicEquation'],attributes:{id:{default:null,rendered:false}}},
+    return [{types:['academicEquation','academicAlgorithm'],attributes:{id:{default:null,rendered:false}}},
       {types:['doc'],attributes:{storedAssets:{default:null,rendered:false}}}];
   },
   addProseMirrorPlugins(){
@@ -55,16 +55,23 @@ export const PaperAssets = Extension.create({
         for(const {node,pos} of live){
           let id=node.attrs.id;
           if(!id||ids.has(id)){
-            id=newId();
+            id=newAssetId();
             tr.setNodeMarkup(pos,undefined,{...node.attrs,id});
           }
           ids.add(id);
         }
         const stored=storedAssets(after.doc);
-        const next=stored.filter(item=>!ids.has(item.attrs!.id));
+        // Redo may already have restored the detached block in the document attributes.
+        const next=stored.filter(item=>{
+          const id=item.attrs!.id;
+          if(!id)return true;
+          if(ids.has(id))return false;
+          ids.add(id);
+          return true;
+        });
         for(const {node} of paperAssets(before.doc,true)){
           if(ids.has(node.attrs.id) || (!node.attrs.id && live.some(item=>item.node===node)))continue;
-          next.push({...node.toJSON(),attrs:{...node.attrs,id:node.attrs.id||newId()}});
+          next.push({...node.toJSON(),attrs:{...node.attrs,id:node.attrs.id||newAssetId()}});
         }
         if(next.length!==stored.length||next.some((item,i)=>item!==stored[i])){
           tr.setDocAttribute('storedAssets',next.length?next:null);

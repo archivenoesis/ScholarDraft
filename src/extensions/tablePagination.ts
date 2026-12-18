@@ -34,7 +34,7 @@ export function measureTable(block: HTMLElement, scale: number) {
   return {
     root, groups,
     start: (first.top - outer.top) / scale,
-    repeat: (first.top - parts[0].getBoundingClientRect().top) / scale,
+    repeat: 16 + (first.top - parts[0].getBoundingClientRect().top) / scale,
     end: (outer.bottom - last.bottom) / scale,
     breaks: [] as TableBreak[],
   };

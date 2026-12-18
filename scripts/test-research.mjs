@@ -56,6 +56,8 @@ test('section extraction respects hidden fields, subsections, ranges and non-pro
   assert.deepEqual(sectionsOf(schema.nodeFromJSON(documentOf(h('Abstract'),p('test'),p('References'),p('hidden'))),
     'blank').map(x => x.text), ['test']);
   assert.equal(sectionsOf(schema.nodeFromJSON(documentOf(p('opening'))), 'apa')[0].kind,'introduction');
+  const inline=sectionsOf(schema.nodeFromJSON(documentOf(p('Abstract—Single abstract. Keywords: skipped'),h('Introduction'),p('Body.'))),'blank');
+  assert.deepEqual(inline.map(s=>[s.kind,s.text]),[['abstract','Single abstract.'],['introduction','Body.']]);
   const item=(...content)=>({type:'listItem',content});
   const short='We took samples of the water in a nearby river. '.repeat(4).trim();
   const listed=schema.nodeFromJSON(documentOf(h('I. Introduction'),p('Opening.'),h('A. Contributions',3),
@@ -131,6 +133,12 @@ test('AI Check is optional and local on all five templates', async t => {
     const before = await json();
     const last = requests.length;
     await page.context().setOffline(true);
+    await button('Check abstract').click();
+    await panel.getByText('Section results').waitFor();
+    assert.equal(await panel.getByRole('button', { name: /^Jump to / }).count(), 1, template);
+    await button('Jump to Abstract').waitFor();
+    assert.equal(await panel.getByText('Skipped', {exact:true}).count(), 0, template);
+
     await button('Check paper').click();
     await panel.getByText('Paper results').waitFor();
     assert.equal(await panel.getByRole('button', { name: /^Jump to / }).count(), 3, template);

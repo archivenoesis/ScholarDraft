@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import logo from '../scholardraft.svg';
 import {
-  Printer, FilePenLine, LayoutTemplate,
+  Printer, FileText, FilePenLine, LayoutTemplate,
   FileDown,
   FileCode2,
   ChevronDown,
@@ -58,6 +58,7 @@ interface TopBarProps {
   onExportMarkdown: () => void;
   onToggleSidebar: () => void;
   onOpenDownloadsOverview: () => void;
+  onImportPdf: () => void;
   onOpenLatexImport: () => void;
   onCheckForUpdates?: () => void;
   desktopVersion?: string | null;
@@ -90,6 +91,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onExportMarkdown,
   onToggleSidebar,
   onOpenDownloadsOverview,
+  onImportPdf,
   onOpenLatexImport,
   onCheckForUpdates,
   desktopVersion,
@@ -135,6 +137,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const actions = [
     { label: 'New Project', Icon: FilePlus2, run: onNewProject },
     { label: 'Open File…', Icon: FolderOpen, run: onOpenFile, shortcut: getShortcutLabel('openPapers') },
+    { label: 'Import PDF', Icon: FileText, run: onImportPdf },
     { label: 'Recent Projects', Icon: Files, run: onOpenLocalPapers },
     { label: 'Save', Icon: Save, run: onSaveToComputer, shortcut: getShortcutLabel('saveLocal'), divider: true },
     { label: 'Save As…', Icon: SaveAll, run: onSaveAs, shortcut: getShortcutLabel('saveProjectFile') },

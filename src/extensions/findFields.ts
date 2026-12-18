@@ -40,10 +40,10 @@ function fieldRanges(field:HTMLElement, mirrors:HTMLElement[]){
 
 export function showFieldMatches(editor:Editor,hits:Hit[],active:number,scroll:boolean){
   if(!CSS.highlights || typeof Highlight==='undefined'){
-    const {pos,field}=hits[active];
+    const {pos,field,display}=hits[active];
     const root=editor.view.nodeDOM(pos);
     const target=field && root instanceof HTMLElement
-      ? root.querySelector('[data-find-field="'+field.join('.')+'"]')
+      ? root.querySelector('[data-find-field="'+(display?.key??field.join('.'))+'"]')
       : editor.view.dom.querySelector('.find-current');
     if(scroll)target?.scrollIntoView({block:'center',inline:'nearest'});
     return ()=>{};
@@ -56,7 +56,7 @@ export function showFieldMatches(editor:Editor,hits:Hit[],active:number,scroll:b
   const fields=new Map<string,HTMLElement>();
   let lastField:HTMLElement|undefined;
   let locate:ReturnType<typeof fieldRanges>|undefined;
-  hits.forEach(({pos,field,from,to},index)=>{
+  hits.forEach(({pos,field,from,to,display},index)=>{
     if(!field)return;
     if(pos!==lastPos){
       lastPos=pos;
@@ -68,13 +68,14 @@ export function showFieldMatches(editor:Editor,hits:Hit[],active:number,scroll:b
         }
       }
     }
-    const target=fields.get(field.join('.'));
+    const target=fields.get(display?.key??field.join('.'));
     if(!target)return;
     if(target!==lastField){
       lastField=target;
       locate=fieldRanges(target,mirrors);
     }
-    const range=locate?.(from,to);
+    const offset=display?.offset??0;
+    const range=locate?.(from-offset,to-offset);
     if(!range)return;
     if(index===active){
       current.add(range);

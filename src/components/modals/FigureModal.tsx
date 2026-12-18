@@ -55,6 +55,36 @@ export const FigureModal: React.FC<FigureModalProps> = ({
 
   if (!isOpen) return null;
 
+
+  async function importPanels(files:FileList|null){
+    if(!files?.length)return;
+    if(files.length===1)return handleFile(files[0]);
+    if(files.length>12)return setError('Select up to 12 panels.');
+    const urls=Array.from(files,file=>URL.createObjectURL(file));
+    try{
+      const images=await Promise.all(urls.map(async url=>{
+        const img=new Image();img.src=url;await img.decode();return img;
+      }));
+      const canvas=document.createElement('canvas');
+      const cols=images.length===3||images.length>4?3:2;
+      canvas.width=2400;
+      const w=canvas.width/cols,h=Math.round(w*.75);
+      canvas.height=Math.ceil(images.length/cols)*(h+80);
+      const ctx=canvas.getContext('2d')!;
+      ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle='#111';ctx.font='56px "Times New Roman"';ctx.textAlign='center';
+      images.forEach((img,i)=>{
+        const x=(i%cols+.5)*w,y=Math.floor(i/cols)*(h+80);
+        const ratio=Math.min((w-32)/img.naturalWidth,h/img.naturalHeight);
+        const width=ratio*img.naturalWidth,height=ratio*img.naturalHeight;
+        ctx.drawImage(img,x-width/2,y+(h-height)/2,width,height);
+        ctx.fillText('('+String.fromCharCode(97+i)+')',x,y+h+55);
+      });
+      setSrc(canvas.toDataURL());setError('');
+      setAlt(Array.from(files,(file,i)=>'('+String.fromCharCode(97+i)+') '+file.name).join(', '));
+    }catch{setError('Could not read the selected panels. Check the images and try again.')}
+    finally{urls.forEach(url=>URL.revokeObjectURL(url))}
+  }
   const handleFile = (file: File) => {
     const valid = ['image/png', 'image/jpeg', 'image/svg+xml', 'image/webp'];
     if (!valid.includes(file.type)) {
@@ -109,7 +139,7 @@ export const FigureModal: React.FC<FigureModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {/* Upload / Drop Zone */}
+          <p className="text-xs text-slate-600">Select multiple images together to combine labeled panels (a), (b), … under one caption. Panels are saved as one image.</p>
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -119,8 +149,7 @@ export const FigureModal: React.FC<FigureModalProps> = ({
             onDrop={(e) => {
               e.preventDefault();
               setIsDragging(false);
-              const file = e.dataTransfer.files?.[0];
-              if (file) handleFile(file);
+              void importPanels(e.dataTransfer.files);
             }}
             onClick={() => fileInputRef.current?.click()}
             className={`border-2 border-dashed rounded-md p-4 text-center cursor-pointer transition-colors ${
@@ -131,11 +160,10 @@ export const FigureModal: React.FC<FigureModalProps> = ({
           >
             <input
               ref={fileInputRef}
-              type="file"
+              type="file" multiple
               accept="image/png,image/jpeg,image/svg+xml,image/webp"
               onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) handleFile(file);
+                void importPanels(e.target.files);
                 e.target.value = '';
               }}
               className="hidden"

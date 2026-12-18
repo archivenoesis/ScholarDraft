@@ -1,8 +1,9 @@
+import { tableSeparators } from './tableSeparators';
 import {algorithmLines} from '../extensions/Algorithm';
 import { bulletStyles } from '../extensions/ListNumbering';
 import { assetLabel, exportContent } from './crossReferences';
 import {
-  AlignmentType,
+  FootnoteReferenceRun, PageBreak, AlignmentType,
   BorderStyle,
   Document,
   HeadingLevel,
@@ -129,7 +130,9 @@ function convertInlineNodesToRuns(
   const runs: TextRun[] = [];
   for (const child of nodes) {
     const type = String(child.type || '');
-    if (type === 'text') {
+    if(type==='paperNote'){
+      runs.push(new FootnoteReferenceRun(Number((child.attrs as any).number)));
+    }else if (type === 'text') {
       const text = String(child.text || '');
       const marks = Array.isArray(child.marks)
         ? (child.marks as Array<Record<string, unknown>>)
@@ -541,6 +544,8 @@ export async function buildDocxBlob(
           })
         );
       }
+    } else if(type==='manualBreak'){
+      bodyChildren.push(new Paragraph({children:[new PageBreak()]}));
     } else if (type === 'heading') {
       const level = Number(attrs.level || 2);
       const childrenNodes = Array.isArray(node.content)
@@ -551,7 +556,7 @@ export async function buildDocxBlob(
           ? HeadingLevel.HEADING_1
           : level === 2
             ? HeadingLevel.HEADING_2
-            : HeadingLevel.HEADING_3;
+            : level===4 ? HeadingLevel.HEADING_4 : HeadingLevel.HEADING_3;
       const defaultHeadingAlign =
         (isIEEE || isAPA) && level <= 2
           ? AlignmentType.CENTER
@@ -563,6 +568,7 @@ export async function buildDocxBlob(
           alignment: resolveDocxAlignment(attrs.textAlign, defaultHeadingAlign),
           spacing: { before: level === 1 ? 80 : 200, after: 80 },
           children: childrenNodes.map(child => {
+            if(child.type==='paperNote')return new FootnoteReferenceRun(Number((child.attrs as any).number));
             const text = String(child.text || (child.attrs as Record<string, unknown>)?.latex || '');
             return new TextRun({
               text: isIEEE && level <= 2 ? text.toUpperCase() : text,
@@ -878,6 +884,8 @@ export async function buildDocxBlob(
       // section's text area (a single Word column in the IEEE body).
       const gridWidth = (isIEEE ? (11906 - 2 * 936 - 360) / 2 : 11906 - 2 * 1440) * percent / 100;
       const columns = columnWidths(tbl.columnWidths, colCount).map(w => Math.round(gridWidth * w / 100));
+      const separatorRule = (pt: number) => ({ ...ruleBorder, size: Math.round(pt * 8) });
+      const lines=tableSeparators(tbl.separators,tbl.headerRows?.length??0,bodyRows.length,colCount);
       const headerGrid=buildHeaderGrid(tbl.headerRows??[],colCount).placements;
       const pictures=new Map<string,Paragraph>();
       for(const item of tbl.cellImages??[]){
@@ -951,6 +959,8 @@ export async function buildDocxBlob(
                         : horizBorder,
                     left: visual.borders === 'all' ? gridBorder : noneBorder,
                     right: visual.borders === 'all' ? gridBorder : noneBorder,
+                    ...lines.edges(separatorRule, rIdx - tbl.headerRows.length,
+                      headerGrid[rIdx][cellIndex]?.gridCol ?? cellIndex, cell.rowSpan, cell.colSpan),
                   },
                   children: [
                     ...picture('header',rIdx,headerGrid[rIdx][cellIndex]?.gridCol??cellIndex,cell.rowSpan,cell.colSpan),
@@ -1030,6 +1040,7 @@ export async function buildDocxBlob(
                       : noneBorder,
                 left: visual.borders === 'all' ? gridBorder : noneBorder,
                 right: visual.borders === 'all' ? gridBorder : noneBorder,
+                ...lines.edges(separatorRule, rIdx, cIdx, anchor?.rowSpan, anchor?.colSpan),
               },
               children: [
                 ...picture('body',rIdx,cIdx,anchor?.rowSpan,anchor?.colSpan),
@@ -1151,7 +1162,14 @@ export async function buildDocxBlob(
         },
       ];
 
+  const footnotes:Record<string,{children:Paragraph[]}>={};
+  function collectNotes(node:import('@tiptap/core').JSONContent){
+    if(node.type==='paperNote')footnotes[node.attrs!.number]={children:[new Paragraph(String(node.attrs!.note))]};
+    node.content?.forEach(collectNotes);
+  }
+  content.forEach(collectNotes);
   const doc = new Document({
+    footnotes,
     sections,
   });
 
@@ -1228,7 +1246,7 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
     ? exportContent(editorJson.content, templateId)
     : [];
 
-  const lines: string[] = [];
+  const lines: string[] = [], notes:string[]=[];
   let figNum = 0;
   let tblNum = 0;
   let algoNum = 0;
@@ -1238,6 +1256,11 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
     return nodes
       .map((n) => {
         const type = String(n.type || '');
+        if(type==='paperNote'){
+          const {number,note}=n.attrs as any;
+          notes.push('[^'+number+']: '+String(note).replaceAll('\n','\n    '));
+          return '[^'+number+']';
+        }
         if (type === 'text') {
           let txt = String(n.text || '');
           const marks = Array.isArray(n.marks)
@@ -1309,6 +1332,8 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
       if (data.keywords) {
         lines.push(`**Keywords—** *${data.keywords}*`, '');
       }
+    } else if(type==='manualBreak'){
+      lines.push('<div style="break-after:page"></div>','');
     } else if (type === 'heading') {
       const level = Number(attrs.level || 2);
       const nodes = (node.content || []) as Array<Record<string, unknown>>;
@@ -1407,6 +1432,7 @@ export function exportToMarkdown(docState: PaperDocumentState): void {
     }
   }
 
+  lines.push(...notes);
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
   const baseName = sanitizeFilenameForDownload(formatAcademicFilename(filenameMeta));
   triggerDownload(blob, `${baseName}.md`);

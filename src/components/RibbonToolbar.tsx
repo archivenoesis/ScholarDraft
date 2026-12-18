@@ -42,7 +42,6 @@ interface RibbonToolbarProps {
   onInsertChart: () => void;
   onInsertTable: () => void;
   onInsertEquation: () => void;
-  onOpenLatexImport: () => void;
   onInsertCitation: () => void;
 }
 
@@ -57,7 +56,6 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   onInsertChart,
   onInsertTable,
   onInsertEquation,
-  onOpenLatexImport,
   onInsertCitation,
 }) => {
   const textStyle = useEditorState({
@@ -301,7 +299,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
 
       <ToolRow label="insert tools">
         <span className="ribbon-divider" aria-hidden="true" />
-        <PaperPartsMenu editor={editor} removed={removedParts} />
+        <PaperPartsMenu editor={editor} removed={removedParts} templateId={templateId} />
         <div className="inline-flex rounded border border-slate-200 bg-white overflow-hidden">
           <button
             type="button"
@@ -332,7 +330,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
 
         <span className="ribbon-divider" aria-hidden="true" />
         <InsertTools editor={editor} table={onInsertTable} figure={onInsertFigure} chart={onInsertChart}
-          equation={onInsertEquation} latex={onOpenLatexImport}/>
+          equation={onInsertEquation}/>
         <span className="ribbon-divider" aria-hidden="true" />
         <CrossReferencePicker editor={editor} template={templateId} />
         <button aria-label="Insert Citation"

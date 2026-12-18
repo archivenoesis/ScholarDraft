@@ -19,6 +19,9 @@ export type ShortcutId =
   | 'orderedList'
   | 'insertSection'
   | 'insertSubsection'
+  | 'insertAppendix'
+  | 'insertFootnote'
+  | 'insertPageBreak'
   | 'insertChart'
   | 'insertAlgorithm'
   | 'insertFigure'
@@ -152,6 +155,27 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
     win: 'Ctrl+Alt+3',
     macCombo: { code: ['Digit3', 'Numpad3'], meta: true, alt: true },
     winCombo: { code: ['Digit3', 'Numpad3'], ctrl: true, alt: true },
+  },
+  insertAppendix: {
+    id: 'insertAppendix',
+    mac: '⌥⇧P',
+    win: 'Alt+Shift+P',
+    macCombo: { code: 'KeyP', alt: true, shift: true },
+    winCombo: { code: 'KeyP', alt: true, shift: true },
+  },
+  insertFootnote: {
+    id: 'insertFootnote',
+    mac: '⌘⌥N',
+    win: 'Ctrl+Alt+F',
+    macCombo: { code: 'KeyN', meta: true, alt: true },
+    winCombo: { code: 'KeyF', ctrl: true, alt: true },
+  },
+  insertPageBreak: {
+    id: 'insertPageBreak',
+    mac: '⌘↵',
+    win: 'Ctrl+Enter',
+    macCombo: { code: 'Enter', meta: true },
+    winCombo: { code: 'Enter', ctrl: true },
   },
   insertChart: {
     id: 'insertChart',

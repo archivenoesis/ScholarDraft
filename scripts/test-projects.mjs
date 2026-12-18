@@ -253,5 +253,32 @@ test('Save keeps the original file after reopening and section numbers follow do
     el.editor.commands.deleteRange({ from, to: from + doc.child(1).nodeSize });
   });
   assert.deepEqual(await headings(), ['1. First', '2. Last', '2.1 Results']);
+
+  await button('Insert').click();
+  assert.deepEqual(await page.locator('.insert-pop button').evaluateAll(items => items.map(b => b.ariaLabel)),
+    ['Insert Table', 'Import Figure', 'Insert Chart', 'Equation', 'Insert Algorithm']);
+  await page.keyboard.press('Escape');
+  const part = async name => {
+    await button('Paper Parts').click();
+    await button(name).click();
+  };
+  await editor.evaluate(el => {
+    el.editor.commands.setContent('<p>First line</p>');
+    el.editor.commands.setTextSelection({ from: 1, to: 6 });
+  });
+  await part('Footnote');
+  await page.getByLabel('Footnote text').fill('Source note');
+  await page.getByRole('dialog').getByRole('button', { name: 'Insert' }).click();
+  await page.locator('.paper-notes').waitFor();
+  await editor.evaluate(el => el.editor.commands.setTextSelection(7));
+  await part('Page break');
+  await page.locator('[data-page-card]').nth(1).waitFor();
+  assert.deepEqual(await editor.evaluate(el => el.editor.state.doc.content.content.map(n => n.textContent)),
+    ['First', '', ' line']);
+  await part('Insert Appendix');
+  await page.keyboard.type('Data');
+  await page.keyboard.press('Alt+Shift+p');
+  await page.keyboard.type('Methods');
+  assert.deepEqual(await headings(), ['Appendix A. Data', 'Appendix B. Methods']);
   assert.deepEqual(errors, []);
 });

@@ -30,6 +30,8 @@ export interface Hit {
   from: number;
   to: number;
   field?: string[];
+  // Rendered pseudocode excludes indentation and blank lines. Keep original offsets for replacement.
+  display?: {key:string; offset:number};
 }
 
 export function findMatches(doc: Node, template: TemplateId, query: string, matchCase: boolean, whole: boolean) {
@@ -39,10 +41,10 @@ export function findMatches(doc: Node, template: TemplateId, query: string, matc
   const word = '[\\p{L}\\p{M}\\p{N}_]';
   const pattern = new RegExp(whole ? '(?<!' + word + ')' + escaped + '(?!' + word + ')' : escaped, matchCase ? 'gu' : 'giu');
   doc.descendants((node, pos) => {
-    const scan = (text: string, offset: number, field?: string[]) => {
+    const scan = (text: string, offset: number, field?: string[], display?: Hit['display']) => {
       for (const m of text.matchAll(pattern)) {
         const from = offset + m.index;
-        hits.push({ pos, from, to: from + m[0].length, field });
+        hits.push({ pos, from, to: from + m[0].length, field, display });
       }
     };
     if (node.isTextblock) {
@@ -72,6 +74,17 @@ export function findMatches(doc: Node, template: TemplateId, query: string, matc
         } else field('data', 'abstract');
         field('data', 'keywords');
         break;
+      case 'academicAlgorithm': {
+        for(const key of ['caption','input','output'])field(key);
+        let index=0;
+        for(const line of node.attrs.steps.matchAll(/[^\n]+/g)){
+          const text=line[0].trim();
+          if(!text)continue;
+          const offset=line.index+line[0].indexOf(text);
+          scan(text,offset,['steps'],{key:'steps.'+index++,offset});
+        }
+        break;
+      }
       case 'academicFigure': field('caption'); break;
       case 'academicTable': {
         const headerRows:TableHeaderCell[][]=Array.isArray(node.attrs.headerRows)?node.attrs.headerRows:[];

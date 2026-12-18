@@ -1,3 +1,5 @@
+import { TableLinePicker } from '../components/TableLinePicker';
+import { tableSeparators } from '../utils/tableSeparators';
 import { BlockTools } from '../components/BlockTools';
 import { insertTableLine } from '../utils/tableInsert';
 import type { CellAlignment, CellAlignments, TableImage } from '../types/paper';
@@ -258,6 +260,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     return { section: 'body', ...exp };
   }, [cellRange, headerRows, leafColCount, rows.length, bodyMerges]);
 
+  const lines = useMemo(() => tableSeparators(node.attrs.separators, headerRows.length, rows.length, leafColCount),
+    [node.attrs.separators, headerRows.length, rows.length, leafColCount]);
+
   const isMultiCellSelected = useMemo(() => {
     if (!normalizedSelection) return false;
     const area =
@@ -380,7 +385,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     }
   };
   const insertLine=(axis:'row'|'col',at:number)=>{
-    updateAttributes(insertTableLine(axis,at,rows,headerRows,widths,bodyMerges,cellImages,stylePreset==='gap-matrix'?'✗':'',alignments));
+    updateAttributes({ ...insertTableLine(axis,at,rows,headerRows,widths,bodyMerges,cellImages,stylePreset==='gap-matrix'?'✗':'',alignments),
+      separators: lines.active ? lines.insert(axis, at) : null });
     const col=axis==='col'?at:cellRange?.startCol??0;
     const row=axis==='row'?at:cellRange?.startRow??0;
     requestAnimationFrame(()=>focusCell(axis==='col'&&cellRange?.section==='header'?'header':'body',row,col));
@@ -409,7 +415,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       nextRows.length,
       leafColCount
     );
-    updateAttributes({ rows: nextRows, bodyMerges: nextMerges,cellAlignments:trimAlignments(nextRows.length,leafColCount),cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
+    updateAttributes({ rows: nextRows, bodyMerges: nextMerges,
+      separators: tableSeparators(lines.values, headerRows.length, nextRows.length, leafColCount).values,
+      cellAlignments:trimAlignments(nextRows.length,leafColCount),cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
     setCellRange(null);
   };
 
@@ -418,6 +426,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     const nextRows = rows.map((row) => row.slice(0, -1));
     const nextCols = leafColCount - 1;
     const columnAttrs={
+      separators:tableSeparators(lines.values,headerRows.length,rows.length,nextCols).values,
       columnWidths:columnWidths(widths,nextCols),
       cellImages:cellImages.filter(i=>i.col<nextCols),
       cellAlignments:trimAlignments(rows.length,nextCols),
@@ -556,7 +565,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
           headerRows[0][i]?.text ||
           `Column ${i + 1}`,
       }));
-      updateAttributes({ headerRows: [flatCols] });
+      updateAttributes({ headerRows: [flatCols], separators:tableSeparators(lines.values,1,rows.length,leafColCount).values });
       return;
     }
 
@@ -897,6 +906,8 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                 <option value="left">Column left</option>
                 <option value="right">Column right</option>
               </select>
+              <TableLinePicker lines={lines} range={normalizedSelection ?? cellRange} headers={headerRows.length}
+                apply={separators=>updateAttributes({separators})}/>
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
@@ -1137,6 +1148,9 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
           className={`relative mx-auto ${print?'print-only':parts.length>1?'no-print':''} ${
             start && pageGap==null?'pagination-col-break':''
           }`}>
+          {!!start && <div className="text-center text-[8pt] italic" style={{height:16,lineHeight:'16px'}}>
+            Table {templateId==='ieee'?toRoman(tableNumber):tableNumber} (continued)
+          </div>}
           <table
             className={`academic-grid w-full border-collapse text-[8pt] leading-snug text-slate-900 ${tableBorderClass}`}
             style={{
@@ -1195,6 +1209,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                             rowSpan={p.rowSpan}
                             data-cell-selected={isSelectedCell || undefined}
                             data-cell-section="header"
+                            style={lines.css(p.gridRow-headerRows.length,p.gridCol,p.rowSpan,p.colSpan)}
                             data-cell-row={p.gridRow}
                             data-cell-col={p.gridCol}
                             data-cell-rspan={p.rowSpan}
@@ -1306,7 +1321,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           rowSpan={rowSpan}
                           data-cell-selected={isSelectedCell || undefined}
                           data-cell-section="body"
-                          style={cellFormat(rIdx, cIdx)}
+                          style={{...cellFormat(rIdx,cIdx),...lines.css(rIdx,cIdx,rowSpan,colSpan)}}
                           data-cell-row={rIdx}
                           data-cell-col={cIdx}
                           data-cell-rspan={rowSpan}
@@ -1436,6 +1451,13 @@ export const AcademicTableNode = Node.create({
         },
       },
       bodyMerges: { default: [] },
+      separators: {
+        default: null,
+        renderHTML: attrs => attrs.separators ? { 'data-separators': JSON.stringify(attrs.separators) } : {},
+        parseHTML: el => {
+          try { return JSON.parse(el.dataset.separators || 'null'); } catch { return null; }
+        },
+      },
       borderStyle: { default: 'default' },
       headerShade: { default: 'default' },
       stripedRows: { default: undefined },

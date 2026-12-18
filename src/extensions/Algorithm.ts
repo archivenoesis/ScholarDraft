@@ -1,4 +1,5 @@
 import {Node, type Editor} from '@tiptap/core';
+import {NodeSelection} from '@tiptap/pm/state';
 import {DOMSerializer,type Node as DocNode} from '@tiptap/pm/model';
 
 export type AlgorithmData={caption:string; input:string; output:string; steps:string};
@@ -18,6 +19,14 @@ export function openAlgorithm(editor:Editor,target?:DocNode){
 
 export const Algorithm=Node.create({
   name:'academicAlgorithm',group:'block',atom:true,draggable:true,
+  addKeyboardShortcuts(){
+    return {Enter:()=>{
+      const selection=this.editor.state.selection;
+      if(!(selection instanceof NodeSelection)||selection.node.type!==this.type||!this.editor.isEditable)return false;
+      void openAlgorithm(this.editor,selection.node);
+      return true;
+    }};
+  },
   addAttributes(){
     return {caption:{default:''},input:{default:''},output:{default:''},steps:{default:''}};
   },
@@ -25,17 +34,17 @@ export const Algorithm=Node.create({
     try{
       const data=JSON.parse(el.getAttribute('data-algorithm')||'null');
       if(['caption','input','output','steps'].every(k=>typeof data?.[k]==='string'))
-        return {caption:data.caption,input:data.input,output:data.output,steps:data.steps};
+        return {id:typeof data.id==='string'?data.id:null,caption:data.caption,input:data.input,output:data.output,steps:data.steps};
     }catch{ /* unrelated clipboard markup */ }
     return false;
   }}]},
   renderHTML({node}){
     const a=node.attrs as AlgorithmData;
     return ['div',{'data-type':'algorithm','data-algorithm':JSON.stringify(a),class:'sd-algorithm'},
-      ['div',{class:'sd-caption'},['strong',{class:'sd-auto'}],a.caption],
-      ...(['input','output'] as const).filter(k=>a[k]).map(k=>['div',{},['strong',{},k==='input'?'Input: ':'Output: '],a[k]] as const),
+      ['div',{class:'sd-caption'},['strong',{class:'sd-auto'}],['span',{'data-find-field':'caption'},a.caption]],
+      ...(['input','output'] as const).filter(k=>a[k]).map(k=>['div',{},['strong',{},k==='input'?'Input: ':'Output: '],['span',{'data-find-field':k},a[k]]] as const),
       ...algorithmLines(a.steps).map(({text,keyword,indent},i)=>
-        ['div',{class:'sd-step'},['span',{},String(i+1)],['div',{style:'padding-left:'+Math.min(indent,24)+'ch'},['strong',{},keyword],text.slice(keyword.length)]] as const)];
+        ['div',{class:'sd-step'},['span',{},String(i+1)],['div',{'data-find-field':'steps.'+i,style:'padding-left:'+Math.min(indent,24)+'ch'},['strong',{},keyword],text.slice(keyword.length)]] as const)];
   },
   addNodeView(){
     return ({node,editor,getPos})=>{

@@ -1,3 +1,5 @@
+import {PdfImportModal} from './components/modals/PdfImportModal';
+import {PaperNote,PageBreak,runPaperAction,paperActions} from './extensions/AuthorTools';
 import {versions} from './utils/versions';
 import {Versions} from './components/Versions';
 import {Readiness} from './components/Readiness';
@@ -273,6 +275,7 @@ export default function App() {
   const removedByProject = useRef(new Map<string, RemovedParts>());
   if (!removedByProject.current.has(activePaperId)) removedByProject.current.set(activePaperId, new Map());
   const removedParts = removedByProject.current.get(activePaperId)!;
+  const [pdfOpen,setPdfOpen] = useState(false);
   const [latexModalOpen, setLatexModalOpen] = useState<boolean>(false);
   const [desktopVersion, setDesktopVersion] = useState<string | null>(null);
   const updateControls = useRef<UpdateControls>(null);
@@ -346,7 +349,7 @@ export default function App() {
   const openingPaper = useRef<string | null>(null);
   const editor = useEditor({
     extensions: [
-      ParagraphIndent,
+      PaperNote,PageBreak,ParagraphIndent,
       PaperAssets,
       FindText,
       WritingMarks,
@@ -354,7 +357,7 @@ export default function App() {
       SectionNumbering.configure({ template: () => templateRef.current }),
       StarterKit.configure({
         heading: {
-          levels: [1, 2, 3],
+          levels: [1, 2, 3, 4],
         },
       }),
       Superscript,
@@ -1016,7 +1019,7 @@ export default function App() {
 
   const handleJumpToHeading = (headingText: string) => {
     if(compact)setSidebarOpen(false);
-    const headings = document.querySelectorAll('.paper-prose h1, .paper-prose h2, .paper-prose h3');
+    const headings = document.querySelectorAll('.paper-prose h1, .paper-prose h2, .paper-prose h3, .paper-prose h4');
     for (const h of Array.from(headings)) {
       if (h.textContent?.trim() === headingText.trim()) {
         h.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1158,6 +1161,7 @@ export default function App() {
     setTableModal({ open: false });
     setEquationModal({ open: false });
     setLatexModalOpen(false);
+    setPdfOpen(false);
     try { localStorage.removeItem(LIBRARY_CLEARED_KEY); } catch { /* Storage unavailable */ }
     void saveCrashRecoverySnapshot({ activePaperId: id, activeDoc: state, savedPapers: library,
       customTemplate: readCustomTemplateSafe(), updatedAt: state.lastSavedAt });
@@ -1516,6 +1520,7 @@ export default function App() {
       // Printable characters without shortcut modifiers belong to the focused field.
       if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) return;
       if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
+      if (e.key === 'Escape' && document.querySelector('.block-tools-dock :popover-open')) return;
       if (e.target instanceof Element && e.target.matches('[data-cell-range]') &&
           ['Delete','Backspace'].includes(e.key)) return;
       const anyModalOpen =
@@ -1736,6 +1741,14 @@ export default function App() {
       );
 
       if (!isExternalInput && editor && !editor.isDestroyed) {
+        if (e.target === editor.view.dom) {
+          const action = paperActions.find(id => matchesShortcut(e, id));
+          if (action && (e.repeat || runPaperAction(editor, templateId, action))) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+        }
         if (matchesShortcut(e, 'insertSection')) {
           e.preventDefault();
           e.stopPropagation();
@@ -1981,6 +1994,7 @@ export default function App() {
           onDownloadSavedPaper={(entry) => downloadPaperFile(entry.docState)}
           onDeleteSavedPaper={handleDeleteSavedPaper}
           onStartNewPaper={() => setProjectDialog('new')}
+          onImportPdf={() => setPdfOpen(true)}
           onOpenLatexImport={() => setLatexModalOpen(true)}
         />
       ) : (
@@ -2140,6 +2154,7 @@ export default function App() {
                 onExportMarkdown={handleExportMarkdown}
                 onToggleSidebar={() => setSidebarOpen((v) => !v)}
                 onOpenDownloadsOverview={() => setShowOverviewPage(true)}
+                onImportPdf={() => setPdfOpen(true)}
                 onOpenLatexImport={() => setLatexModalOpen(true)}
                 onCheckForUpdates={handleCheckForUpdates}
                 desktopVersion={desktopVersion}
@@ -2156,7 +2171,6 @@ export default function App() {
                 onInsertChart={() => setFigureModal({ open: true, chartMode: true })}
                 onInsertTable={() => setTableModal({ open: true })}
                 onInsertEquation={() => setEquationModal({ open: true })}
-                onOpenLatexImport={() => setLatexModalOpen(true)}
                 onInsertCitation={() => handleOpenReferences()}
               />
               {findRequest && editor && !editor.isDestroyed && <FindBar
@@ -2298,6 +2312,8 @@ export default function App() {
           onOpenFile={() => void handleOpenFile()}
         />
       )}
+      {pdfOpen && <PdfImportModal onClose={() => setPdfOpen(false)}
+        onImport={paper => loadParsedPaperState(paper)} />}
       <LatexImportModal
         isOpen={latexModalOpen}
         onClose={() => setLatexModalOpen(false)}
