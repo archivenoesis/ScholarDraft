@@ -3,13 +3,7 @@ import { buildHeaderGrid, columnWidths } from './tableHelpers';
 
 export function insertTableLine(axis:'row'|'col', at:number, rows:string[][], headers:TableHeaderCell[][],
     widths:number[], merges:TableMergeRegion[], images:TableImage[], fill:string, alignments:CellAlignments={}){
-  const cellAlignments:CellAlignments={};
-  for(const [key,value] of Object.entries(alignments)){
-    const [section,r,c]=key.split(':');
-    const row=axis==='row'&&section==='body'&&+r>=at?+r+1:r;
-    const col=axis==='col'&&+c>=at?+c+1:c;
-    cellAlignments[[section,row,col].join(':')]=value;
-  }
+  const cellAlignments=shiftCells(axis,at,alignments);
   const span=axis==='row'?'rowSpan':'colSpan';
   const bodyMerges=merges.map(m=>m[axis]>=at ? {...m,[axis]:m[axis]+1}
     : m[axis]+m[span]>at ? {...m,[span]:m[span]+1} : m);
@@ -44,4 +38,15 @@ export function insertTableLine(axis:'row'|'col', at:number, rows:string[][], he
     }
   }
   return {rows:nextRows,headerRows,columnWidths:columnWidths(nextWidths,count+1),bodyMerges,cellImages,cellAlignments};
+}
+
+export function shiftCells<T>(axis:'row'|'col', at:number, values:Record<string,T>){
+  const result:Record<string,T>={};
+  for(const [key,value] of Object.entries(values)){
+    const [section,r,c]=key.split(':');
+    const row=axis==='row'&&section==='body'&&+r>=at?+r+1:r;
+    const col=axis==='col'&&+c>=at?+c+1:c;
+    result[[section,row,col].join(':')]=value;
+  }
+  return result;
 }

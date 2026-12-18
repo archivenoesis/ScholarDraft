@@ -982,3 +982,16 @@
   .paper-sheet:has(.paper-notes) [data-table-part].no-print {display:block!important}
   .paper-sheet:has(.paper-notes) [data-table-layout] .print-only {display:none!important}
 }
+
+.rich-cell, .rich-cell .ProseMirror {
+  min-height: 1lh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+  text-indent: 0;
+}
+.rich-cell[tabindex] { cursor: text; user-select: text; }
+.paper-prose .rich-cell:focus-within .ProseMirror { caret-color:currentColor; }
+.rich-cell:focus-within { box-shadow: 0 0 0 1px #60a5fa; }
+.rich-cell:empty::before { content: attr(data-placeholder); opacity: .42; }
+.rich-cell [data-type=inline-equation] { cursor: pointer; }

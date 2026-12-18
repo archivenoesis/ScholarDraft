@@ -118,7 +118,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
     .evaluate(cell => getComputedStyle(cell).backgroundColor);
   assert.equal(await fill(0, 1), await fill(1, 2));
   assert.notEqual(await fill(0, 1), await fill(1, 1));
-  await table.locator('td textarea').first().click();
+  await table.locator('td .rich-cell').first().click();
   const style = page.locator('.block-tools-dock').getByLabel('Switch Table Style');
   for (const preset of ['navy-bands', 'teal-stub', 'ledger', 'heatmap']) {
     await style.selectOption(preset);
@@ -127,14 +127,22 @@ test('charts, table styles and text formatting survive editing and export', asyn
   // Editing, resizing and opening the designer must preserve every line.
   const cell = table.getByLabel('Row 1, column 1', { exact: true });
   const header = table.getByLabel('Header row 1, column 1', { exact: true });
+  const fillCell=async (field,value)=>{
+    await field.click();
+    await page.keyboard.press('Control+a');
+    for(const [index,line] of value.split('\n').entries()){
+      if(index)await page.keyboard.press('Shift+Enter');
+      await page.keyboard.insertText(line);
+    }
+  };
   const long = 'A sentence wide enough to wrap over several lines within a narrow column.\n'+'long_identifier_'.repeat(6);
   const fits = async field => assert.deepEqual(await field.evaluate(el => [
     el.scrollWidth <= el.clientWidth+1,
     el.scrollHeight <= el.clientHeight+1,
     el.clientHeight > 2*parseFloat(getComputedStyle(el).lineHeight)
   ]),[true,true,true]);
-  await cell.fill(long);
-  await header.fill(long);
+  await fillCell(cell,long);
+  await fillCell(header,long);
   await fits(cell);
   await fits(header);
   const divider=table.getByRole('separator',{name:'Resize columns 1 and 2'});
@@ -157,7 +165,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   const attrs=await editor.evaluate(el=>el.editor.getJSON().content[3].attrs);
   assert.equal(attrs.widthPercent,85);
   assert.deepEqual(attrs.columnWidths,saved);
-  assert.equal(await cell.inputValue(),long);
+  assert.equal(await cell.innerText(),long);
   await fits(cell);
   await button('View Paper').click();
   assert.equal(await table.locator('tbody td').first().textContent(),long);
@@ -177,21 +185,22 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await fits(header);
   await fits(cell);
   await editor.evaluate((el,doc)=>el.editor.commands.setContent(doc),snapshot);
-  assert.equal(await cell.inputValue(),long);
-  await header.fill('Method');
-  await cell.fill('A, B');
+  assert.equal(await cell.innerText(),long);
+  await fillCell(header,'Method');
+  await fillCell(cell,'A, B');
   await button('Chart this table',page.locator('.block-tools-dock')).click();
   assert.match(await input.inputValue(), /"A, B",30,1/);
   await button('Insert Chart', dialog).click();
   assert.deepEqual((await types()).slice(2, 5), ['academicFigure', 'academicTable', 'academicFigure']);
-  await header.fill('First header line');
+  await fillCell(header,'First header line');
   await header.press('End');
   await header.press('Shift+Enter');
-  await header.pressSequentially('Second header line');
-  assert.equal(await header.inputValue(),'First header line\nSecond header line');
+  await page.keyboard.type('Second header line');
+  assert.equal(await header.innerText(),'First header line\nSecond header line');
 
   await editor.evaluate(el => {
     const p = el.querySelector(':scope > p');
+    el.editor.view.focus();
     const from = el.editor.view.posAtDOM(p, 0);
     el.editor.commands.setTextSelection({ from, to: from + 4 });
   });
@@ -269,7 +278,7 @@ test('charts, table styles and text formatting survive editing and export', asyn
   await page.locator('[data-tooltip="Switch Academic Paper Template"]').click();
   await page.locator('div').filter({ hasText: /^IEEE \/ Engineering Conference/ })
     .getByText('Sample Paper', { exact: true }).click();
-  await table.locator('td textarea').first().click();
+  await table.locator('td .rich-cell').first().click();
   await button('Chart this table',page.locator('.block-tools-dock')).click();
   await dialog.getByLabel('Value series').selectOption({ label: 'Latency (ms)' });
   await button('Stacked', dialog).click();
@@ -555,7 +564,7 @@ test('table selection, moving blocks and restoring stored items', async t => {
   assert.equal(await editor.locator('ol').first().getAttribute('data-numbering'),'roman');
   await editor.evaluate(el=>el.editor.commands.deleteRange({from:0,to:el.editor.state.doc.firstChild.nodeSize}));
   const table=editor.locator('.node-academicTable');
-  const first=table.locator('td textarea').first();
+  const first=table.locator('td .rich-cell').first();
   await first.click();
   const point=async el=>{
     const box=await el.boundingBox();
@@ -575,9 +584,9 @@ test('table selection, moving blocks and restoring stored items', async t => {
   assert.equal(await page.evaluate(()=>window.getSelection()?.toString()),'');
   assert.equal(await table.locator('[data-cell-range]:focus').count(),1);
   await first.click();
-  assert.notEqual(await first.evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
+  assert.notEqual(await first.locator('.ProseMirror').evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
   await page.keyboard.press('Enter');
-  assert.equal(await table.locator('td textarea').nth(3).evaluate(el=>el===document.activeElement),true);
+  assert.equal(await table.locator('td .rich-cell').nth(3).evaluate(el=>el.contains(document.activeElement)),true);
   await point(first);
   await page.mouse.down();
   await point(table.locator('td').nth(1));
@@ -591,8 +600,8 @@ test('table selection, moving blocks and restoring stored items', async t => {
   assert.equal(await selected.count(),9);
   await first.click();
   await page.keyboard.type('x');
-  assert.equal(await first.evaluate(el=>el===document.activeElement && el.selectionStart===el.selectionEnd && el.value==='x'),true);
-  assert.notEqual(await first.evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
+  assert.equal(await first.evaluate(el=>el.contains(document.activeElement) && window.getSelection().isCollapsed && el.textContent==='x'),true);
+  assert.notEqual(await first.locator('.ProseMirror').evaluate(el=>getComputedStyle(el).caretColor),'rgba(0, 0, 0, 0)');
   await button('Select table',page.locator('.block-tools-dock')).click();
   await selected.nth(8).waitFor();
   await button('Move down',page.locator('.block-tools-dock')).click();
@@ -646,5 +655,96 @@ test('table selection, moving blocks and restoring stored items', async t => {
     await page.keyboard.press('Escape');
     await page.getByText('Insert Academic Equation').waitFor({state:'hidden'});
   }
+  assert.deepEqual(errors,[]);
+});
+
+test('table cells retain partial marks and math through saving and export', async t=>{
+  const server=await createServer({server:{host:'127.0.0.1',port:0,hmr:false}});
+  t.after(()=>server.close());
+  await server.listen();
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1480,height:900}});
+  page.setDefaultTimeout(12000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('https://**/*',route=>route.abort());
+  await page.goto(server.resolvedUrls.local[0]+'?template=blank');
+  const editor=page.locator('.paper-prose');
+  await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
+    {type:'academicTable',attrs:{id:'rich',rows:[['Alpha beta','2']],headerRows:[[{text:'Header'},{text:'Value'}]]}},
+    {type:'paragraph'},
+  ]}));
+  const cell=editor.locator('td .rich-cell').first();
+  const key=k=>page.keyboard.press(k);
+  const header=editor.locator('th .rich-cell').first();
+  await header.click();
+  await key('End');
+  await key('Shift+ArrowLeft');
+  await key('Control+,');
+  await header.locator('sub').waitFor();
+  await key('Home');
+  await key('Shift+ArrowRight');
+  await key('Control+.');
+  await header.locator('sup').waitFor();
+  const drag=await cell.evaluate(el=>{
+    const r=document.createRange();
+    r.setStart(el.firstChild,6);
+    r.setEnd(el.firstChild,10);
+    const {left,right,top,height}=r.getBoundingClientRect();
+    return [left+1,right-1,top+height/2];
+  });
+  await page.mouse.move(drag[0],drag[2]);
+  await page.mouse.down();
+  await page.mouse.move(drag[1],drag[2],{steps:6});
+  await page.mouse.up();
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'beta');
+  await key('Control+u');
+  await cell.locator('u').waitFor();
+  await key('End');
+  await key('Control+Shift+ArrowLeft');
+  await key('Control+b');
+  await cell.locator('strong').waitFor();
+  assert.equal(await cell.locator('strong').textContent(),'beta');
+  await page.getByRole('button',{name:'Italic',exact:true}).click();
+  await page.getByLabel('Font Family',{exact:true}).selectOption({label:'EB Garamond'});
+  await page.getByLabel('Font Size',{exact:true}).selectOption('14pt');
+  await cell.locator('em').waitFor();
+  await key('End');
+  await key('Alt+=');
+  await page.locator('textarea:focus').fill('x_i');
+  await page.getByRole('button',{name:'Insert Equation',exact:true}).click();
+  await cell.locator('.katex').waitFor();
+  await cell.locator('.katex').dblclick();
+  await page.locator('textarea:focus').fill('y_i');
+  await page.getByRole('button',{name:'Update Equation',exact:true}).click();
+  await page.waitForFunction(()=>localStorage.getItem('scholardraft_active_doc_v4')?.includes('y_i'));
+  const encoded=await editor.evaluate(async el=>{
+    const state=JSON.parse(localStorage.getItem('scholardraft_active_doc_v4'));
+    el.editor.commands.setContent(state.editorJson);
+    const {buildDocxBlob}=await import('/src/utils/exporters.ts');
+    const {blob}=await buildDocxBlob(state);
+    return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+  });
+  const xml=new TextDecoder().decode(unzipSync(Buffer.from(encoded,'base64'))['word/document.xml']);
+  assert.match(xml,/<w:b[ />][^]*?<w:i[ />][^]*?w:val="28"[^]*?beta/);
+  assert.match(xml,/<m:sSub>[^]*?<m:t>y<\/m:t>[^]*?<m:t>i<\/m:t>/);
+  await page.getByRole('button',{name:'View Paper',exact:true}).click();
+  await cell.locator('strong em').waitFor();
+  await cell.locator('.katex').waitFor();
+  assert.match(xml,/EB Garamond/);
+  assert.match(xml,/w:val="subscript"/);
+  assert.match(xml,/w:val="superscript"/);
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task=getDocument({data:new Uint8Array(await page.pdf()),verbosity:0,useSystemFonts:true});
+  try {
+    const doc=await task.promise;
+    const {items}=await (await doc.getPage(1)).getTextContent();
+    const plain=items.find(i=>i.str?.includes('Alpha'));
+    const formatted=items.find(i=>i.str?.includes('beta'));
+    assert.ok(formatted.height>plain.height);
+    assert.notEqual(formatted.fontName,plain.fontName);
+    assert.match(items.map(i=>i.str).join('').replace(/\s/g,''),/yi/);
+  } finally { await task.destroy(); }
   assert.deepEqual(errors,[]);
 });

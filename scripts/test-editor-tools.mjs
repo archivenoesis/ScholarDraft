@@ -63,7 +63,7 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   const paragraph=await prose.locator(':scope > p').first().getAttribute('style');
   await button('Align Center').click();
   assert.equal(await alignment(cell(1,2)),'center');
-  assert.ok(await cell(1,2).evaluate(e=>document.activeElement===e));
+  assert.ok(await cell(1,2).evaluate(e=>e.contains(document.activeElement)));
   await cell(2,2).click({modifiers:['Shift']});
   await button('Align Left').click();
   assert.equal(await alignment(cell(1,2)),'left');
@@ -97,11 +97,11 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await page.keyboard.press('Escape');
   assert.ok((await borders())[1].every(([bottom])=>bottom==='3px'));
   await cell(1,2).press('Enter');
-  assert.ok(await cell(2,2).evaluate(e=>document.activeElement===e));
+  assert.ok(await cell(2,2).evaluate(e=>e.contains(document.activeElement)));
   await cell(2,2).press('End');
   await cell(2,2).press('Shift+Enter');
   await page.keyboard.type('Second');
-  assert.equal(await cell(2,2).inputValue(),'E\nSecond');
+  assert.equal(await cell(2,2).innerText(),'E\nSecond');
   const input=page.locator('.block-tools-dock').getByLabel('Cell image file');
   await input.setInputFiles({name:'Diagram.png',mimeType:'image/png',buffer:Buffer.from(data.split(',')[1],'base64')});
   const photo=table.getByRole('img',{name:'Diagram'});
@@ -115,7 +115,7 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   assert.equal(await alignment(cell(3,3)),'left');
   assert.deepEqual((await get('academicTable')).separators,{row:[1],col:[3],weights:{'row:1':2.25,'col:3':3}});
   assert.ok((await borders()).every(row=>row[2][1]==='4px'));
-  assert.equal(await cell(3,3).inputValue(),'E\nSecond');
+  assert.equal(await cell(3,3).innerText(),'E\nSecond');
   assert.deepEqual((await get('academicTable')).rows,[['A','','B','C'],['','','',''],['D','','E\nSecond','F']]);
   assert.deepEqual(await photo.evaluate(e=>[e.closest('td').dataset.cellRow,e.closest('td').dataset.cellCol]),['2','2']);
   await refs.first().click();
@@ -168,7 +168,7 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await cell(3,3).click();
   await cell(3,3).press('Enter');
   await cell(4,3).waitFor();
-  assert.ok(await cell(4,3).evaluate(e=>document.activeElement===e));
+  assert.ok(await cell(4,3).evaluate(e=>e.contains(document.activeElement)));
   await prose.evaluate(el=>{
     el.editor.commands.setTextSelection(1);
     el.editor.view.pasteText('See Table I and Figure 2, but Table 22 is unavailable. ');

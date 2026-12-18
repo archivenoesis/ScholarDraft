@@ -2,7 +2,7 @@ import { Extension } from '@tiptap/core';
 import { Editor } from '@tiptap/react';
 import type { Node as PaperNode } from '@tiptap/pm/model';
 import type { EditorView } from '@tiptap/pm/view';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { flushSync } from 'react-dom';
 import { RefPaginationPlan } from '../context/PaperContext';
@@ -581,11 +581,11 @@ function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: Pa
     // A growing cell can move to a different table element. Restore the
     // selection after React reparents its row, before the next keystroke.
     const active = document.activeElement;
-    const table = active instanceof HTMLTextAreaElement &&
-      plan.tables.find(t => t.root.contains(active));
-    const selection = table && active instanceof HTMLTextAreaElement ? {
-      root: table.root, label: active.getAttribute('aria-label'),
-      start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection,
+    const cell = active?.closest('.rich-cell');
+    const table = cell && plan.tables.find(t=>t.root.contains(cell));
+    const selection = table && cell ? {
+      root:table.root, label:cell.getAttribute('aria-label'),
+      range:(active as HTMLElement & {editor:Editor}).editor.state.selection.toJSON(),
     } : null;
     flushSync(() => {
       plan.tables.forEach(updateTableLayout);
@@ -599,10 +599,13 @@ function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: Pa
       }
     });
     if (selection && !active?.isConnected) {
-      const field = Array.from(selection.root.querySelectorAll('textarea'))
+      const field = Array.from(selection.root.querySelectorAll<HTMLElement>('.rich-cell'))
         .find(el => el.getAttribute('aria-label') === selection.label);
-      field?.focus({ preventScroll: true });
-      field?.setSelectionRange(selection.start, selection.end, selection.direction);
+      field?.focus({preventScroll:true});
+      const nested=field?.querySelector<HTMLElement & {editor:Editor}>('.ProseMirror')?.editor;
+      if(nested){
+        nested.view.dispatch(nested.state.tr.setSelection(Selection.fromJSON(nested.state.doc,selection.range)));
+      }
     }
   }
   // Only cache whole, measured paragraphs. A split paragraph must keep

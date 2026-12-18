@@ -54,10 +54,10 @@ test('editing inside node fields, typing bursts and returning to a paper', async
     page.getByLabel('Row 1, column 1', { exact: true }),
   ]) {
     await field.click();
-    await field.evaluate((el) => el.setSelectionRange(5, 5));
+    await field.evaluate((el) => el.setSelectionRange ? el.setSelectionRange(5, 5) : el.firstChild.editor.commands.setTextSelection(5));
     await page.keyboard.type('123');
     await page.waitForTimeout(120);
-    results.push(await field.evaluate((el) => [el.value, el.selectionStart]));
+    results.push(await field.evaluate((el) => el.setSelectionRange ? [el.value, el.selectionStart] : [el.textContent,el.firstChild.editor.state.selection.from]));
   }
   console.log(results);
   await prose.evaluate((el) => {
@@ -146,7 +146,7 @@ test('editing inside node fields, typing bursts and returning to a paper', async
     new MutationObserver(records => { window.passes += records.filter(r => r.oldValue === null).length; })
       .observe(el,{attributes:true,attributeOldValue:true,attributeFilter:['data-measuring']});
   });
-  for (const selector of ['li p',':scope > p','.table-field textarea[aria-label="Row 1, column 1"]']) {
+  for (const selector of ['li p',':scope > p','.rich-cell[aria-label="Row 1, column 1"]']) {
     await prose.locator(selector).first().click();
     await page.keyboard.press('End');
     await page.waitForTimeout(450);

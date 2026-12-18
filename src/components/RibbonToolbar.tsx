@@ -36,6 +36,7 @@ import {
 interface RibbonToolbarProps {
   onFind: () => void;
   removedParts: RemovedParts;
+  cellEditor?: Editor | null;
   editor: Editor | null;
   templateId: TemplateId;
   onInsertFigure: () => void;
@@ -50,7 +51,7 @@ const DEFAULT_SIZE = { ieee: '10pt', imrad: '11.5pt', slr: '10.5pt', apa: '12pt'
 export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   onFind,
   removedParts,
-  editor,
+  cellEditor, editor,
   templateId,
   onInsertFigure,
   onInsertChart,
@@ -58,8 +59,10 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
   onInsertEquation,
   onInsertCitation,
 }) => {
+  const inline = cellEditor && !cellEditor.isDestroyed ? cellEditor : editor;
+  useEditorState({editor:inline,selector:({editor})=>['bold','italic','underline','superscript','subscript'].map(mark=>editor?.isActive(mark))});
   const textStyle = useEditorState({
-    editor,
+    editor:inline,
     selector: ({ editor }) => editor?.getAttributes('textStyle'),
   });
   const autoIndent = useEditorState({
@@ -77,7 +80,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
     },
   });
   const {bullet,numbering}=list ?? {bullet:'',numbering:''};
-  if (!editor) return null;
+  if (!editor || !inline) return null;
 
   const align = (alignment: string) => {
     // Table fields have their own selection outside ProseMirror's text selection.
@@ -106,7 +109,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         <div className="flex items-center gap-0.5 pr-1.5 border-r border-slate-200">
           <button
             type="button"
-            onClick={() => editor.chain().focus().undo().run()}
+            onClick={() => cellEditor ? editor.commands.undo() : editor.chain().focus().undo().run()}
             disabled={!editor.can().undo()}
             className={btnBase}
             data-tooltip="Undo"
@@ -117,7 +120,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().redo().run()}
+            onClick={() => cellEditor ? editor.commands.redo() : editor.chain().focus().redo().run()}
             disabled={!editor.can().redo()}
             className={btnBase}
             data-tooltip="Redo"
@@ -134,7 +137,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           <select
             value={currentFontFamily}
             onChange={(e) =>
-              editor.chain().focus().setFontFamily(e.target.value).run()
+              inline.chain().focus().setFontFamily(e.target.value).run()
             }
             className="h-7 px-2 text-xs bg-white border border-slate-200 rounded text-slate-800 outline-none focus:border-blue-900"
             data-tooltip="Font Family"
@@ -150,7 +153,7 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           <select
             value={currentFontSize}
             onChange={(e) =>
-              editor.chain().focus().setFontSize(e.target.value).run()
+              inline.chain().focus().setFontSize(e.target.value).run()
             }
             className="h-7 px-1.5 text-xs bg-white border border-slate-200 rounded text-slate-800 outline-none focus:border-blue-900 tabular-nums"
             data-tooltip="Font Size (8pt – 18pt)"
@@ -168,8 +171,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
         <div className="flex items-center gap-0.5 px-1.5 border-r border-slate-200">
           <button
             type="button"
-            onClick={() => editor.chain().focus().toggleBold().run()}
-            className={`${btnBase} ${editor.isActive('bold') ? btnActive : ''}`}
+            onClick={() => inline.chain().focus().toggleBold().run()}
+            className={`${btnBase} ${inline.isActive('bold') ? btnActive : ''}`}
             data-tooltip="Bold"
             data-shortcut={getShortcutLabel('bold')}
             aria-label="Bold"
@@ -178,8 +181,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().toggleItalic().run()}
-            className={`${btnBase} ${editor.isActive('italic') ? btnActive : ''}`}
+            onClick={() => inline.chain().focus().toggleItalic().run()}
+            className={`${btnBase} ${inline.isActive('italic') ? btnActive : ''}`}
             data-tooltip="Italic"
             data-shortcut={getShortcutLabel('italic')}
             aria-label="Italic"
@@ -188,8 +191,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().toggleUnderline().run()}
-            className={`${btnBase} ${editor.isActive('underline') ? btnActive : ''}`}
+            onClick={() => inline.chain().focus().toggleUnderline().run()}
+            className={`${btnBase} ${inline.isActive('underline') ? btnActive : ''}`}
             data-tooltip="Underline"
             data-shortcut={getShortcutLabel('underline')}
             aria-label="Underline"
@@ -198,8 +201,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().toggleSuperscript().run()}
-            className={`${btnBase} ${editor.isActive('superscript') ? btnActive : ''}`}
+            onClick={() => inline.chain().focus().toggleSuperscript().run()}
+            className={`${btnBase} ${inline.isActive('superscript') ? btnActive : ''}`}
             data-tooltip="Superscript (x²)"
             data-shortcut={getShortcutLabel('superscript')}
             aria-label="Superscript"
@@ -208,8 +211,8 @@ export const RibbonToolbar: React.FC<RibbonToolbarProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => editor.chain().focus().toggleSubscript().run()}
-            className={`${btnBase} ${editor.isActive('subscript') ? btnActive : ''}`}
+            onClick={() => inline.chain().focus().toggleSubscript().run()}
+            className={`${btnBase} ${inline.isActive('subscript') ? btnActive : ''}`}
             data-tooltip="Subscript (x₂)"
             data-shortcut={getShortcutLabel('subscript')}
             aria-label="Subscript"

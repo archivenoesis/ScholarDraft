@@ -1,10 +1,11 @@
+import { cellNodes, sliceCell } from '../utils/cellContent';
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Node } from '@tiptap/pm/model';
 import type { Editor } from '@tiptap/core';
 import { closeHistory } from '@tiptap/pm/history';
-import { buildBodyGridMap, getHeaderColCount } from '../utils/tableHelpers';
+import { buildHeaderGrid, buildBodyGridMap, getHeaderColCount } from '../utils/tableHelpers';
 import type { TableHeaderCell } from '../types/paper';
 import type { TemplateId } from '../types/paper';
 
@@ -144,6 +145,21 @@ export function replaceMatches(editor: Editor, hits: Hit[], value: string) {
         owner=owner[key];
       }
       const key=path[path.length-1];
+      if(attrs.cellContent && (path[0]==='rows'||path[0]==='headerRows')){
+        const header=path[0]==='headerRows';
+        const col=header?buildHeaderGrid(attrs.headerRows,getHeaderColCount(attrs.headerRows,attrs.rows))
+          .placements[+path[1]][+path[2]].gridCol:path[2];
+        const address=[header?'header':'body',path[1],col].join(':');
+        if(attrs.cellContent[address]){
+          const nodes=cellNodes(owner[key],attrs.cellContent[address]);
+          const marks=sliceCell(nodes,hit.from,hit.to)[0]?.marks;
+          attrs.cellContent={...attrs.cellContent,[address]:[
+            ...sliceCell(nodes,0,hit.from),
+            ...cellNodes(value).map(node=>({...node,marks})),
+            ...sliceCell(nodes,hit.to,owner[key].length),
+          ]};
+        }
+      }
       owner[key]=owner[key].slice(0,hit.from)+value+owner[key].slice(hit.to);
     }
     tr.setNodeMarkup(pos,undefined,attrs);

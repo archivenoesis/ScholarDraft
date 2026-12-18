@@ -8,6 +8,7 @@ interface EquationModalProps {
   nextEquationNumber: number;
   initialLatex?: string;
   initialIsInline?: boolean;
+  inlineOnly?: boolean;
   isEditing?: boolean;
   onClose: () => void;
   onConfirm: (latex: string, isInline: boolean) => void;
@@ -29,7 +30,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
   nextEquationNumber,
   initialLatex = '\\mathcal{L}(\\theta) = \\frac{1}{N} \\sum_{i=1}^{N} \\| y_i - \\hat{y}_i \\|_2^2',
   initialIsInline = false,
-  isEditing = false,
+  inlineOnly, isEditing = false,
   onClose,
   onConfirm,
 }) => {
@@ -84,7 +85,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {!isEditing && (
+          {!isEditing && !inlineOnly && (
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"

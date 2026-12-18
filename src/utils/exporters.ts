@@ -1,3 +1,6 @@
+import katex from 'katex';
+import {Math as WordMath, MathFraction, MathRadical, MathRun, MathSubScript, MathSuperScript, MathSubSuperScript, type MathComponent} from 'docx';
+import { cellNodes } from './cellContent';
 import { tableSeparators } from './tableSeparators';
 import {algorithmLines} from '../extensions/Algorithm';
 import { bulletStyles } from '../extensions/ListNumbering';
@@ -110,6 +113,32 @@ async function dataUrlToPngBytes(
   });
 }
 
+// Keep common cell equations editable in Word. For unsupported MathML
+// constructs retain the original LaTeX rather than flattening the expression.
+function cellEquation(latex:string) {
+  function parts(el:Element):MathComponent[] {
+    const children=Array.from(el.children);
+    const at=(index:number)=>parts(children[index]);
+    switch(el.localName){
+      case 'mrow': case 'mstyle': return children.flatMap(parts);
+      case 'mi': case 'mn': case 'mo': case 'mtext': return [new MathRun(el.textContent??'')];
+      case 'mspace': return [new MathRun(' ')];
+      case 'mfrac': return [new MathFraction({numerator:at(0),denominator:at(1)})];
+      case 'msqrt': return [new MathRadical({children:children.flatMap(parts)})];
+      case 'mroot': return [new MathRadical({children:at(0),degree:at(1)})];
+      case 'msub': return [new MathSubScript({children:at(0),subScript:at(1)})];
+      case 'msup': return [new MathSuperScript({children:at(0),superScript:at(1)})];
+      case 'msubsup': return [new MathSubSuperScript({children:at(0),subScript:at(1),superScript:at(2)})];
+      default: throw new Error('Unsupported MathML element');
+    }
+  }
+  try {
+    const markup=katex.renderToString(latex,{output:'mathml'});
+    const expression=new DOMParser().parseFromString(markup,'text/html').querySelector('semantics')?.firstElementChild;
+    if(expression)return new WordMath({children:parts(expression)});
+  } catch { /* Preserve source on invalid or unsupported input. */ }
+}
+
 function wordFont(node: Record<string, unknown>, defaultFont: string, defaultSize: number) {
   const mark = Array.isArray(node.marks) && node.marks.find(m => m.type === 'textStyle');
   const family = String(mark?.attrs?.fontFamily || '').split(',')[0].trim().replace(/^["']|["']$/g, '');
@@ -125,7 +154,8 @@ function convertInlineNodesToRuns(
   references: ReferenceItem[],
   citationStyle: CitationStyle,
   fontName: string,
-  fontSizeHalfPt: number
+  fontSizeHalfPt: number,
+  defaults = {bold:false,color:"000000"}
 ): TextRun[] {
   const runs: TextRun[] = [];
   for (const child of nodes) {
@@ -137,7 +167,7 @@ function convertInlineNodesToRuns(
       const marks = Array.isArray(child.marks)
         ? (child.marks as Array<Record<string, unknown>>)
         : [];
-      const bold = marks.some((m) => m.type === 'bold');
+      const bold = defaults.bold || marks.some((m) => m.type === 'bold');
       const italics = marks.some((m) => m.type === 'italic');
       const underline = marks.some((m) => m.type === 'underline');
       const sup = marks.some((m) => m.type === 'superscript');
@@ -154,7 +184,7 @@ function convertInlineNodesToRuns(
           subScript: sub,
           ...(isCode ? { font: 'Courier New', size: Math.max(16, fontSizeHalfPt - 2) }
             : wordFont(child, fontName, fontSizeHalfPt)),
-          color: '000000',
+          color: defaults.color,
         })
       );
     } else if (type === 'citationNode') {
@@ -166,7 +196,7 @@ function convertInlineNodesToRuns(
           text: label,
           font: fontName,
           size: fontSizeHalfPt,
-          color: '000000',
+          color: defaults.color,
         })
       );
     } else if (type === 'inlineEquation') {
@@ -178,7 +208,7 @@ function convertInlineNodesToRuns(
           italics: true,
           font: fontName,
           size: fontSizeHalfPt,
-          color: '000000',
+          color: defaults.color,
         })
       );
     } else if (type === 'hardBreak') {
@@ -906,10 +936,14 @@ export async function buildDocxBlob(
         }
         return images;
       }
-      const cellRuns = (value: string, bold: boolean, color: string) =>
-        value.split(/\r?\n/).map((text, i) => new TextRun({
-          text, bold, font: fontName, size: 16, color, break: i ? 1 : undefined,
-        }));
+      const cellRuns = (key:string,value:string,bold:boolean,color:string) =>
+        cellNodes(value,tbl.cellContent?.[key]).flatMap<TextRun|WordMath>(node=>{
+          if(node.type==='inlineEquation'){
+            const equation=cellEquation(String(node.attrs?.latex??''));
+            if(equation)return [equation];
+          }
+          return convertInlineNodesToRuns([node],references,citationStyle,fontName,16,{bold,color});
+        });
       const { anchorMap: bodyAnchorMap, ownerMap: bodyOwnerMap } = buildBodyGridMap(
         bodyRows.length,
         colCount,
@@ -969,7 +1003,7 @@ export async function buildDocxBlob(
                         tbl.cellAlignments?.[['header',rIdx,headerGrid[rIdx][cellIndex]?.gridCol??cellIndex].join(':')] ?? visual.cellAlign,
                         AlignmentType.CENTER
                       ),
-                      children: cellRuns(cell.text, true, hTextColor),
+                      children: cellRuns(['header',rIdx,headerGrid[rIdx][cellIndex]?.gridCol??cellIndex].join(':'),cell.text, true, hTextColor),
                     }),
                   ],
                 })
@@ -1046,7 +1080,7 @@ export async function buildDocxBlob(
                 ...picture('body',rIdx,cIdx,anchor?.rowSpan,anchor?.colSpan),
                 new Paragraph({
                   alignment: align,
-                  children: cellRuns(val, Boolean(format.fontWeight), '000000'),
+                  children: cellRuns(['body',rIdx,cIdx].join(':'),val, Boolean(format.fontWeight), '000000'),
                 }),
               ],
             })

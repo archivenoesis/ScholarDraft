@@ -1,7 +1,10 @@
+import { RichCell } from './RichCell';
+import type { JSONContent } from '@tiptap/core';
+import { mergeCellContent, type CellContent } from '../utils/cellContent';
 import { TableLinePicker } from '../components/TableLinePicker';
 import { tableSeparators } from '../utils/tableSeparators';
 import { BlockTools } from '../components/BlockTools';
-import { insertTableLine } from '../utils/tableInsert';
+import { insertTableLine, shiftCells } from '../utils/tableInsert';
 import type { CellAlignment, CellAlignments, TableImage } from '../types/paper';
 import { useAssetNumber } from './CrossReference';
 import { MoveBlock } from './MoveBlock';
@@ -312,23 +315,30 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     );
   }, [normalizedSelection, headerRows, leafColCount, rows.length, bodyMerges]);
 
-  const updateHeaderCell = (rIdx: number, cIdx: number, text: string) => {
+  const cellContent:CellContent = node.attrs.cellContent ?? {};
+  function formatted(key:string, nodes:JSONContent[]){
+    const next={...cellContent};
+    if(nodes.some(n=>n.marks?.length || n.type==='inlineEquation')) next[key]=nodes;
+    else delete next[key];
+    return next;
+  }
+  const updateHeaderCell = (rIdx: number, cIdx: number, text: string, nodes:JSONContent[]) => {
     const next = headerRows.map((row, r) =>
       r === rIdx ? row.map((cell, c) => (c === cIdx ? { ...cell, text } : cell)) : row
     );
-    updateAttributes({ headerRows: next });
+    updateAttributes({ headerRows: next, cellContent:formatted(['header',rIdx,headerPlacements[rIdx][cIdx].gridCol].join(':'),nodes) });
   };
 
-  const updateBodyCell = (rIdx: number, cIdx: number, text: string) => {
+  const updateBodyCell = (rIdx: number, cIdx: number, text: string, nodes:JSONContent[]=[]) => {
     const next = rows.map((row, r) =>
       r === rIdx ? row.map((cell, c) => (c === cIdx ? text : cell)) : row
     );
-    updateAttributes({ rows: next });
+    updateAttributes({ rows: next, cellContent:formatted(['body',rIdx,cIdx].join(':'),nodes) });
   };
 
   const alignments:CellAlignments = node.attrs.cellAlignments ?? {};
-  const trimAlignments = (height:number,width:number) => Object.fromEntries(
-    Object.entries(alignments).filter(([key])=>{
+  const trimCells = <T,>(values:Record<string,T>,height:number,width:number) => Object.fromEntries(
+    Object.entries(values).filter(([key])=>{
       const [section,row,col]=key.split(':');
       return +col<width && (section==='header'||+row<height);
     })
@@ -374,19 +384,19 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       const {cellRow,cellCol,cellRspan,cellCspan}=cell.dataset;
       const r=Number(cellRow),c=Number(cellCol),endRow=r+Number(cellRspan||1)-1,endCol=c+Number(cellCspan||1)-1;
       if(row<r||row>endRow||col<c||col>endCol)continue;
-      const field=cell.querySelector<HTMLElement>('textarea,button');
+      const field=cell.querySelector<HTMLElement>('.rich-cell,button');
       if(!field)continue;
       const rect={section,startRow:r,startCol:c,endRow,endCol};
       anchorRectRef.current=rect;
       setCellRange(rect);
       field.focus();
-      if(field instanceof HTMLTextAreaElement)field.select();
+      field.querySelector<HTMLElement & {editor:import('@tiptap/core').Editor}>('.ProseMirror')?.editor.commands.selectAll();
       return;
     }
   };
   const insertLine=(axis:'row'|'col',at:number)=>{
     updateAttributes({ ...insertTableLine(axis,at,rows,headerRows,widths,bodyMerges,cellImages,stylePreset==='gap-matrix'?'✗':'',alignments),
-      separators: lines.active ? lines.insert(axis, at) : null });
+      cellContent:shiftCells(axis,at,cellContent), separators: lines.active ? lines.insert(axis, at) : null });
     const col=axis==='col'?at:cellRange?.startCol??0;
     const row=axis==='row'?at:cellRange?.startRow??0;
     requestAnimationFrame(()=>focusCell(axis==='col'&&cellRange?.section==='header'?'header':'body',row,col));
@@ -394,7 +404,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
   const addRow=()=>insertLine('row',rows.length);
   const addColumn=()=>insertLine('col',leafColCount);
   function enterCell(e:React.KeyboardEvent<HTMLDivElement>){
-    if(e.key!=='Enter'||e.shiftKey||e.nativeEvent.isComposing||!(e.target instanceof HTMLTextAreaElement))return;
+    if(e.key!=='Enter'||e.shiftKey||e.nativeEvent.isComposing||!(e.target instanceof Element && e.target.closest('.rich-cell')))return;
     const cell=e.target.closest<HTMLElement>('[data-cell-section]');
     if(!cell)return;
     e.preventDefault();
@@ -417,7 +427,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
     );
     updateAttributes({ rows: nextRows, bodyMerges: nextMerges,
       separators: tableSeparators(lines.values, headerRows.length, nextRows.length, leafColCount).values,
-      cellAlignments:trimAlignments(nextRows.length,leafColCount),cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
+      cellContent:trimCells(cellContent,nextRows.length,leafColCount),cellAlignments:trimCells(alignments,nextRows.length,leafColCount),cellImages:cellImages.filter(i=>i.section==="header"||i.row<nextRows.length) });
     setCellRange(null);
   };
 
@@ -429,7 +439,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       separators:tableSeparators(lines.values,headerRows.length,rows.length,nextCols).values,
       columnWidths:columnWidths(widths,nextCols),
       cellImages:cellImages.filter(i=>i.col<nextCols),
-      cellAlignments:trimAlignments(rows.length,nextCols),
+      cellContent:trimCells(cellContent,rows.length,nextCols),cellAlignments:trimCells(alignments,rows.length,nextCols),
     };
     const nextMerges = sanitizeBodyMerges(bodyMerges, nextRows.length, nextCols);
     setCellRange(null);
@@ -498,20 +508,30 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
 
   const handleMergeSelectedCells = () => {
     if (!normalizedSelection || !isMultiCellSelected) return;
+    const {startRow,endRow,startCol,endCol}=normalizedSelection;
+    const cells:[string,string][]=[];
     if (normalizedSelection.section === 'header') {
+      for(const p of headerPlacements.flat()){
+        if(isCellInSelection('header',p.gridRow,p.gridCol,p.rowSpan,p.colSpan,true))
+          cells.push([['header',p.gridRow,p.gridCol].join(':'),p.cell.text]);
+      }
       const nextHeaders = mergeHeaderRange(
         headerRows,
         leafColCount,
         normalizedSelection
       );
-      updateAttributes({ headerRows: nextHeaders });
+      updateAttributes({ headerRows: nextHeaders,cellContent:mergeCellContent(cellContent,cells) });
       const exp = expandHeaderRange(nextHeaders, leafColCount, normalizedSelection);
       setCellRange({ section: 'header', ...exp });
       return;
     }
+    for(let r=startRow;r<=endRow;r++)for(let c=startCol;c<=endCol;c++){
+      cells.push([['body',r,c].join(':'),rows[r][c]]);
+    }
     const result = mergeBodyRange(rows, bodyMerges, normalizedSelection);
     updateAttributes({
       rows: result.rows,
+      cellContent:mergeCellContent(cellContent,cells),
       bodyMerges: result.bodyMerges,
     });
     const exp = expandBodyRange(
@@ -558,21 +578,34 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       return;
     }
 
+    const nextContent:CellContent=Object.fromEntries(
+      Object.entries(cellContent).filter(([key])=>key.startsWith('body:'))
+    );
     if (headerRows.length > 1) {
-      const flatCols = Array.from({ length: leafColCount }, (_, i) => ({
-        text:
-          headerRows[headerRows.length - 1][i]?.text ||
-          headerRows[0][i]?.text ||
-          `Column ${i + 1}`,
-      }));
-      updateAttributes({ headerRows: [flatCols], separators:tableSeparators(lines.values,1,rows.length,leafColCount).values });
+      const {matrix}=buildHeaderGrid(headerRows,leafColCount);
+      const flatCols=Array.from({length:leafColCount},(_,col)=>{
+        const source=matrix[matrix.length-1][col]??matrix[0][col];
+        if(source){
+          const nodes=cellContent[['header',source.gridRow,source.gridCol].join(':')];
+          if(nodes)nextContent['header:0:'+col]=nodes;
+        }
+        return {text:source?.cell.text || 'Column '+(col+1)};
+      });
+      updateAttributes({ headerRows:[flatCols],cellContent:nextContent,
+        separators:tableSeparators(lines.values,1,rows.length,leafColCount).values });
       return;
     }
 
     const oldRow = headerRows[0];
+    oldRow.forEach((_,col)=>{
+      const nodes=cellContent[['header',0,headerPlacements[0][col].gridCol].join(':')];
+      const top=leafColCount>2 && (col===0 || (col===leafColCount-1 && col%2===1));
+      if(nodes)nextContent[['header',top?0:1,col].join(':')]=nodes;
+    });
     if (leafColCount < 2) return;
     if (leafColCount === 2) {
       updateAttributes({
+        cellContent:nextContent,
         headerRows: [
           [{ text: 'Group Header', colSpan: 2 }],
           [
@@ -606,7 +639,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
       }
     }
     updateAttributes({
-      headerRows: [topRow, subRow],
+      headerRows: [topRow, subRow],cellContent:nextContent,
       stylePreset:
         stylePreset === 'booktabs' ? 'grouped-ablation' : stylePreset,
     });
@@ -640,12 +673,16 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
 
     if(e.button!==0)return;
     if(e.shiftKey && anchorRectRef.current){
+      const anchor=anchorRectRef.current;
+      if(anchor.section===section && anchor.startRow===row && anchor.startCol===col &&
+          e.target instanceof Element && e.target.closest('.rich-cell'))return;
       e.preventDefault();
+      e.stopPropagation();
       selectThrough(rect);
       return;
     }
     // Only the field itself should start a native text selection.
-    if (e.target instanceof Element && !e.target.closest('textarea,button,input')) {
+    if (e.target instanceof Element && !e.target.closest('.rich-cell,button,input')) {
       e.preventDefault();
       root.current?.focus({preventScroll:true});
     }
@@ -865,7 +902,11 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
               deleteNode();
             }else{
               const {nextHeaders,nextRows}=selectedGrid();
-              updateAttributes({rows:nextRows,headerRows:nextHeaders,cellImages:cellImages.filter(i=>!isCellInSelection(i.section,i.row,i.col,1,1))});
+              updateAttributes({rows:nextRows,headerRows:nextHeaders,
+                cellContent:Object.fromEntries(Object.entries(cellContent).filter(([key])=>{
+                  const [section,r,c]=key.split(':');
+                  return !isCellInSelection(section as 'header'|'body',+r,+c,1,1);
+                })),cellImages:cellImages.filter(i=>!isCellInSelection(i.section,i.row,i.col,1,1))});
             }
             return;
           }
@@ -1214,7 +1255,7 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                             data-cell-col={p.gridCol}
                             data-cell-rspan={p.rowSpan}
                             data-cell-cspan={p.colSpan}
-                            onMouseDown={(e) =>
+                            onMouseDownCapture={(e) =>
                               beginCellDrag(
                                 e,
                                 'header',
@@ -1232,15 +1273,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           >
                             {imageAt('header',p.gridRow,p.gridCol,p.rowSpan,p.colSpan)}
                             {isViewMode || start>0 || print ? (
-                              <span className="whitespace-pre-wrap">{p.cell.text}</span>
+                              <RichCell value={p.cell.text} nodes={cellContent[['header',p.gridRow,p.gridCol].join(':')]} />
                             ) : (
-                              <TableField
+                              <RichCell paper={editor} nodes={cellContent[['header',p.gridRow,p.gridCol].join(':')]}
                                 data-find-field={['headerRows',p.rIdx,p.cIdx,'text'].join('.')}
                                 aria-label={`Header row ${p.gridRow+1}, column ${p.gridCol+1}`}
                                 value={p.cell.text}
-                                onChange={(e) =>
-                                  updateHeaderCell(p.rIdx, p.cIdx, e.target.value)
-                                }
+                                onChange={(text,nodes) => updateHeaderCell(p.rIdx,p.cIdx,text,nodes)}
                                 placeholder="Header"
                                 className={`w-full min-w-0 select-text bg-transparent outline-none rounded font-bold ${
                                   visual.headerShade === 'accent'
@@ -1326,20 +1365,14 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                           data-cell-col={cIdx}
                           data-cell-rspan={rowSpan}
                           data-cell-cspan={colSpan}
-                          onMouseDown={(e) =>
+                          onMouseDownCapture={(e) =>
                             beginCellDrag(e, 'body', rIdx, cIdx, rowSpan, colSpan)
                           }
                           className={`${cellPadding(cIdx,colSpan)} ${cellBorderClass} ${alignClass}`}
                         >
                           {imageAt('body',rIdx,cIdx,rowSpan,colSpan)}
                           {isViewMode || print ? (
-                            <span
-                              className={`block whitespace-pre-wrap min-h-[18px] ${
-                                isHighlightedProposed ? 'font-bold' : ''
-                              }`}
-                            >
-                              {val}
-                            </span>
+                            <RichCell value={val} nodes={cellContent[['body',rIdx,cIdx].join(':')]} className={isHighlightedProposed?'font-bold':''} />
                           ) : isStatusSymbol ? (
                             <button
                               type="button"
@@ -1361,15 +1394,13 @@ const AcademicTableComponent: React.FC<NodeViewProps> = ({
                               {val.trim()}
                             </button>
                           ) : (
-                            <TableField
+                            <RichCell paper={editor} nodes={cellContent[['body',rIdx,cIdx].join(':')]}
                               data-find-field={['rows',rIdx,cIdx].join('.')}
                               aria-label={`Row ${rIdx+1}, column ${cIdx+1}`}
                               value={val}
-                              onChange={(e) =>
-                                updateBodyCell(rIdx, cIdx, e.target.value)
-                              }
+                              onChange={(text,nodes) => updateBodyCell(rIdx,cIdx,text,nodes)}
                               placeholder="—"
-                              className={`w-full min-w-0 min-h-[18px] bg-transparent outline-none focus-within:bg-blue-50/70 rounded caret-blue-700 [&_textarea]:placeholder:text-slate-300 ${
+                              className={`w-full min-w-0 min-h-[18px] bg-transparent outline-none focus-within:bg-blue-50/70 rounded caret-blue-700 ${
                                 isHighlightedProposed ? 'font-bold' : ''
                               } ${alignClass}`}
                             />
@@ -1440,6 +1471,7 @@ export const AcademicTableNode = Node.create({
           ['', '', ''],
         ],
       },
+      cellContent: {default:{}, rendered:false},
       cellImages: {
         default: [],
         renderHTML:attrs=>attrs.cellImages?.length?{'data-cell-images':JSON.stringify(attrs.cellImages)}:{},

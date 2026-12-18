@@ -112,6 +112,7 @@ export interface TableSeparators {
 
 export interface AcademicTableData {
   separators?: TableSeparators | null;
+  cellContent?: import("../utils/cellContent").CellContent;
   cellAlignments?: CellAlignments;
   cellImages?: TableImage[];
   id: string;

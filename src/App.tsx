@@ -1,3 +1,4 @@
+import type { Editor as CellEditor } from '@tiptap/core';
 import {PdfImportModal} from './components/modals/PdfImportModal';
 import {PaperNote,PageBreak,runPaperAction,paperActions} from './extensions/AuthorTools';
 import {versions} from './utils/versions';
@@ -327,11 +328,13 @@ export default function App() {
     initial?: Partial<AcademicTableData>;
   }>({ open: false });
 
+  const [cellEditor,setCellEditor] = useState<CellEditor|null>(null);
   const [equationModal, setEquationModal] = useState<{
     open: boolean;
     editPos?: number;
     initialLatex?: string;
     initialIsInline?: boolean;
+    cell?: CellEditor;
   }>({ open: false });
 
   // ProseMirror commits every edit immediately. Batch only the React snapshot
@@ -926,6 +929,7 @@ export default function App() {
         ...data,
         cellAlignments: data.cellAlign === (tableModal.initial?.cellAlign ?? 'auto')
           ? tableModal.initial?.cellAlignments : {},
+        cellContent: tableModal.initial?.cellContent,
         cellImages: tableModal.initial?.cellImages,
         id: tableModal.initial?.id || `tbl-${Date.now()}`,
       });
@@ -935,9 +939,31 @@ export default function App() {
     }
   };
 
+  useEffect(()=>{
+    if(!editor || editor.isDestroyed)return;
+    const root=editor.view.dom;
+    const active=(event:Event)=>setCellEditor((event as CustomEvent).detail);
+    const equation=(event:Event)=>setEquationModal({open:true,initialIsInline:true,...(event as CustomEvent).detail});
+    root.addEventListener('cell-editor',active);
+    root.addEventListener('cell-equation',equation);
+    return ()=>{
+      root.removeEventListener('cell-editor',active);
+      root.removeEventListener('cell-equation',equation);
+    };
+  },[editor]);
+
   // Insert or Update Equation
   const handleConfirmEquation = (latex: string, isInline: boolean) => {
     if (!editor) return;
+    const {cell,editPos}=equationModal;
+    if(cell){
+      if(cell.isDestroyed)return;
+      if(editPos!==undefined){
+        cell.view.dispatch(cell.state.tr.setNodeMarkup(editPos,undefined,{latex}));
+        cell.commands.focus();
+      }else cell.chain().focus().insertContent({type:'inlineEquation',attrs:{latex}}).run();
+      return;
+    }
     if (typeof equationModal.editPos === 'number') {
       const tr = editor.state.tr.setNodeMarkup(equationModal.editPos, undefined, {
         ...editor.state.doc.nodeAt(equationModal.editPos)?.attrs,
@@ -1716,7 +1742,7 @@ export default function App() {
       const inlineMath = matchesShortcut(e, 'insertInlineEquation');
       if (inlineMath || matchesShortcut(e, 'insertEquation')) {
         e.preventDefault();
-        setEquationModal({ open: true, initialIsInline: inlineMath });
+        setEquationModal({ open: true, initialIsInline: inlineMath || !!cellEditor, cell:cellEditor??undefined });
         return;
       }
       if (matchesShortcut(e, 'pasteLatex')) {
@@ -1848,7 +1874,7 @@ export default function App() {
     findRequest,compact,sidebarOpen,setZoom,
     clearAllSelections,
     editor,
-    equationModal.open,
+    cellEditor, equationModal.open,
     figureModal.open,
     handleEditEquationFromNode,
     handleEditFigureFromNode,
@@ -2161,7 +2187,7 @@ export default function App() {
               />
 
               {/* Zone 2: Formatting Ribbon Toolbar */}
-              <RibbonToolbar
+              <RibbonToolbar cellEditor={cellEditor}
                 key={activePaperId}
                 onFind={() => setFindRequest({ replace: true })}
                 removedParts={removedParts}
@@ -2170,7 +2196,7 @@ export default function App() {
                 onInsertFigure={() => setFigureModal({ open: true })}
                 onInsertChart={() => setFigureModal({ open: true, chartMode: true })}
                 onInsertTable={() => setTableModal({ open: true })}
-                onInsertEquation={() => setEquationModal({ open: true })}
+                onInsertEquation={() => setEquationModal({ open: true, initialIsInline:!!cellEditor, cell:cellEditor??undefined })}
                 onInsertCitation={() => handleOpenReferences()}
               />
               {findRequest && editor && !editor.isDestroyed && <FindBar
@@ -2289,7 +2315,7 @@ export default function App() {
           />
 
           <EquationModal
-            isOpen={equationModal.open}
+            isOpen={equationModal.open} inlineOnly={!!equationModal.cell}
             nextEquationNumber={analysis.equationCount + 1}
             initialLatex={equationModal.initialLatex}
             initialIsInline={equationModal.initialIsInline}

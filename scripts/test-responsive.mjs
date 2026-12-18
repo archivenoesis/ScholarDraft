@@ -122,6 +122,8 @@ test('compact editor, abstract ranges and outside taps',async t=>{
       await target.click();
       await dock.locator('button').first().waitFor();
       const visible=await dock.evaluate(el=>[...el.querySelectorAll('button,select')].every(b=>{
+        // The separator picker keeps its options mounted inside a closed popover.
+        if(b.closest('[popover]:not(:popover-open)'))return true;
         const r=b.getBoundingClientRect();
         return r.left>=0&&r.right<=innerWidth&&r.top>=document.querySelector('.paper-viewport').getBoundingClientRect().bottom
           &&r.bottom<=innerHeight&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
