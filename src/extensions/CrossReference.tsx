@@ -58,11 +58,16 @@ function Reference({node,editor,selected}:NodeViewProps) {
   </NodeViewWrapper>;
 }
 
-const token=/\b(Fig\.?|Figure|Table)[ \u00a0]+([1-9]\d*|[IVXLCDM]+)\b/i;
+const token=/\b(Fig\.?|Figure|Table|Eq\.?|Equation|Alg\.?|Algorithm)(?:[ \u00a0]+|(?=\())(\([1-9]\d*\)|[1-9]\d*\b|[IVXLCDM]+\b)/i;
 const atCursor=new RegExp(token.source+'$', 'i');
 function resolve(doc:DocNode, match:RegExpMatchArray,template:TemplateId){
-  const kind=match[1].toLowerCase()==='table'?'academicTable':'academicFigure';
-  const target=targets(doc).find(t=>t.kind===kind && (String(t.number)===match[2]||
+  const prefix=match[1].toLowerCase();
+  const kind:AssetKind=prefix.startsWith('eq')?'academicEquation':
+    prefix.startsWith('alg')?'academicAlgorithm':prefix==='table'?'academicTable':'academicFigure';
+  const parenthesized=match[2].startsWith('(');
+  if(parenthesized&&kind!=='academicEquation')return null;
+  const number=parenthesized?match[2].slice(1,-1):match[2];
+  const target=targets(doc).find(t=>t.kind===kind && (String(t.number)===number||
     (kind==='academicTable'&&template==='ieee'&&toRoman(t.number)===match[2].toUpperCase())));
   return target?.id?{kind,targetId:target.id}:null;
 }

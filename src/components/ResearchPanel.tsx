@@ -351,7 +351,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       {!!history.length&&<details className="rounded-lg border border-slate-200 p-2.5">
         <summary className="cursor-pointer font-semibold text-blue-950">Check history ({history.length})</summary>
         <div className="max-h-56 overflow-auto divide-y divide-slate-200">
-          {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-2 py-2">
+          {historyRows.map(({item,score})=><div key={item.checkedAt} className="flex items-center gap-0.5 py-2">
             <button type="button" className="min-w-0 flex-1 break-words text-left text-blue-900 hover:underline" onClick={()=>setPast(item.checkedAt)}>
               {new Date(item.checkedAt).toLocaleString()}<br/>
               {item.sectionOnly?(item.findings[0]?.title||'Section'):item.pdf?'PDF':item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
@@ -363,7 +363,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
               onClick={()=>refresh({save:item.checkedAt,saved:!item.saved})}>
               <Bookmark size={18} aria-hidden="true" fill={item.saved?'currentColor':'none'}/>
             </button>
-            <button type="button" className="w-20 shrink-0 whitespace-nowrap text-red-700" onBlur={()=>setDeleting(undefined)} onClick={()=>{
+            <button type="button" className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-2 text-red-700 hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-600" onBlur={()=>setDeleting(undefined)} onClick={()=>{
               if(deleting!==item.checkedAt){setDeleting(item.checkedAt);return;}
               setDeleting(undefined);
               refresh(item.checkedAt);

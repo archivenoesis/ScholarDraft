@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Editor } from '@tiptap/react';
-import { ArrowUpRight, Image, Link2, Search, Table2, X } from 'lucide-react';
+import { ArrowUpRight, Heading, Image, Link2, ListOrdered, Search, Sigma, Table2, X } from 'lucide-react';
 import { targets } from '../extensions/CrossReference';
 import { assetLabel,sectionLabel } from '../utils/crossReferences';
 import type { TemplateId } from '../types/paper';
@@ -33,7 +33,8 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
   const label=(item:typeof items[number])=>item.kind==='heading'?sectionLabel(item.title):assetLabel(item.kind,item.number,template);
   const matches=items.filter(item=>{
     const group=groups[item.kind];
-    const text=[label(item),group.slice(0,-1)+' '+item.number,item.kind==='academicFigure'?'Fig '+item.number:'',item.title].join(' ');
+    const short=item.kind==='academicFigure'?'Fig':item.kind==='academicEquation'?'Eq':item.kind==='academicAlgorithm'?'Alg':'';
+    const text=[label(item),group.slice(0,-1)+' '+item.number,short && short+' '+item.number,short && short+'. '+item.number,item.title].join(' ');
     return (filter==='All'||filter===group)&&text.toLowerCase().includes(query.trim().toLowerCase());
   });
   const {from,to,$from}=editor.state.selection;
@@ -63,7 +64,7 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
     <div className="max-h-[45vh] overflow-auto border-y border-slate-100 p-2">
       {!matches.length&&<p className="p-6 text-center text-sm text-slate-500">{items.length?'No matching items.':'Insert a section or numbered item first.'}</p>}
       {matches.map(item=>{
-        const Icon=item.kind==='academicFigure'?Image:Table2;
+        const Icon={academicFigure:Image,academicTable:Table2,academicEquation:Sigma,academicAlgorithm:ListOrdered,heading:Heading}[item.kind];
         return <button key={item.id} type="button" disabled={!valid||!item.id} onClick={()=>insert(item)}
           className="group flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm enabled:hover:bg-slate-50 disabled:opacity-50">
           <Icon size={17} className="shrink-0 text-slate-500"/>
@@ -73,6 +74,6 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
         </button>;
       })}
     </div>
-    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Type “table 1” or “fig 1” in your paper, then press Space or Tab. Linked numbers update automatically.':'Place the cursor in a paragraph before inserting a reference.'}</p>
+    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Type “Fig. 1”, “Table 1”, “Eq. (1)” or “Algorithm 1” and press Space or Tab. Linked numbers update automatically.':'Place the cursor in a paragraph before inserting a reference.'}</p>
   </dialog>;
 }

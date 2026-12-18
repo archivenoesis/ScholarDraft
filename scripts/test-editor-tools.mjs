@@ -17,6 +17,7 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await page.route('https://**/*',route=>route.abort());
   await page.goto(server.resolvedUrls.local[0]+'?template=ieee');
   const prose=page.locator('.paper-prose');
+  await prose.waitFor({timeout:30000}); // A cold Vite run may need to rebuild dependencies.
   const button=name=>page.getByRole('button',{name,exact:true});
   const get=type=>prose.evaluate((el,type)=>el.editor.getJSON().content.find(n=>n.type===type)?.attrs,type);
   const table=prose.locator('.node-academicTable');
@@ -98,8 +99,9 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   assert.ok((await borders())[1].every(([bottom])=>bottom==='3px'));
   await cell(1,2).press('Enter');
   assert.ok(await cell(2,2).evaluate(e=>e.contains(document.activeElement)));
-  await cell(2,2).press('End');
-  await cell(2,2).press('Shift+Enter');
+  // Keep focus in the nested editor instead of refocusing its wrapper on each key.
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Enter');
   await page.keyboard.type('Second');
   assert.equal(await cell(2,2).innerText(),'E\nSecond');
   const input=page.locator('.block-tools-dock').getByLabel('Cell image file');
@@ -204,6 +206,33 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   assert.equal(group.headerRows[1][2].text,'Last');
   assert.equal(group.bodyMerges[0].rowSpan,3);
   assert.equal(group.rows[2][3],'9');
+  await prose.evaluate(el=>{
+    el.editor.commands.setContent({type:'doc',content:[
+      {type:'paragraph'},
+      {type:'academicEquation',attrs:{id:'force',latex:'F=ma'}},
+      {type:'academicAlgorithm',attrs:{id:'sort',caption:'Sort values',steps:'return values'}},
+      {type:'paragraph'},
+    ]});
+    el.editor.chain().focus().setTextSelection(1).run();
+  });
+  await button('Cross-reference').click();
+  const picker=page.getByRole('dialog',{name:'Insert cross-reference'});
+  await button('Equations').click();
+  await picker.getByLabel('Search reference targets').fill('Eq 1');
+  await picker.getByRole('button',{name:/Eq\. \(1\)/}).click();
+  await page.keyboard.type(' and Algorithm 1, Equation 1. Eq. (1)');
+  await page.keyboard.press('Tab');
+  await prose.evaluate(el=>el.editor.view.pasteText(' See Alg. 1 or Eq.(1), not Equation 12.'));
+  await refs.nth(5).waitFor();
+  assert.deepEqual(await refs.allInnerTexts(),['Eq. (1)','Algorithm 1','Eq. (1)','Eq. (1)','Algorithm 1','Eq. (1)']);
+  assert.ok((await prose.innerText()).includes('not Equation 12.'));
+  await prose.evaluate(el=>el.editor.commands.insertContentAt(0,[
+    {type:'academicEquation',attrs:{id:'first-eq',latex:'a=b'}},
+    {type:'academicAlgorithm',attrs:{id:'first-alg',caption:'Read values',steps:'read values'}},
+  ]));
+  assert.deepEqual(await refs.allInnerTexts(),['Eq. (2)','Algorithm 2','Eq. (2)','Eq. (2)','Algorithm 2','Eq. (2)']);
+  await refs.nth(1).click();
+  assert.equal(await prose.evaluate(el=>el.editor.state.selection.node?.attrs.id),'sort');
   for (const template of ['ieee','apa','imrad','slr','blank']) {
     if(template!=='ieee')await page.goto(server.resolvedUrls.local[0]+'?template='+template);
     await prose.evaluate(el=>{
