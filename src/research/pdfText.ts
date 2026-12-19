@@ -2,7 +2,7 @@ import type {Section} from './sections';
 import {tokenCount} from './offline.mjs';
 
 export type PdfLine = {text:string;x:number;y:number;size:number;end?:number};
-export type PdfExclusions = Record<'tables'|'figures'|'equations'|'keywords'|'subheadings',number>;
+export type PdfExclusions = Record<'tables'|'figures'|'equations'|'keywords'|'subheadings',number> & {algorithms?:number};
 export type PdfInput = {name:string;pages:number;empty:number;sections:Section[];words:number;excluded:PdfExclusions};
 type Item = {str:string;transform:number[];width:number;height:number;hasEOL:boolean};
 

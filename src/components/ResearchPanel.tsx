@@ -10,6 +10,9 @@ import { verifyModel } from '../research/install';
 import bundledStandard from '../../models/english-v2.sdmodel?inline';
 import { MIN_WORDS, eligibleProse, tokenCount, skippedReason, type Model } from '../research/offline.mjs';
 import { reviewUnits, sectionsOf } from '../research/sections';
+import {highlightGroups, scoreReason, type Highlight} from '../research/passageHighlights';
+import {probePassage,revisionChecks} from '../research/revisionAdvice';
+import {passageDecision,reviewBand} from '../research/offline.mjs';
 import {paperShare,scoreDocument} from '../research/offline.mjs';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
 import benchmark from '../../docs/research/passage-benchmark.json';
@@ -85,7 +88,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     window.addEventListener('checks-expired',expired);
     return ()=>window.removeEventListener('checks-expired',expired);
   },[historyKey]);
-  const [review, setReview] = useState<Review>();
+  // Keep the full editor text available for trial edits only while the check is open.
+  const [review, setReview] = useState<{report:Review;texts:string[]}>();
   const reportCard=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if(home&&(review||past))reportCard.current?.scrollIntoView({block:'nearest'});
@@ -236,6 +240,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     try {
       const findings:Finding[]=[];
       let words=0;
+      const doc=editor?.state.doc;
       const all=editor?sectionsOf(editor.state.doc,template,selected?editor.state.selection:undefined,splitSubsections):pdf!.sections;
       const index=scope==='abstract'?all.findIndex(section=>section.kind==='abstract'):scope;
       if(index===-1)throw Error('No abstract found. Add text in the Abstract block or under an Abstract heading.');
@@ -266,7 +271,33 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
         const result=measure(text,section.kind,mode==='deep'?undefined:model,neural,enhanced);
-        findings.push({...section,result,excerpt:pdf?text:text.slice(0,320)});
+        // Local readings are display-only. Never include them in paper scoring.
+        const highlights:Highlight[]=[];
+        const groups=result?highlightGroups(text,section.ranges,doc):[];
+        for(const [j,group] of groups.entries()){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          signal.throwIfAborted();
+          const part=text.slice(group.start,group.end).trim();
+          if(!eligibleProse(part))continue;
+          setBusy(status+' · highlight '+(j+1)+' of '+groups.length);
+          const localNeural=await engine?.analyze(part,()=>{});
+          signal.throwIfAborted();
+          const local=measure(part,section.kind,mode==='deep'?undefined:model,localNeural,enhanced);
+          if(!local)continue;
+          const band=(strict:boolean)=>{
+            const row=passageDecision(section.kind,local,strict);
+            return {value:row.value,reason:scoreReason(row),signal:reviewBand(row.signal,row.comparison,strict,row.beforeAgreement,row.extra?.prior)};
+          };
+          highlights.push({...group,normal:band(false),strict:band(true)});
+        }
+        const revisions=revisionChecks(text,section.ranges,doc,!!pdf);
+        const allLow=highlights.length>1&&highlights.every(h=>h.normal.signal==='lower');
+        // Extra full neural passes are expensive. Deep and Hybrid users can
+        // test a sentence explicitly, using the same mode as the original.
+        const probe=result&&result.value>=75&&mode==='standard'&&wordCount<=1200&&(allLow||!revisions.length)
+          ?await probePassage(text,part=>measure(part,section.kind,model,undefined,enhanced)?.value,signal,section.ranges,doc,!!pdf)
+          :undefined;
+        findings.push({...section,result,highlights,revisions,probe,excerpt:pdf?text:text.slice(0,320)});
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       signal.throwIfAborted();
@@ -279,7 +310,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       if(id===scan.current&&!signal.aborted){
         const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:'v2'};
-        setReview(report);
+        setReview({report,texts:sections.map(s=>s.text)});
         setPast(undefined);
         refresh(report);
       }
@@ -298,7 +329,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <ResearchResults key={past.checkedAt} review={past} history={history} editor={editor} archived/>
       </div>}
 
-      {review&&!past&&<ResearchResults review={review} history={history} editor={editor}/>}
+      {review&&!past&&<ResearchResults key={review.report.checkedAt} review={review.report} history={history} editor={editor}
+        texts={review.texts} model={model}/>}
   </>;
   const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
   return (
@@ -351,7 +383,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           <h3 className="font-display font-semibold text-sm text-slate-950">{home?'Check settings':'Research AI Check'}</h3>
           <span className="ml-auto text-[10px] font-semibold uppercase tracking-wider text-slate-500">Beta</span>
         </div>
-        {!home&&!review && <p>Compare English prose with patterns learned from human and AI-generated research writing.</p>}
+        {!home&&!review && <p>Check English prose for AI writing patterns.</p>}
       </div>
 
       {!home&&past&&results}
@@ -406,13 +438,13 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           <input type="checkbox" disabled={!!busy} checked={splitSubsections}
             onChange={e=>{clearResults();resetPicker();setSplitSubsections(e.target.checked);}}/>Show subsections separately
         </label>}
-        {!home&&!paragraphs&&<p className="text-[11px]">Numbered and bulleted items count as prose. {splitSubsections?'Each subsection needs 80 words for its own score.':'Subsections share their parent score.'}</p>}
+        {!home&&!paragraphs&&<p className="text-[11px]">{splitSubsections?'Each subsection needs 80 words for its own score.':'Subsections share their parent score.'}</p>}
         {paragraphs&&<div className="text-[11px]">
           <label className="flex items-center gap-2 font-medium text-slate-900">
             <input type="checkbox" disabled={!!busy} checked={groupShort}
               onChange={e=>{clearResults();setGroupShort(e.target.checked);}}/>Combine adjacent short paragraphs
           </label>
-          <p className="mt-1">{groupShort?'Short paragraphs in the same section can share one score. Each passage':'Each paragraph'} needs at least {MIN_WORDS} English words.</p>
+          <p className="mt-1">{groupShort?'Each group':'Each paragraph'} needs at least {MIN_WORDS} English words.</p>
         </div>}
       </div>
 
@@ -425,15 +457,15 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       </div>
       {!review&&<div>
         <p className="flex items-center gap-1 text-slate-800 font-semibold mb-1"><LockKeyhole size={13}/>Private · On device</p>
-        <p>{mode==='standard'?'Fast statistical check using wording and sentence patterns.':
-          mode==='deep'?'Checks short passages with a neural model and weighs wording across the section. Uses your CPU and may take longer.':
-          'Combines Standard and Deep equally. Compare both scores and see where they agree.'}</p>
+        <p>{mode==='standard'?'Checks wording and sentence patterns.':
+          mode==='deep'?'Adds neural analysis. May take longer.':
+          'Averages Standard and Deep scores.'}</p>
         <label className="mt-3 flex items-center gap-2 font-semibold text-blue-950">
           <input type="checkbox" checked={enhanced} disabled={!!busy}
             onChange={e=>{clearResults();setEnhanced(e.target.checked);}}/>Enhanced draft check
         </label>
-        <p className="text-[11px]">Looks for patterns in newer AI drafts and humanized text. Heavily edited human writing can also match. Switch off for the earlier scoring method.</p>
-        <p className="text-[11px] mt-1">Unsaved checks and excerpts expire after one hour. Bookmark a report in Check history to keep it on this device. Removing the bookmark starts a new one-hour timer.{!home&&' To check a PDF, open AI Check on Home.'}</p>
+        <p className="text-[11px]">Includes newer and rewritten AI drafts. Human edits can also match.</p>
+        <p className="text-[11px] mt-1">Reports and excerpts expire after an hour unless bookmarked.{!home&&' To check a PDF, open AI Check on Home.'}</p>
       </div>}
 
       {error&&<p role="alert" className="text-amber-900 break-words">{error}</p>}
@@ -471,28 +503,25 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           {mode!=='standard'&&installed&&<div className="flex justify-between items-center"><span>Deep {deepVersion} · Model {spec.version}</span>
             <button type="button" className="flex items-center gap-1 hover:underline" onClick={()=>manageDeep('remove')}><Trash2 size={11}/>Remove Deep</button></div>}
         </div>}
-      <div className="border-l-2 border-amber-400 pl-2.5 text-[11px] leading-relaxed">
-        <strong className="text-slate-800">A score is not a percentage of AI authorship.</strong> Human writing can trigger high scores. Never use a result as evidence of misconduct.
-      </div>
+      {!review&&!past&&<p className="border-l-2 border-amber-400 pl-2.5 text-[11px]">Human writing can score high. A score cannot prove authorship.</p>}
 
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">How to read a check</summary>
         <p>{signalNote}</p>
         {scoreBands.map(b=><p key={b.min}><strong>{b.range}</strong> {b.label}</p>)}
-        <p>Passage flags group both ranges below 40 as lower. Conflicting evidence can make a flag uncertain. The passage average weights each score by its checked word count.</p>
-        <p>With at least three distinct eligible sections, the overall score gives {100*paperShare}% weight to a whole-paper check and {100*(1-paperShare)}% to the passage average. For 1,000 to 20,000 checked words, an enhanced match across all eligible sections can raise the weighted score. The combined whole-paper comparison uses three models together. It is experimental and can flag human writing. For a high enhanced match, each checked passage shows the paper score alongside its own score. A recurring sentence match can set a minimum of 75 for the paper. It leaves individual passage scores unchanged. A sustained draft pattern means two overlapping 150-word samples matched, sometimes across a section break. For 4–10 sections and up to 5,000 checked words, the checker can also show how the result changes without each section. At least 1,000 checked words must remain. Selections and papers without a whole-paper reading use the passage average alone.</p>
-        <p>The paper check uses wording across the checked text and the passage average. Deep also uses neural evidence. When two or more sections match draft patterns, a second check measures how consistently those patterns recur. The stronger reading supplies the whole-paper score.</p>
-        <p>Whole-paper and passage results can disagree, especially with a mixture of original and generated sections. Inspect individual passages before drawing conclusions.</p>
-        <p>For long introductions and body text with a draft signal, the checker averages wording features across sentence groups. A separate check looks for wording shared by generated and rewritten drafts.</p>
-        <p>A strong draft match is averaged with a lower base score. When both draft checks support the match, their joint score sets a minimum for each mode. The checks share wording features, so they can make the same mistake. Conclusions, conflicting matches and matches to edited human writing keep their base scores.</p>
-        <p>A low score with a distinct draft match appears as uncertain. With stricter flags, weak support or a high score reached only through the joint or enhanced check makes the result uncertain. The numbers stay the same.</p>
-        <p>Enhanced draft check uses the strongest qualifying comparison as a minimum score for each mode. It checks scientific abstracts, technical reasoning in non-abstract passages of at least 250 words and generated or rewritten drafts. It skips ambiguous draft matches and recognized edits of human originals. For passages under 100 words, Enhanced Standard keeps a high score uncertain if it has no separate match and either the base score is below 75 or the final score is below 80.</p>
-        <p>Enhanced Standard also compares writing patterns by section. For structured abstracts it checks the wording with and without headings. These checks can raise the signal to 75 or flag a high score despite conflicting evidence. Conclusions stay uncertain when both section classifiers oppose a flag based on general agreement alone. Stricter review keeps disputed high scores uncertain. The checks share evidence and can make the same mistake.</p>
-        <p>Coverage counts checked words among extracted prose. The flagged share counts words in higher-signal passages. Agreement counts where both models chose the same band. Amber highlights mean higher, lilac uncertain and blue lower.</p>
-        <p>Each passage needs {MIN_WORDS} English word tokens. Checks include table text and equations. Formulas and numbers alone cannot earn a prose score. The editor skips metadata, citations, figures, algorithms and references. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
-        <p>Comparisons look for patterns in generated drafts, AI-polished human writing and AI drafts rewritten by paraphrasers or humanizers. Style, subject and translation can produce similar patterns. A weak match cannot rule out editing.</p>
-        <p>Only some abstracts show a closest group among GPT, Claude, Gemini, DeepSeek, Qwen and Gemma. A different model or a person could write similarly.</p>
-        <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Its base score for conclusions and body text needs both combined and wording evidence to reach 75. Open “Why this score?” for the calculation.</p>
+        <p>Each score needs {MIN_WORDS} English words. In PDFs, check the extracted text for missing words and misplaced headings or tables.</p>
+        <p>Highlights score smaller groups separately. A section can score high even if its groups score low.</p>
+        <p>Stricter flags mark weak or conflicting evidence as uncertain. Scores stay the same.</p>
+        <p>Use “Test a paragraph” to check a draft in context. Short paragraphs share the surrounding passage score. Clarity edits are optional and may raise or lower the score.</p>
+        <details>
+          <summary className="cursor-pointer font-semibold">How scores are calculated</summary>
+          <div className="mt-2 space-y-2">
+            <p>Passage scores are weighted by word count. With at least three eligible sections, the whole paper contributes {100*paperShare}% and the passage average contributes {100*(1-paperShare)}%.</p>
+            <p>A strong draft match can raise the base score. Two matching checks can set a minimum. Enhanced comparisons can also raise the paper score without changing individual scores.</p>
+            <p>Deep combines neural and wording evidence. Hybrid averages Standard and Deep. Open “Why this score?” to see the calculation for each passage.</p>
+            <p>Coverage measures the share of extracted prose checked. Agreement counts passages where both models chose the same band.</p>
+          </div>
+        </details>
       </details>
       <details className="border-t pt-3 border-slate-200 space-y-2 text-[11px]">
         <summary className="cursor-pointer font-semibold text-slate-800 text-xs">Benchmark • {count(tested)} passages</summary>

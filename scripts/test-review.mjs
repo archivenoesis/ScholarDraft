@@ -9,10 +9,117 @@ import Papa from 'papaparse';
 import {chromium} from 'playwright-core';
 import {emptyExclusions,pdfSections,linesOf} from '../src/research/pdfText.ts';
 import {paragraphsOf,reviewUnits} from '../src/research/sections.ts';
+import {revisionChecks,skippedAdvice,revisionText,probePassage,probeSummary,promptsIn,sentencesOf,replaceSpan,suggestedParagraph,trialParagraphs} from '../src/research/revisionAdvice.ts';
+import {highlightGroups,highlightClass,scoreReason,highlightTitle,groupComparison,localFlags} from '../src/research/passageHighlights.ts';
 import {checkReport} from './check-report.mjs';
 
 const sample='We compared the rainfall at the study site with that of a nearby field. The team also recorded the water levels in the river at the end of each week. '.repeat(4);
 const short='We took samples of the water in a nearby river. '.repeat(4).trim();
+
+test('revision advice locates wording and distinguishes evidence from editorial checks',()=>{
+  const a='We used standard procedures.', b='The score was significantly higher.';
+  const hits=revisionChecks(a+'\n'+b,[{from:1,to:1+a.length},{from:70,to:70+b.length}],{textBetween:from=>from===1?a:b});
+  assert.deepEqual(hits.map(h=>h.sentence),[1,2]);
+  assert.equal(hits[1].ranges[0].from,70+b.indexOf('significantly'));
+  assert.match(revisionText(hits[0]).edit,/procedure/);
+  assert.equal(hits[0].example,'We used [procedure name].');
+  assert.match(hits[1].example,/The score was significantly higher .*estimate/);
+  assert.match(skippedAdvice(40),/40 more words.*80 words/);
+  assert.deepEqual(revisionChecks('We interviewed 24 nurses.'),[]);
+});
+
+test('edits preserve actual details and avoid asking for evidence already supplied',()=>{
+  const a='It should be noted that the 12 readings may differ [3].';
+  const b='The samples were collected at 08:00.';
+  const c='In order to control for age, we paired participants.';
+  assert.deepEqual(revisionChecks([a,b,c].join(' ')).map(h=>h.example),[
+    'The 12 readings may differ [3].','[Person or system] collected the samples at 08:00.',
+    'To control for age, we paired participants.'
+  ]);
+  assert.deepEqual(revisionChecks('Recent studies found a shift [4]. The rate was significantly higher (5% vs 1%). Participants were selected using stratified sampling.'),[]);
+  const text=a+'\n'+b+' '+c;
+  assert.equal(replaceSpan(text,sentencesOf(text)[1],'Another step.'),a+'\nAnother step. '+c);
+  assert.equal(replaceSpan(text,sentencesOf(text)[1],''),a+'\n'+c);
+  assert.equal(revisionChecks(b+' '+b)[1].first,1);
+  assert.deepEqual(promptsIn(revisionChecks(a)[0].example,a),[]);
+  assert.equal(revisionChecks('The purpose of this study was to compare seasons.')[0].example,'This study aimed to compare seasons.');
+  assert.equal(revisionChecks('A GPS unit was used to map the sites.')[0].example,'[Operator] used a GPS unit to map the sites.');
+});
+
+test('PDF trial edits span wrapped lines without moving later sentences',()=>{
+  const text='We ran the test. We conducted an\nanalysis of the results. We saved them.';
+  const [hit]=revisionChecks(text,[],undefined,true);
+  assert.equal(hit.sentence,2);
+  assert.equal(replaceSpan(text,sentencesOf(text,true)[1],hit.example),'We ran the test. We analyzed the results. We saved them.');
+});
+
+test('paragraph trials keep surrounding text and compose suggestions only inside the chosen paragraph',()=>{
+  const block='In order to compare the sites, we ran a test. We conducted an analysis of the readings.';
+  const text='Earlier notes.\n'+block+'\nLater notes.';
+  const paragraph=trialParagraphs(text)[1];
+  const edited=suggestedParagraph(paragraph.text);
+  assert.equal(edited,'To compare the sites, we ran a test. We analyzed the readings.');
+  assert.equal(replaceSpan(text,paragraph,edited),'Earlier notes.\n'+edited+'\nLater notes.');
+  assert.equal(replaceSpan(text,paragraph,''),'Earlier notes.\nLater notes.');
+  const wrapped=text.replace('an analysis','an\nanalysis');
+  assert.equal(trialParagraphs(wrapped,true)[1].text,block);
+  assert.equal(replaceSpan(wrapped,trialParagraphs(wrapped,true)[1],edited),replaceSpan(text,paragraph,edited));
+});
+
+test('a high full reading with low groups shows the actual stage and sampled sentence effect',async()=>{
+  const r={value:75.3,words:220,extra:{name:'Technical reasoning',prior:30,points:75.3}};
+  const groups=[12,35].map(value=>({normal:{signal:'lower',value},strict:{signal:'uncertain',value}}));
+  assert.match(groupComparison(r,groups,false),/12.0–35.0.*220 words.*75.3/);
+  assert.equal(groupComparison(r,groups,true),undefined);
+  assert.match(scoreReason(r),/30.0 → 75.3.*Technical reasoning/);
+  const text='We measured the distinctive shift. '+sample.repeat(2);
+  const signal=new AbortController().signal;
+  const probe=await probePassage(text,s=>s.includes('distinctive')?76:32,signal,
+    [{from:10,to:text.length+10}],{textBetween:()=>text});
+  assert.deepEqual(probe.ranges,[{from:10,to:10+text.indexOf('.')+1}]);
+  assert.equal(probe.tested,8);
+  assert.equal(probe.sentence,1);
+  assert.match(probeSummary(r,probe),/75.3 → 32.0.*sentence 1/);
+  assert.match(probeSummary(r,{...probe,without:75.31}),/None/);
+  assert.equal(await probePassage(short+short,()=>assert.fail('Too short'),signal),undefined);
+});
+
+test('explain actual threshold crossings without crediting inactive comparisons',()=>{
+  const r={value:75,extra:{name:'Section wording comparison',points:75,prior:5}};
+  const reason=scoreReason(r);
+  assert.match(reason,/5\.0 → 75\.0.*Section wording comparison.*minimum/);
+  assert.ok(highlightTitle({value:75,signal:'uncertain',reason}).includes(reason));
+  assert.equal(scoreReason({...r,extra:{...r.extra,prior:75}}),undefined);
+  assert.equal(scoreReason({...r,extra:{...r.extra,conflict:true}}),undefined);
+  assert.match(scoreReason({value:78,beforeAgreement:52,agreement:78}),/joint score/);
+  assert.match(scoreReason({value:76,baseStandard:60,pattern:92}),/draft match/);
+  assert.equal(scoreReason({value:85,baseStandard:85,pattern:50}),undefined);
+});
+
+test('local flags preserve the original highlight index and respect stricter flags',()=>{
+  const low={signal:'lower',value:12};
+  const groups=[{normal:low,strict:low},{normal:{signal:'higher',value:78},strict:{signal:'uncertain',value:78}}];
+  assert.deepEqual(localFlags(groups,false).map(g=>g.index),[1]);
+  assert.deepEqual(localFlags(groups,true),[]);
+  assert.deepEqual(localFlags(undefined,false),[]);
+});
+
+test('local shades respect uncertain flags and sentence boundaries',()=>{
+  for(const [signal,value,deep] of [['lower',19.99,true],['lower',20,false],['uncertain',95,false],['higher',89.99,false],['higher',90,true]]){
+    assert.equal(highlightClass({signal,value}),'research-'+signal+(deep?' research-deep':''));
+  }
+  const line=sample.repeat(2).trim();
+  const doc={textBetween:()=> 'Introduction: '+line};
+  const groups=highlightGroups(line,[{from:5,to:19+line.length}],doc);
+  assert.ok(groups.length>=2);
+  assert.equal(groups.map(g=>line.slice(g.start,g.end)).join(''),line);
+  for(const g of groups){
+    assert.ok(tokenCount(line.slice(g.start,g.end))>=80);
+    assert.deepEqual(g.ranges,[{from:19+g.start,to:19+g.end}]);
+  }
+  assert.deepEqual(highlightGroups(sample,[]),[]);
+  assert.deepEqual(highlightGroups(line,[{from:1,to:2,block:true}],doc),[]);
+});
 
 test('group short prose once, inside the section and without crossing editor gaps',()=>{
   const section=(...parts)=>({title:'Introduction',kind:'introduction',text:parts.join('\n'),
@@ -138,6 +245,21 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await button('Check paper').click();
   await panel.getByText('Passage heatmap').waitFor();
   const tile=panel.getByRole('button',{name:/^1 · Introduction ·/});
+  await button('Test a paragraph').click();
+  const paragraphDraft=panel.getByLabel('Trial paragraph',{exact:true});
+  const paragraphPicker=panel.getByLabel('Paragraph to test');
+  await paragraphPicker.selectOption('1');
+  assert.equal(await paragraphDraft.inputValue(),'Second paragraph.');
+  await paragraphDraft.fill('Our second paragraph.');
+  await button('Check my edit').click();
+  await panel.getByText(/separate comparison needs.*Full passage/s).waitFor();
+  await paragraphPicker.selectOption('0');
+  assert.equal(await paragraphDraft.inputValue(),sample.trim());
+  await paragraphPicker.selectOption('1');
+  assert.equal(await paragraphDraft.inputValue(),'Our second paragraph.');
+  await button('Reset paragraph').click();
+  assert.equal(await paragraphDraft.inputValue(),'Second paragraph.');
+  await button('Close test').click();
   await tile.click();
   assert.equal(await tile.getAttribute('aria-pressed'),'true');
   await button('Clear passage highlight').click();
@@ -151,25 +273,70 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await button('Clear passage highlight').click();
   await focus.first().waitFor({state:'detached'});
   await editor.locator('.writing-suggestion').first().waitFor();
+  await editor.evaluate((el,[a,b])=>el.editor.commands.setContent('<h2>Introduction</h2><p>'+a+'</p><p>'+b+'</p>'),[weak,rewritten]);
+  const mixedDoc=await doc();
+  await button('Check paper').click();
+  await button('Test a paragraph').click();
+  await paragraphPicker.selectOption('1');
+  await button('Try suggested edits').click();
+  assert.match(await paragraphDraft.inputValue(),/estimate with units/);
+  assert.ok(await button('Check my edit').isDisabled());
+  await paragraphDraft.fill(rewritten.replace('significantly higher','higher'));
+  await button('Check my edit').click();
+  await panel.getByText(/Paragraph 2 alone · .* → .*Full passage · .* → /s).waitFor();
+  await button('Test without this paragraph').click();
+  await panel.getByText(/Without paragraph 2 · Full passage/).waitFor();
+  await button('Close test').click();
+  assert.deepEqual(await doc(),mixedDoc);
+  await button('Highlight sections').click();
+  const localMarks=editor.locator('[title*="AI signal ·"]');
+  await localMarks.nth(1).waitFor();
+  assert.equal(await localMarks.count(),2);
+  await panel.getByLabel('Stricter flags').check();
+  await editor.locator('.research-uncertain').first().waitFor();
+  assert.equal(await editor.locator('.research-higher').count(),1);
+  assert.deepEqual(await doc(),mixedDoc);
+  await panel.getByLabel('Stricter flags').uncheck();
+  await button('Highlight sections').click();
   await editor.evaluate((el,json)=>el.editor.commands.setContent(json),before);
   await button('Paragraphs').click();
   await button('Check paper').click();
   await panel.getByText('Paper results').waitFor();
-  await panel.getByText(/of 2 checked paragraphs with higher signal/).waitFor();
+  await panel.getByText(/of 2 paragraphs flagged/).waitFor();
   assert.equal(await panel.getByRole('button',{name:/Jump to Introduction/}).count(),3);
   await button('Highlight paragraphs').click();
   await editor.locator('.research-higher').first().waitFor();
+  const effect=panel.locator('details').filter({hasText:'Significance alone'}).last();
+  await effect.getByRole('button',{name:'Show in paper'}).first().click();
+  assert.equal(await editor.locator('.research-edit').innerText(),'significantly higher');
+  await button('Clear passage highlight').click();
+  assert.deepEqual(await doc(),before);
   const score=await panel.getByRole('status').locator('strong').first().innerText();
+  await effect.getByRole('button',{name:'Test sentence 1',exact:true}).click();
+  const trial=panel.getByLabel('Trial sentence');
+  assert.match(await trial.inputValue(),/estimate with units/);
+  assert.equal(await button('Check my edit').isDisabled(),true);
+  await trial.fill('The two groups differed in the rate of change.');
+  await button('Check my edit').click();
+  await panel.getByText(/With your edit · Full passage .* → /).waitFor();
+  await button('Test without this sentence').click();
+  await panel.getByText(/Without sentence 1 · Full passage .* → /).waitFor();
+  await button('Close test').click();
+  assert.deepEqual(await doc(),before);
+  assert.equal(await panel.getByRole('status').locator('strong').first().innerText(),score);
   await panel.getByLabel('Stricter flags').check();
-  await panel.getByText(/1 of 2 checked paragraphs with higher signal/).waitFor();
+  await panel.getByText(/1 of 2 paragraphs flagged/).waitFor();
   await editor.locator('.research-uncertain').first().waitFor();
   assert.equal(await panel.getByRole('status').locator('strong').first().innerText(),score);
   await panel.getByLabel('Compare writing patterns').selectOption('rewritten');
   assert.equal(await panel.getByRole('button',{name:/Jump to Introduction/}).count(),1);
   await panel.getByText('Showing 1 of 3.',{exact:false}).waitFor();
   const complete=await checkReport(page,'Standard');
+  assert.match(complete,/Writing tip/);
+  assert.doesNotMatch(complete,/significantly higher/i);
   const share=(100*tokenCount(rewritten)/(tokenCount(weak)+tokenCount(rewritten))).toFixed(1);
   assert.ok(complete.includes('Paraphrased AI style '+share+'%'));
+  await panel.getByText('Score breakdown').click();
   assert.ok((await panel.getByRole('status').innerText()).includes(share+'%'));
   const [scores]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
   const exportedScores=Papa.parse(readFileSync(await scores.path(),'utf8'),{header:true}).data;
@@ -177,6 +344,7 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   const interpretation='Likely rewritten AI-generated style';
   assert.equal(exportedScores[1]['Passage interpretation at 75 or higher'],interpretation);
   assert.ok(complete.includes(interpretation));
+  await panel.getByText('Why this score?',{exact:true}).click();
   assert.ok((await panel.innerText()).includes(interpretation));
   assert.ok(+exportedScores[1]['Draft comparison (0-100)']>=75);
   assert.ok(complete.includes('Draft comparison '+exportedScores[1]['Draft comparison (0-100)']));
@@ -218,6 +386,13 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await pdfButton('Paragraphs').click();
   await pdfButton('Check PDF').click();
   await pdfPanel.getByText('PDF results').waitFor();
+  await pdfButton('Test a paragraph').last().click();
+  const pdfTrial=pdfPanel.getByLabel('Trial paragraph',{exact:true});
+  assert.equal(await pdfTrial.inputValue(),sample.trim());
+  await pdfTrial.fill(sample.trim().replaceAll('rainfall','snowfall'));
+  await pdfButton('Check my edit').click();
+  await pdfPanel.getByText(/Paragraph 2 · .* → /).waitFor();
+  await pdfButton('Close test').click();
   assert.equal(await pdfPanel.getByText('Read PDF paragraph').count(),2);
   assert.equal(await pdfPanel.getByRole('button',{name:/Jump to|Highlight|Check selection/}).count(),0);
   assert.equal(await pdfPanel.getByText('Writing patterns · Experimental').count(),2);
@@ -311,6 +486,7 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
     ['Introduction','Methods','Results'].map((title,i)=>'<h2>'+title+'</h2><p>'+text.replaceAll('river',['river','stream','canal'][i])+'</p>').join('')
   ),sample);
   await button('Check paper').click();
+  await panel.getByText('Score breakdown').click();
   await panel.getByText('Base paper score · 75%').waitFor();
   const overall=await panel.getByRole('status').locator('strong').first().innerText();
   const [paperDownload]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
@@ -320,7 +496,8 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   assert.ok(paperRows.every(r=>r['Overall signal (0-100)']===overall&&r['Sections in whole-paper check']==='3'));
   assert.equal(paperRows[0]['Whole-paper weight (%)'],'75');
   const paperPdf=await checkReport(page,'Standard');
-  assert.equal(await panel.getByText('Paper overall',{exact:true}).count(),3);
+  assert.equal(await panel.getByText('Paper overall',{exact:true}).count(),0);
+  assert.equal(await button('Test a paragraph').count(),3);
   assert.equal(paperPdf.split('Paper context').length-1,3);
   assert.ok(paperPdf.includes('Alone and Signal refer to the passage'));
   assert.ok(paperPdf.includes('Base paper score '+paperRows[0]['Whole-paper signal (0-100)']));

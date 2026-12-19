@@ -37,6 +37,36 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
     }
   }, [latex]);
 
+  const formula = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const math = formula.current!;
+    const column = math.parentElement!;
+    // Measure in layout pixels so the editor's own zoom cancels out.
+    // Keep the equation number outside the scaled area.
+    const fit = () => {
+      const width = column.clientWidth;
+      const natural = math.offsetWidth;
+      if (width > 1 && natural) {
+        // Allow for subpixel rounding across nested KaTeX spans.
+        const zoom = natural > width ? String(0.98 * width / natural) : '';
+        if (math.style.zoom !== zoom) math.style.zoom = zoom;
+      }
+    };
+    fit();
+    // Scaling changes the row height. Defer writes until after resize delivery.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(fit);
+    });
+    observer.observe(column);
+    observer.observe(math);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [renderedHtml]);
+
   const handleOpenEdit = () => {
     if (typeof pos === 'number') {
       onEditEquation(pos, latex, false);
@@ -95,7 +125,8 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
       >
         <div className="flex-1 overflow-x-auto text-center">
           <div
-            className="katex-display-block text-[9.5pt]"
+            ref={formula}
+            className="katex-display-block w-max mx-auto text-[9.5pt]"
             dangerouslySetInnerHTML={{ __html: renderedHtml }}
           />
         </div>

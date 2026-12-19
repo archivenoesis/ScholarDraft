@@ -1,3 +1,5 @@
+import {probeSummary,skippedAdvice,revisionText} from './revisionAdvice';
+import {groupComparison,localFlags,scoreReason} from './passageHighlights';
 import {scoreBand,scoreGuide,signalNote} from './scoreGuide';
 import pdfMake from 'pdfmake/build/pdfmake';
 import fonts from 'pdfmake/build/vfs_fonts';
@@ -111,7 +113,7 @@ function distribution(review:Review):Content {
 }
 
 type Summary=ReturnType<typeof summarize>;
-function priorities(review:Review,s:Summary):Content {
+function priorities(review:Review,s:Summary,strict:boolean):Content {
   const scored=review.findings.flatMap((f,i)=>f.result?[{i,r:f.result}]:[]);
   // Prefer a flagged passage over a numerically higher result held for review.
   const priority={higher:2,uncertain:1,lower:0};
@@ -124,6 +126,8 @@ function priorities(review:Review,s:Summary):Content {
     :'Every checked passage is in the lower band. A low reading can still miss generated text.';
   const related=review.findings.flatMap((row,index)=>reviewInContext(row,review.paper)?[index]:[]);
   const notes:Content[]=[{text:action,bold:true,color:ink,linkToDestination:anchor(s.flagged?i:related[0]??i)}];
+  const local=review.findings.reduce((n,f)=>n+localFlags(f.highlights,strict).length,0);
+  if(local)notes.push(note(local+' shorter '+(local===1?'passage':'passages')+' flagged separately. See the passage details. These checks do not change the overall score.'));
   if(related.length){
     notes.push({text:['Review the paper match in ',...related.map((index,j)=>({
       text:(j?', ':'')+numberOf(index),bold:true,color:accent,linkToDestination:anchor(index),
@@ -170,7 +174,7 @@ function overview(review:Review,strict:boolean):Content[] {
         'The passage average weights each passage by its checked word count.'),
       field('Score range',scoreBand(summary.score).label),
       ...(style.label?[field('Overall interpretation (75+)',style.label)]:[]),
-      priorities(review,summary),distribution(review),
+      priorities(review,summary,strict),distribution(review),
       field('Share of checked words','AI-generated style '+percent(summary.directShare)+
         '   /   Paraphrased AI style '+percent(summary.rewrittenShare)+
         (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')+
@@ -239,7 +243,7 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
   ]};
 }
 
-function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):Content {
+function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Review['paper']):Content {
   const r=f.result;
   const band=bands[r?.signal??'skipped'];
   const location=[
@@ -254,7 +258,22 @@ function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):
       {text:band.label+(r?'     '+score(r.value):''),bold:true,color:band.color,fillColor:band.tint,alignment:'right'},
     ]]},layout:tableLayout,
   };
-  const stack:Content[]=[top,note(location)];
+  const stack:Content[]=[note(location)];
+  if(!r)stack.push(field('Next step',skippedAdvice(f.skippedWords)));
+  else{
+    const reason=scoreReason(r);
+    if(reason)stack.push(field('Why the score reached 75',reason));
+    const groups=groupComparison(r,f.highlights??[],strict);
+    if(groups)stack.push(note(groups));
+    const flags=localFlags(f.highlights,strict);
+    if(flags.length)stack.push(field('Separate flags',flags.map(({index,reading})=>'Highlight '+(index+1)+' · '+displayScore(reading.value)).join('   /   ')));
+    if(f.probe)stack.push(field('Sentence check',probeSummary(r,f.probe)+' Length and context also change in this test.'));
+  }
+  for(const hit of f.revisions??[]){
+    const {why,edit}=revisionText(hit);
+    stack.push(field('Writing tip · Sentence '+hit.sentence,(withText?'“'+clean(hit.original??hit.phrase,500)+'” — ':'')+why+' '+edit));
+    if(withText&&hit.example)stack.push(field('Possible revision',clean(hit.example,600)));
+  }
   if(withText&&f.title)stack.push(field('Heading',clean(f.title,85)));
   if(!r)stack.push(field('Skipped',f.reason??'Insufficient prose'));
   else {
@@ -324,7 +343,10 @@ function detail(f:Finding,index:number,withText:boolean,paper?:Review['paper']):
     }
   }
   if(r)stack.push({text:'Compare passages in the reading guide',linkToDestination:'guide',fontSize:9,color:accent,bold:true,margin:[0,7,0,0]});
-  return {stack,unbreakable:true,margin:[0,12,0,0]};
+  // A sentence example can push the metrics onto another page. Repeat the
+  // linked passage heading there and keep it with the location on page one.
+  return {table:{widths:['*'],headerRows:1,keepWithHeaderRows:1,body:[[top],...stack.map(row=>[row])]},
+    layout:'noBorders',margin:[0,12,0,0]};
 }
 
 export function reportDefinition(review:Review,strict:boolean,includeText:boolean):TDocumentDefinitions {
@@ -345,9 +367,9 @@ export function reportDefinition(review:Review,strict:boolean,includeText:boolea
       ...overview(review,strict),
       ...(review.findings.some(f=>f.result)?[
         {text:'Passage evidence',fontSize:20,bold:true,pageBreak:'before' as const},
-        ...review.findings.map((f,i)=>detail(f,i,includeText,review.paper)),
+        ...review.findings.map((f,i)=>detail(f,i,includeText,strict,review.paper)),
         guide(review,strict,includeText),
-      ]:review.findings.map((f,i)=>detail(f,i,includeText,review.paper))),
+      ]:review.findings.map((f,i)=>detail(f,i,includeText,strict,review.paper))),
     ],
   };
 }

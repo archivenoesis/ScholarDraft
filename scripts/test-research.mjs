@@ -149,7 +149,7 @@ test('AI Check is optional and local on all five templates', async t => {
     await button('Check paper').click();
     await panel.getByText('Paper results').waitFor();
     assert.equal(await panel.getByRole('button', { name: /^Jump to / }).count(), 3, template);
-    assert.equal(await panel.getByText(/checked sections with higher signal/).count(), 1);
+    assert.equal(await panel.getByText(/sections? flagged/).count(), 1);
     assert.equal(await panel.getByText('Skipped', {exact: true}).count(), 0, template);
     await button('Jump to Abstract').click();
     assert.deepEqual(await json(), before);

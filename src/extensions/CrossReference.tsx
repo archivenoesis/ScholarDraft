@@ -8,19 +8,21 @@ import { assetLabel, sectionLabel, type AssetKind } from '../utils/crossReferenc
 import { toRoman } from '../utils/academicHelpers';
 import type { TemplateId } from '../types/paper';
 
-type Target = {id:string; kind:AssetKind; number:number; pos:number; title:string};
+type Target = {id:string; kind:AssetKind; number:number; pos:number; parent?:string; title:string};
 const cache = new WeakMap<DocNode,Target[]>();
 export function targets(doc:DocNode) {
   let items=cache.get(doc);
   if(!items){
     const counts:Record<string,number>={};
     items=[];
+    let parent:string|undefined;
     doc.descendants((node,pos)=>{
       const kind=node.type.name as AssetKind;
       if(!['academicFigure','academicTable','academicAlgorithm','academicEquation','heading'].includes(kind))return !node.isTextblock;
       const {id,title,caption,alt,latex}=node.attrs;
       const number=counts[kind]=(counts[kind]||0)+1;
-      items!.push({id,kind,pos,number,title:String(node.textContent||title||caption||alt||latex||'Untitled')});
+      if(kind==='heading'&&node.attrs.level===2)parent=node.textContent;
+      items!.push({id,kind,pos,number,parent:node.attrs.level===3?parent:undefined,title:String(node.textContent||title||caption||alt||latex||'Untitled')});
     });
     cache.set(doc,items);
   }
@@ -36,8 +38,12 @@ function Reference({node,editor,selected}:NodeViewProps) {
   const {templateId,isViewMode}=usePaperEditorContext();
   const {kind,targetId}=node.attrs;
   const number=useAssetNumber(editor,kind,targetId);
-  const title=useEditorState({editor,selector:({editor})=>kind==='heading'?targets(editor.state.doc).find(t=>t.id===targetId)?.title:null});
-  const label=title?sectionLabel(title):assetLabel(kind,number,templateId);
+  const section=useEditorState({editor,selector:({editor})=>{
+    if(kind!=='heading')return null;
+    const target=targets(editor.state.doc).find(t=>t.kind===kind&&t.id===targetId);
+    return target?sectionLabel(target.title,target.parent):null;
+  }});
+  const label=section?section:assetLabel(kind,number,templateId);
   function jump(){
     const target=targets(editor.state.doc).find(t=>t.id===targetId&&t.kind===kind);
     if(!target)return;

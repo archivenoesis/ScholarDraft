@@ -1,3 +1,4 @@
+import {readMathBars} from './pdfEquations';
 import {withPdf,PdfProblem} from './pdfReader';
 import {rowsOf,parsePage,type PdfDraft,type Picture,type Run} from './pdfLayout';
 
@@ -136,7 +137,7 @@ export async function readManuscript(file:File,signal:AbortSignal,progress:(msg:
             bytes+=src?.length||0;
             if(bytes>24000000)throw new PdfProblem('The figures are too large for one project. Import a smaller page range as a separate PDF.');
             return src;
-          },n);
+          },n,draft.pages.at(-1),box=>readMathBars(canvas,scale,box));
         missed+=result.missed;
         draft.pages.push(result);
       }finally{

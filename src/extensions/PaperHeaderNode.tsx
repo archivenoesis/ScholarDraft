@@ -485,7 +485,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, editor, updateAtt
                     openAuthorEditor({ authorId: author.id, field: 'affiliation' });
                   }}
                 >
-                  {author.affiliation}
+                  <span className="whitespace-pre-line">{author.affiliation}</span>
                 </div>
               ))}
               {!isAPA && (
@@ -630,6 +630,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, editor, updateAtt
                       authorInputRefs.current[`${author.id}:email`] = el;
                     }}
                     type="email"
+                    multiple
                     value={author.email}
                     onChange={(e) => updateAuthor(author.id, { email: e.target.value })}
                     placeholder="Email"

@@ -27,6 +27,10 @@ export async function readPdf(file:File,signal:AbortSignal,progress:(s:string)=>
     const locations=blocks.map(block=>{
       if(block.type==='manualBreak')page++;
       if(block.type==='academicFigure')excluded.figures+=tokenCount(block.attrs?.caption||'');
+      if(block.type==='academicAlgorithm'){
+        const attrs=block.attrs??{};
+        excluded.algorithms=(excluded.algorithms??0)+tokenCount([attrs.caption,attrs.input,attrs.output,attrs.steps].join(' '));
+      }
       if(block.type==='abstractBlock')excluded.keywords+=tokenCount(block.attrs?.data?.keywords||'');
       if(block.type==='heading'&&block.attrs?.level>2)excluded.subheadings+=tokenCount(block.content?.[0].text||'');
       return pageNumbers[page];

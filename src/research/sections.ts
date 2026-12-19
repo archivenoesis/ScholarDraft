@@ -99,7 +99,9 @@ function kindFor(name: string): Kind {
 }
 
 function mathText(attrs:Node["attrs"]){
-  return String(attrs.latex||'').replace(/\\(times|le|ge|sum|int|sqrt)\b/g,(_,k:string)=>
+  return String(attrs.latex||'').replace(/\\(?:begin|end)\{(?:cases|gathered|aligned)\}|\\\\/g,' ')
+    .replace(/\\tfrac\{1\}\{2\}/g,'½').replace(/\\(max|min)\b/g,'$1')
+    .replace(/\\(times|le|ge|sum|int|sqrt)\b/g,(_,k:string)=>
     ({times:'×',le:'≤',ge:'≥',sum:'∑',int:'∫',sqrt:'√'} as Record<string,string>)[k])
     .replace(/\\[a-zA-Z]+/g,' ').replace(/[{}_^]/g,'').trim();
 }
@@ -227,7 +229,7 @@ export function sectionsOf(doc: Node | JSONContent[], template: TemplateId, rang
   // boundaries and asset conversion without creating a second live editor.
   if(Array.isArray(doc)){
     doc.forEach((block,i)=>accept(block.type||'',block.attrs||{},i,2,undefined,undefined,
-      block.content?.map(child=>child.text||'').join('')||''));
+      block.content?.map(child=>child.type==='text'?child.text||'':' ').join('')||''));
   }else doc.forEach((node,pos)=>visit(node,pos));
   // Imported author lines can be ordinary paragraphs between title and abstract.
   if(!range&&paperTitle&&sections[1]?.kind==='abstract'&&sections[0].title==='Main text'&&sections[0].text.split(/\s+/).length<80)

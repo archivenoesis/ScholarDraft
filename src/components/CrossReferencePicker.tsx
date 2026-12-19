@@ -30,7 +30,7 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
   },[]);
   const items=targets(editor.state.doc);
   const groups={academicFigure:'Figures',academicTable:'Tables',academicEquation:'Equations',academicAlgorithm:'Algorithms',heading:'Sections'};
-  const label=(item:typeof items[number])=>item.kind==='heading'?sectionLabel(item.title):assetLabel(item.kind,item.number,template);
+  const label=(item:typeof items[number])=>item.kind==='heading'?sectionLabel(item.title,item.parent):assetLabel(item.kind,item.number,template);
   const matches=items.filter(item=>{
     const group=groups[item.kind];
     const short=item.kind==='academicFigure'?'Fig':item.kind==='academicEquation'?'Eq':item.kind==='academicAlgorithm'?'Alg':'';

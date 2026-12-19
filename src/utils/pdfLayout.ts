@@ -1,3 +1,6 @@
+import {mathSymbols,recoverDisplays,type ReadBars} from './pdfEquations';
+import {recoverByline} from './pdfByline';
+import {linkPdfReferences} from './pdfLinks';
 import type {JSONContent} from '@tiptap/core';
 import {FONT_FAMILIES, FONT_SIZES} from './fontStyles';
 import {parseSingleCitationText, sanitizeFilenameForDownload, TEMPLATE_METADATA} from './academicHelpers';
@@ -8,14 +11,14 @@ export interface Run {
   text:string; x:number; end:number; y:number; size:number; font:string;
 }
 export interface Picture { x:number; end:number; top:number; bottom:number }
-type Row = Run & { cells:Run[] };
+type Row = Run & { cells:Run[]; runs:Run[]; display?:{latex:string;label:string} };
 type Block = {node:JSONContent; y:number; x:number; end:number};
-export type Page = {width:number;height:number;columns:number;blocks:JSONContent[]};
+export type Page = {byline?:ReturnType<typeof recoverByline>;labels?:Record<string,string>;width:number;height:number;columns:number;blocks:JSONContent[]};
 export type PdfDraft = {settings?:import('../extensions/PageHeaderFooter').PageSettings;pages:Page[];thumbnail:string;name:string;unreadable:number[];warnings:string[]};
 export type Crop = (area:Picture, trim:boolean)=>string | undefined;
 
-const fig=/^fig(?:ure)?\.?\s*(?:[A-Z]?\d+[a-z]?|[IVXLCDM]+)(?:[.:)\s–—-]+|$)/i;
-const table=/^table\s+(?:[IVXLCDM]+|[A-Z]?\d+)(?:[.:)\s–—-]+|$)/i;
+const fig=/^fig(?:ure)?\.?\s*([A-Z]?\d+[a-z]?|[IVXLCDM]+)(?:[.:)\s–—-]+|$)/i;
+const table=/^table\s+([IVXLCDM]+|[A-Z]?\d+)(?:[.:)\s–—-]+|$)/i;
 const section=/^(?:(?:[IVXLCDM]+\.|\d+(?:\.\d+)*\.?)\s+)?(?:abstract|introduction|background|related work|related literature|theoretical framework|experimental design|literature review|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendix(?: [A-Z])?|supplementary material)[:.]?$/i;
 
 export function rowsOf(runs:Run[]):Row[]{
@@ -30,7 +33,7 @@ export function rowsOf(runs:Run[]):Row[]{
     for(const run of band.sort((a,b)=>a.x-b.x)){
       const last=cells.at(-1);
       const gap=last?run.x-last.end:Infinity;
-      if(!last||gap>Math.max(7,run.size*.95))cells.push({...run});
+      if(!last||gap>(run.size<=8.5?Math.max(4,run.size*.6):Math.max(7,run.size*.95)))cells.push({...run});
       else {
         if(run.text===last.text&&Math.abs(last.x-run.x)<1)continue;
         last.text+=(gap>run.size*.14?' ':'')+run.text;
@@ -39,25 +42,39 @@ export function rowsOf(runs:Run[]):Row[]{
       }
     }
     const main=cells.reduce((a,b)=>a.text.length>=b.text.length?a:b);
-    return {...main,x:cells[0].x,end:cells.at(-1)!.end,text:cells.map(c=>c.text).join(' '),cells};
+    return {...main,x:cells[0].x,end:cells.at(-1)!.end,text:cells.map(c=>c.text).join(' '),cells,runs:band};
   });
 }
 
-// ScholarDraft exports pseudocode as a caption followed by numbered steps.
+// Both ScholarDraft and algorithmic-style PDFs can put input/output rows
+// between the caption and the numbered steps. Keep their numbering intact.
 function algorithmAt(rows:{text:string;x:number;y:number;size:number}[],i:number){
   const caption=/^Algorithm\s+\d+[.:]?\s+(.+)$/i.exec(rows[i].text);
   if(!caption)return;
   const steps:string[]=[];
+  let input='',output='';
   let j=i+1;
   for(;j<rows.length;j++){
     const row=rows[j];
     if(Math.abs(row.y-rows[j-1].y)>2.4*rows[i].size)break;
-    const m=/^(\d+)[.)]?\s+(.+)$/.exec(row.text);
+    if(!steps.length){
+      const field=/^(Require|Input|Ensure|Output):\s*(.+)$/i.exec(row.text);
+      if(field){
+        if(/^(Require|Input)$/i.test(field[1])&&!input)input=field[2];
+        else if(/^(Ensure|Output)$/i.test(field[1])&&!output)output=field[2];
+        else break;
+        continue;
+      }
+    }
+    const m=/^(\d+)[.:)]?\s+(.+)$/.exec(row.text);
     if(m&&Number(m[1])===steps.length+1)steps.push(m[2]);
-    else if(steps.length&&row.x>rows[i].x+2*row.size&&!m)steps[steps.length-1]+=' '+row.text;
+    // A first-line indent after a vertical gap starts the next paragraph.
+    else if(steps.length&&!m&&row.x>rows[i].x+2*row.size&&
+      row.y-rows[j-1].y<=1.6*rows[j-1].size&&row.size<=1.1*rows[j-1].size)
+      steps[steps.length-1]+=' '+row.text;
     else break;
   }
-  if(steps.length>=2)return {end:j,caption:caption[1],steps:steps.join('\n')};
+  if(steps.length>=2)return {end:j,caption:caption[1],input,output,steps:steps.join('\n')};
 }
 
 function bodySize(runs:Run[]){
@@ -70,12 +87,40 @@ function bodySize(runs:Run[]){
 }
 
 function equation(text:string){
-  const raw=text.replace(/\s*\(\d+[a-z]?\)\s*$/i,'').trim();
-  if(raw.length>150||!/[=∑∫≈≤≥∝√±≠]/.test(raw)||/\b(?:the|where|we|and|is|are|for|with|was|from)\b/i.test(raw)
-    || (raw.match(/[a-z]{4,}/gi)?.length??0)>2 || /[\\$%#&{}]/.test(raw))return;
-  return raw.replace(/−/g,'-').replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g,s=> '^{'+s.normalize('NFKC')+'}')
-    .replace(/[₀-₉]+/g,s=>'_{'+s.normalize('NFKC')+'}').replace(/√([a-zA-Z0-9])/g,'\\sqrt{$1}')
-    .replace(/∑/g,'\\sum ').replace(/∫/g,'\\int ').replace(/×/g,'\\times ').replace(/≤/g,'\\le ').replace(/≥/g,'\\ge ');
+  let raw=text.replace(/\s*\(\d+[a-z]?\)\s*$/i,'').trim();
+  if(raw.length>150||!/[=∑∫≈≤≥∝√±≠]/.test(raw)||/[\\$%#&{}]/.test(raw))return;
+  // A ratio can be introduced by a quantity name or followed by its units.
+  // Keep spaces in these phrases and apply the prose check to the math only.
+  const units=/\s+(\([a-z]+(?:[ -][a-z]+){1,8}\))$/i.exec(raw);
+  if(units&&/=.*[/÷×]/.test(raw))raw=raw.slice(0,units.index);
+  else if(units)return;
+  const label=/^([a-z]+(?: [a-z]+){1,7})\s*=\s*(?=.*[/÷×])/i.exec(raw);
+  if(label)raw=raw.slice(label[0].length);
+  if(/\b(?:the|where|we|and|is|are|for|with|was|from)\b/i.test(raw)
+    || (!/\(\d+\)$/.test(text)&&(raw.match(/[a-z]{4,}/gi)?.length??0)>2))return;
+  return (label?'\\text{'+label[1]+'} = ':'')+mathSymbols(raw)+(units?'\\quad\\text{'+units[1]+'}':'');
+}
+
+function continuedMath(first:Row,next:Row){
+  return !next.display&&next.y-first.y<1.65*first.size&&Math.abs(first.size-next.size)<1&&
+    Math.abs(first.x+first.end-next.x-next.end)<4*first.size&&
+    /^[+−×÷±-]/.test(next.text)&&/[a-zA-Zα-ω]/.test(next.text)&&
+    !/[\\$%#&{}=]|[a-z]{4,}/i.test(next.text);
+}
+
+function figureCaption(rows:Row[],start:number,prefix:string){
+  const first=rows[start];
+  let text=first.text.slice(prefix.length),end=start;
+  while(end+1<rows.length){
+    const row=rows[end+1];
+    if(row.display||row.cells.length!==1||row.y-rows[end].y>1.45*first.size||
+      Math.abs(row.size-first.size)>.5||Math.abs(row.x-first.x)>first.size*2||
+      fig.test(row.text)||table.test(row.text)||section.test(row.text)||/^Algorithm\s+\d+/i.test(row.text)||equation(row.text)||
+      /[.!?]$/.test(text)&&/^[A-Z]/.test(row.text))break;
+    text+=' '+row.text;
+    end++;
+  }
+  return {text,end};
 }
 
 function gridLength(rows:Row[],start:number,captioned:boolean){
@@ -98,6 +143,43 @@ function gridLength(rows:Row[],start:number,captioned:boolean){
   return i-start;
 }
 
+// In tightly typeset tables a label or a value can wrap onto multiple
+// baselines. Use the column with one line per record to align those cells.
+function wrappedGrid(rows:Row[],start:number){
+  const head=rows[start];
+  if(!head||head.cells.length<2||head.cells.length>16)return;
+  const columns=head.cells.map(()=>[] as Run[]);
+  let end=start+1;
+  for(;end<rows.length;end++){
+    const row=rows[end];
+    if(row.y-rows[end-1].y>head.size*3.2||Math.abs(head.size-row.size)>.35||
+        table.test(row.text)||fig.test(row.text)||section.test(row.text)||
+        row.cells.some(c=>c.end-c.x>(head.end-head.x)*.82))break;
+    let last=-1;
+    const indexes=row.cells.map((cell,i)=>{
+      if(row.cells.length===columns.length)return i;
+      const distances=head.cells.map(h=>Math.min(Math.abs(h.x-cell.x),Math.abs(h.end-cell.end),
+        Math.abs(h.x+h.end-cell.x-cell.end)/2));
+      return distances.indexOf(Math.min(...distances));
+    });
+    if(indexes.some(i=>{const crossed=i<=last;last=i;return crossed}))break;
+    row.cells.forEach((c,i)=>columns[indexes[i]].push(c));
+  }
+  const anchors=columns.reduce((a,b)=>a.length<=b.length?a:b);
+  if(anchors.length<2||anchors.length>200||anchors.some((a,i)=>i&&a.y-anchors[i-1].y<head.size*1.25))return;
+  const data=anchors.map(()=>columns.map(()=>''));
+  for(const [k,col] of columns.entries()){
+    let j=0;
+    for(const c of col){
+      while(j+1<anchors.length&&c.y>(anchors[j].y+anchors[j+1].y)/2)j++;
+      if(Math.abs(c.y-anchors[j].y)>head.size*1.65)return;
+      data[j][k]+=(data[j][k]?' ':'')+c.text;
+    }
+  }
+  if(data.some(row=>row.some(t=>!t)))return;
+  return {end,data};
+}
+
 function format(row:Row){
   const marks:NonNullable<JSONContent['marks']>=[];
   const size=FONT_SIZES.reduce((a,b)=>Math.abs(parseFloat(a)-row.size)<=Math.abs(parseFloat(b)-row.size)?a:b);
@@ -111,8 +193,31 @@ function format(row:Row){
 
 // Layout analysis works in PDF points with a top-left origin. Keep cross-column
 // titles and wide figures between independent runs of left/right column text.
-export function parsePage(width:number,height:number,runs:Run[],images:Picture[],crop:Crop,page:number){
+export function parsePage(width:number,height:number,runs:Run[],images:Picture[],crop:Crop,page:number,previousPage?:Page,readBars?:ReadBars){
   const body=bodySize(runs);
+  const labels:Record<string,string>={};
+  const assetId=(label?:string)=>{
+    const id=newAssetId();
+    if(label)labels[id]=label;
+    return id;
+  };
+  let byline:ReturnType<typeof recoverByline>;
+  if(page===1){
+    const top=rowsOf(runs.filter(r=>r.y<height*.55));
+    const title=top.findIndex(r=>r.y<height*.32&&r.size>=Math.max(14,body*1.26)&&!section.test(r.text));
+    if(title>=0){
+      let first=title+1;
+      while(top[first]&&top[first].size>=.9*top[title].size&&!section.test(top[first].text))first++;
+      const end=top.findIndex((r,i)=>i>=first&&(/^(?:abstract|summary|key\s*words|index terms)\b/i.test(r.text)||section.test(r.text)));
+      if(end>first){
+        byline=recoverByline(top.slice(first,end));
+        if(byline){
+          const from=(top[first-1].y+top[first].y)/2,to=(top[end-1].y+top[end].y)/2;
+          runs=runs.filter(r=>r.y<from||r.y>=to);
+        }
+      }
+    }
+  }
   const mid=width/2;
   const long=runs.filter(r=>r.end-r.x>width*.22 && r.text.length>18);
   const left=long.filter(r=>r.end<=mid+2), right=long.filter(r=>r.x>=mid-2);
@@ -132,27 +237,68 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
     const center=(x+end)/2;
     const pictures=images.filter(im=>lane(im)===side);
     const used=new Set<Picture>();
-    const addPicture=(box:Picture,caption:string,trim=false)=>{
+    const addPicture=(box:Picture,caption:string,trim=false,label?:string)=>{
       const src=crop(box,trim);
       if(!src)return false;
-      blocks.push({x:box.x,end:box.end,y:box.top,node:{type:'academicFigure',attrs:{id:newAssetId(),src,
+      blocks.push({x:box.x,end:box.end,y:box.top,node:{type:'academicFigure',attrs:{id:assetId(label),src,
         caption,alt:caption||'Image from PDF page '+page,widthMode:!side&&columns===2?'full':box.end-box.x<(end-x)*.33?'50%':'100%'}}});
       return true;
     };
+    // Vector diagrams have selectable labels. Crop them with the chart before
+    // the table parser interprets the labels as a grid or equations.
+    for(let j=0;j<rows.length;j++){
+      const caption=fig.exec(rows[j].text);
+      if(!caption||rows[j].size>body*.95||pictures.some(p=>p.bottom<=rows[j].y+2&&rows[j].y-p.bottom<65))continue;
+      let k=j;
+      while(k>0&&rows[k-1].size<body*.9&&rows[k].y-rows[k-1].y<body*3.2&&
+        !fig.test(rows[k-1].text)&&!table.test(rows[k-1].text))k--;
+      if(j-k<2||rows[j].y-rows[k].y<3*body||rows[j].y-rows[k].y>height*.45)continue;
+      const top=Math.max(k?rows[k-1].y+body*.35:0,rows[k].y-body*2);
+      const box={x:x+6,end:end-6,top,bottom:rows[j].y-rows[j].size*1.15};
+      const wrapped=figureCaption(rows,j,caption[0]);
+      if(addPicture(box,wrapped.text,true,caption[1])){
+        rows.splice(k,wrapped.end-k+1);j=k-1;
+      }
+    }
+    // Continued tables can repeat their headings at a column or page break.
+    const prior=side===2?groups[1].at(-1)?.node:previousPage?.blocks.at(-1);
+    if((side||columns===1)&&prior?.type==='academicTable'&&rows[0]?.y<height*.16&&
+      prior.attrs?.headerRows?.[0]?.length===rows[0].cells.length&&
+      rows[0].cells.every((c,i)=>c.text===prior.attrs!.headerRows[0][i].text)){
+      const tail=wrappedGrid(rows,0);
+      if(tail){
+        prior.attrs!.rows.push(...tail.data);
+        rows.splice(0,tail.end);
+      }else{
+        const count=gridLength(rows,0,true);
+        if(count)prior.attrs!.rows.push(...rows.splice(0,count).slice(1).map(r=>r.cells.map(c=>c.text)));
+      }
+    }
+    recoverDisplays(rows,body,readBars);
     let previous:Row|undefined;
     for(let i=0;i<rows.length;i++){
       const r=rows[i];
-      const algorithm=algorithmAt(rows,i);
+      if(r.display){
+        blocks.push({...r,node:{type:'academicEquation',attrs:{latex:r.display.latex,id:assetId(r.display.label)}}});
+        previous=undefined;
+        continue;
+      }
+      // A reference can wrap to the start of a line in the middle of prose.
+      const continuation=previous&&blocks.at(-1)?.node.type==='paragraph'&&
+        r.y-previous.y<=1.4*r.size&&Math.abs(r.size-previous.size)<.5&&
+        r.x<=previous.x+r.size&&!/[.!?:]$/.test(previous.text);
+      const algorithm=continuation?undefined:algorithmAt(rows,i);
       if(algorithm){
-        blocks.push({...r,node:{type:'academicAlgorithm',attrs:{id:newAssetId(),caption:algorithm.caption,steps:algorithm.steps}}});
+        const {caption,input,output,steps}=algorithm;
+        blocks.push({...r,node:{type:'academicAlgorithm',attrs:{id:assetId(r.text.match(/\d+/)?.[0]),caption,input,output,steps}}});
         i=algorithm.end-1;
         previous=undefined;
         continue;
       }
-      const caption=fig.exec(r.text);
+      const caption=continuation?null:fig.exec(r.text);
       if(caption){
         const nearby=pictures.filter(p=>!used.has(p)&&p.bottom<=r.y+2&&r.y-p.bottom<65);
-        const text=r.text.slice(caption[0].length);
+        const wrapped=figureCaption(rows,i,caption[0]);
         let box:Picture|undefined;
         if(nearby.length){
           box={x:Math.min(...nearby.map(p=>p.x)),end:Math.max(...nearby.map(p=>p.end)),
@@ -166,34 +312,42 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
           const bottom=r.y-r.size*1.15;
           if(bottom-top>36)box={x:x+8,end:end-8,top,bottom};
         }
-        if(box&&addPicture(box,text,!nearby.length)){
+        if(box&&addPicture(box,wrapped.text,!nearby.length,caption[1])){
+          i=wrapped.end;
           nearby.forEach(p=>used.add(p));
           previous=undefined;
           continue;
         }
         missed++;
       }
-      const title=table.exec(r.text);
+      const title=continuation?null:table.exec(r.text);
       let start=i+(title?1:0);
       let count=gridLength(rows,start,!!title);
       if(title&&!count&&rows[start]?.cells.length===1&&rows[start].text.length<130){
         count=gridLength(rows,start+1,true);
         if(count)start++;
       }
+      const gridStart=title&&rows[i+1]?.cells.length===1?i+2:i+1;
+      const wrapped=title&&rows[gridStart]?.size<=body&&rows[gridStart].y-r.y<5*body?
+        wrappedGrid(rows,gridStart):undefined;
+      if(wrapped){start=gridStart;count=wrapped.end-start;}
       if(count){
         const first=rows[start];
         const label=title?[r.text.slice(title[0].length),...rows.slice(i+1,start).map(l=>l.text)].join(' ').trim():'';
-        blocks.push({x:r.x,end:r.end,y:r.y,node:{type:'academicTable',attrs:{id:newAssetId(),title:label,
-          headerRows:[first.cells.map(c=>({text:c.text}))],rows:rows.slice(start+1,start+count).map(row=>row.cells.map(c=>c.text)),
+        blocks.push({x:r.x,end:r.end,y:r.y,node:{type:'academicTable',attrs:{id:assetId(title?.[1]),title:label,
+          headerRows:[first.cells.map(c=>({text:c.text}))],rows:wrapped?.data??rows.slice(start+1,start+count).map(row=>row.cells.map(c=>c.text)),
           span:!side&&columns===2?'full':'column',stylePreset:'booktabs'}}});
         i=start+count-1;
         previous=undefined;
         continue;
       }
       if(title)missed++;
-      const latex=equation(r.text);
+      let latex=r.size<body*.8?undefined:equation(r.text);
       if(latex){
-        blocks.push({...r,node:{type:'academicEquation',attrs:{latex,id:newAssetId()}}});
+        const lines=[latex];
+        while(rows[i+1]&&continuedMath(rows[i],rows[i+1]))lines.push(mathSymbols(rows[++i].text));
+        if(lines.length>1)latex='\\begin{gathered}'+lines.join('\\\\')+'\\end{gathered}';
+        blocks.push({...r,node:{type:'academicEquation',attrs:{latex,id:assetId(/\((\d+)\)$/.exec(r.text)?.[1])}}});
         previous=undefined;
         continue;
       }
@@ -233,7 +387,7 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
   });
   for(const b of groups[0].sort((a,b)=>a.y-b.y)){flush(b.y);blocks.push(b.node)}
   flush(Infinity);
-  return {width,height,columns,blocks,missed};
+  return {width,height,columns,blocks,missed,labels,byline};
 }
 
 export function detectedLayout(draft:PdfDraft){
@@ -258,9 +412,9 @@ export function makePaper(draft:PdfDraft,choice:TemplateId|'copy'):PaperDocument
       }
       const text=block.content![0].text!;
       if(block.type==='heading'&&block.attrs?.level===1&&content.length===0){
-        content.push({type:'paperHeader',attrs:{data:{title:text,runningHead:'',authors:[],correspondingNote:'',
+        content.push({type:'paperHeader',attrs:{data:{title:text,runningHead:'',authors:[],correspondingNote:'',...draft.pages[0].byline,
           abstract:'',keywords:'',structuredAbstract:{background:'',methods:'',results:'',conclusion:''}}}});
-      }else if(copy)content.push(block);
+      }else if(copy)content.push({...block});
       else content.push({type:block.type,attrs:block.type==='heading'?{level:block.attrs?.level}:undefined,
         content:[{type:'text',text}]});
     }
@@ -293,6 +447,7 @@ export function makePaper(draft:PdfDraft,choice:TemplateId|'copy'):PaperDocument
   // Only convert a bibliography when every entry is identifiable. Otherwise
   // keep its original text in the manuscript for manual editing.
   const at=content.findIndex(n=>n.type==='heading'&&/^(?:(?:[IVXLCDM]+|\d+)\.?\s+)?(?:references|bibliography|works cited)[:.]?$/i.test(n.content![0].text!));
+  const bibliography:string[]=[];
   if(at>=0){
     let end=at+1;
     while(end<content.length&&content[end].type!=='heading')end++;
@@ -312,10 +467,14 @@ export function makePaper(draft:PdfDraft,choice:TemplateId|'copy'):PaperDocument
         const ref=parseSingleCitationText(entry);
         if(ref)refs.push({...ref,id:newAssetId()});
       }
-      if(refs.length===entries.length)content.splice(at,end-at,{type:'referencesBlock'});
+      if(refs.length===entries.length){
+        bibliography.push(...entries);
+        content.splice(at,end-at,{type:'referencesBlock'});
+      }
       else refs.length=0;
     }
   }
+  linkPdfReferences(content,draft.pages,refs,bibliography);
   return {version:1,templateId,paperSize:copy?layout.size:meta.defaultPaperSize,citationStyle:meta.defaultCitationStyle,
     references:refs,editorJson:{type:'doc',attrs:draft.settings?{pageHeaderFooter:draft.settings}:undefined,content},lastSavedAt:new Date().toISOString(),
     filenameMeta:{conferenceTrack:'Manuscript',firstName:'',lastName:'',useAutoConvention:false,

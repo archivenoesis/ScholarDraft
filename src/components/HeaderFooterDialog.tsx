@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {createPortal} from 'react-dom';
+import {createPortal,flushSync} from 'react-dom';
 import type {Editor} from '@tiptap/core';
 import {closeHistory} from '@tiptap/pm/history';
 import {X} from 'lucide-react';
@@ -45,11 +45,10 @@ export function HeaderFooterDialog({editor,apa,close}:{editor:Editor;apa:boolean
     const start=input.selectionStart??0;
     const end=input.selectionEnd??start;
     const value=input.value.slice(0,start)+token+input.value.slice(end);
-    change(input.dataset.area as Area,input.dataset.position as keyof PageLine,value);
-    requestAnimationFrame(()=>{
-      input.focus();
-      input.setSelectionRange(start+token.length,start+token.length);
-    });
+    // Restore the caret before the next keystroke, even on a busy frame.
+    flushSync(()=>change(input.dataset.area as Area,input.dataset.position as keyof PageLine,value));
+    input.focus();
+    input.setSelectionRange(start+token.length,start+token.length);
   }
   // Reserve three digits for counters and a small gap between populated fields.
   function fits(line:PageLine){

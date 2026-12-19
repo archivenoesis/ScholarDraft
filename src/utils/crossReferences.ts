@@ -8,8 +8,11 @@ export function letters(n:number){
   while(n>0){n--; value=String.fromCharCode(65+n%26)+value;n=Math.floor(n/26)}
   return value;
 }
-export function sectionLabel(title:string){
-  const appendix=/^Appendix [A-Z]+(?=\.)/.exec(title);
+export function sectionLabel(title:string,parent?:string){
+  const roman=parent&&/^([IVXLCDM]+)\.\s/.exec(parent);
+  const sub=/^([A-Z])\.\s/.exec(title);
+  if(roman&&sub)return 'Section '+roman[1]+'-'+sub[1];
+  const appendix=/^Appendix [A-Z]+(?=[.:]|$)/i.exec(title);
   if(appendix)return appendix[0];
   const prefix=/^([IVXLCDM]+|[A-Z]+|\d+(?:\.\d+)*)(?:[.)]|(?<=\d))\s+/.exec(title);
   return prefix?'Section '+prefix[1]:title||'Untitled section';
@@ -28,12 +31,14 @@ export function exportContent(content: JSONContent[], template: TemplateId): JSO
   const labels = new Map<string,string>();
   const counts:Record<string,number>={};
   let note=0;
+  let parent:string|undefined;
   function index(node: JSONContent) {
     const kind=node.type as AssetKind;
     counts[kind]=(counts[kind]||0)+1;
+    if(kind==='heading'&&node.attrs?.level===2)parent=node.content?.map(c=>c.text||'').join('');
     if(node.attrs?.id){
       const title=node.content?.map(c=>c.text||'').join('')||'';
-      labels.set(kind+':'+node.attrs.id,kind==='heading'?sectionLabel(title):assetLabel(kind,counts[kind],template));
+      labels.set(kind+':'+node.attrs.id,kind==='heading'?sectionLabel(title,node.attrs?.level===3?parent:undefined):assetLabel(kind,counts[kind],template));
     }
     node.content?.forEach(index);
   }
