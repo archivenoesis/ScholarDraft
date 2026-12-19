@@ -1,3 +1,4 @@
+import type { JSONContent } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
 import { eligibleProse, groupableWords, MIN_WORDS, type Kind } from './offline.mjs';
@@ -56,13 +57,13 @@ export function paragraphsOf(sections: Section[], groupShort=false): Section[] {
   return sections.flatMap(section => {
     const parts = section.text.split('\n');
     // A structured abstract has a single shared highlight and jump target.
-    if(section.ranges[0]?.block)return [{...section,paragraph:1}];
+    if(section.ranges.length===1 && section.ranges[0]?.block)return [{...section,paragraph:1}];
     const paragraphs=parts.flatMap((part, i) => {
       const text = part.trim();
       if (!text) return [];
       // Never fabricate editor positions for PDF paragraphs or hard breaks.
       const ranges = section.ranges.length === parts.length ? [section.ranges[i]] : section.ranges;
-      const pos = i && ranges[0] && !ranges[0].block ? ranges[0].from - 1 : section.pos;
+      const pos = i && ranges[0] ? ranges[0].from - (ranges[0].block?0:1) : section.pos;
       return [{ ...section, text, pos, ranges, paragraph: i + 1, page: section.paragraphPages?.[i] ?? section.page }];
     });
     return groupShort ? combineShort(paragraphs) : paragraphs;
@@ -97,8 +98,18 @@ function kindFor(name: string): Kind {
   return 'body';
 }
 
-// Follow prose and list containers only. Tables, quotes and embedded blocks stay excluded.
-export function sectionsOf(doc: Node, template: TemplateId, range?: { from: number; to: number }, splitSubsections=false) {
+function mathText(attrs:Node["attrs"]){
+  return String(attrs.latex||'').replace(/\\(times|le|ge|sum|int|sqrt)\b/g,(_,k:string)=>
+    ({times:'×',le:'≤',ge:'≥',sum:'∑',int:'∫',sqrt:'√'} as Record<string,string>)[k])
+    .replace(/\\[a-zA-Z]+/g,' ').replace(/[{}_^]/g,'').trim();
+}
+
+function tableText(attrs:Node["attrs"]){
+  const {title,headerRows=[],rows=[],footnote}=attrs;
+  return [title,...(headerRows||[]).flat().map((cell:any)=>cell?.text),...(rows||[]).flat(),footnote]
+    .filter(Boolean).join(' ').replace(/\s+/g,' ').trim();
+}
+export function sectionsOf(doc: Node | JSONContent[], template: TemplateId, range?: { from: number; to: number }, splitSubsections=false) {
   const sections: Section[] = [];
   const apa = template === 'apa';
   let kind: Kind = apa ? 'introduction' : 'body';
@@ -120,19 +131,22 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
       });
       return;
     }
+    accept(type,node.attrs,pos,node.nodeSize,list,node);
+  }
+  function accept(type:string,attrs:Node['attrs'],pos:number,nodeSize:number,list?:number,node?:Node,raw=''){
     if (type === 'paperHeader') {
-      paperTitle = String(node.attrs.data?.title ?? '').trim().toLowerCase();
+      paperTitle = String(attrs.data?.title ?? '').trim().toLowerCase();
       return;
     }
     if (type === 'abstractBlock') {
       if (range) return; // Abstract fields use their own native text controls.
-      const data = node.attrs.data;
+      const data = attrs.data;
       const text = template === 'imrad'
         ? ['background', 'methods', 'results', 'conclusion'].map(k => data?.structuredAbstract?.[k])
             .filter(t => typeof t === 'string' && t.trim()).join('\n')
         : typeof data?.abstract === 'string' ? data.abstract : '';
       if (text.trim()) sections.push({ title: 'Abstract', kind: 'abstract', text: text.trim(), pos,
-        ranges:[{from:pos,to:pos+node.nodeSize,block:true}] });
+        ranges:[{from:pos,to:pos+nodeSize,block:true}] });
       current = undefined;
       return;
     }
@@ -140,10 +154,22 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
       excluded = true;
       return;
     }
+    if(type==='academicTable'||type==='academicEquation'){
+      if(excluded || (range && (pos>=range.to || pos+nodeSize<=range.from)))return;
+      const text=type==='academicTable'?tableText(attrs):mathText(attrs).replace(/\s+/g,' ');
+      if(!text)return;
+      if(!current){
+        current={kind,title,text:'',pos,ranges:[]};
+        sections.push(current);
+      }
+      current.text+=(current.text?'\n':'')+text;
+      current.ranges.push({from:pos,to:pos+nodeSize,block:true,subsection});
+      return;
+    }
     if (type !== 'heading' && type !== 'paragraph') return;
-    let text = '';
-    node.forEach(child => {
-      text += child.isText && !child.marks.some(m => m.type.name === 'code') ? child.text : ' ';
+    let text = raw;
+    node?.forEach(child => {
+      text += child.type.name==='inlineEquation' && child.attrs.latex ? ' '+mathText(child.attrs)+' ' : child.isText && !child.marks.some(m => m.type.name === 'code') ? child.text : ' ';
     });
     text = text.trim();
     if (!text) return;
@@ -160,7 +186,7 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
     }
     const name = headingName(text);
     if (type === 'heading' || (list==null && text.length < 64 && standalone.test(name))) {
-      if (type === 'heading' && node.attrs.level > 2 && !standalone.test(name) && !backMatter.test(name)) {
+      if (type === 'heading' && attrs.level > 2 && !standalone.test(name) && !backMatter.test(name)) {
         if(splitSubsections){
           current=undefined;
           title=parentTitle+' / '+text;
@@ -177,13 +203,13 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
       return;
     }
     if (excluded || /^(?:key\s*words|index terms)\s*[:—-]/i.test(text)) return;
-    if (range) {
+    if (range && node) {
       const start = pos + 1;
       text = '';
       node.forEach((child, offset) => {
         const a = Math.max(0, range.from - start - offset);
         const b = Math.min(child.nodeSize, range.to - start - offset);
-        if (a < b) text += child.isText && !child.marks.some(m => m.type.name === 'code')
+        if (a < b) text += child.type.name==='inlineEquation' && child.attrs.latex ? ' '+mathText(child.attrs)+' ' : child.isText && !child.marks.some(m => m.type.name === 'code')
           ? child.text!.slice(a,b) : ' ';
       });
       text = text.trim();
@@ -195,8 +221,16 @@ export function sectionsOf(doc: Node, template: TemplateId, range?: { from: numb
       current = { kind, title, text, pos, ranges:[] };
       sections.push(current);
     } else current.text += '\n' + text;
-    current.ranges.push({from:Math.max(pos+1,range?.from??0),to:Math.min(pos+node.nodeSize-1,range?.to??Infinity),list,subsection});
+    current.ranges.push({from:Math.max(pos+1,range?.from??0),to:Math.min(pos+nodeSize-1,range?.to??Infinity),list,subsection});
   }
-  doc.forEach((node,pos)=>visit(node,pos));
+  // PDF imports contain flat, single-run text blocks. Use the same section
+  // boundaries and asset conversion without creating a second live editor.
+  if(Array.isArray(doc)){
+    doc.forEach((block,i)=>accept(block.type||'',block.attrs||{},i,2,undefined,undefined,
+      block.content?.map(child=>child.text||'').join('')||''));
+  }else doc.forEach((node,pos)=>visit(node,pos));
+  // Imported author lines can be ordinary paragraphs between title and abstract.
+  if(!range&&paperTitle&&sections[1]?.kind==='abstract'&&sections[0].title==='Main text'&&sections[0].text.split(/\s+/).length<80)
+    sections.shift();
   return sections;
 }

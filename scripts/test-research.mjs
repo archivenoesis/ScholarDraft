@@ -30,7 +30,8 @@ test('section extraction respects hidden fields, subsections, ranges and non-pro
   const schema = new Schema({ nodes: {
     doc: { content: 'block+' }, paragraph: proseNode, text: { group: 'inline' },
     heading: { ...proseNode, attrs: { level: {} } },
-    paperHeader: atom, abstractBlock: atom, academicFigure: atom, academicTable: atom, referencesBlock: atom,
+    paperHeader: atom, abstractBlock: atom, academicFigure: atom, academicTable: {...atom,attrs:{rows:{default:[]},headerRows:{default:[]}}},
+    academicEquation:{...atom,attrs:{latex:{}}}, referencesBlock: atom,
     citationNode: { inline: true, group: 'inline' }, inlineEquation: { inline: true, group: 'inline' },
     blockquote: { group: 'block', content: 'block+' },
     orderedList: {group:'block',content:'listItem+'},bulletList:{group:'block',content:'listItem+'},
@@ -47,6 +48,12 @@ test('section extraction respects hidden fields, subsections, ranges and non-pro
     h('Acknowledgments'), p('funding'), h('References'), p('citation'),
     { type: 'referencesBlock' }, p('bibliography')
   ));
+  const assets=schema.nodeFromJSON(documentOf(
+    {type:'academicTable',attrs:{headerRows:[[{text:'Group'}]],rows:[['Control']]}},
+    {type:'academicEquation',attrs:{latex:'y = x^{2}'}},p('Following text.')));
+  const extracted=sectionsOf(assets,'blank');
+  assert.deepEqual(paragraphsOf(extracted).map(r=>r.text),['Group Control','y = x2','Following text.']);
+  assert.equal(sectionsOf(assets,'blank',{from:1,to:2})[0].text,'y = x2');
   const sections = sectionsOf(doc, 'ieee');
   assert.deepEqual(sections.map(x => [x.kind, x.text]), [['abstract','ordinary'], ['introduction','first\npreserve and join'],
     ['body','these results'], ['conclusion','ending']]);

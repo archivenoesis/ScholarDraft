@@ -1,3 +1,4 @@
+import { PageHeaderFooter } from './extensions/PageHeaderFooter';
 import type { Editor as CellEditor } from '@tiptap/core';
 import {PdfImportModal} from './components/modals/PdfImportModal';
 import {PaperNote,PageBreak,runPaperAction,paperActions} from './extensions/AuthorTools';
@@ -352,7 +353,7 @@ export default function App() {
   const openingPaper = useRef<string | null>(null);
   const editor = useEditor({
     extensions: [
-      PaperNote,PageBreak,ParagraphIndent,
+      PaperNote,PageBreak,PageHeaderFooter,ParagraphIndent,
       PaperAssets,
       FindText,
       WritingMarks,

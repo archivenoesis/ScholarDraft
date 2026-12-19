@@ -63,7 +63,7 @@ function columnOrder(lines:PdfLine[]){
   return ordered;
 }
 
-const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|(?:related work|literature review)(?: and research gaps?)?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendix|supplementary material)\s*[:.]?$/i;
+const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|theoretical framework|experimental design|(?:related work|related literature|literature review)(?: and research gaps?)?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendi(?:x|ces)(?: [a-z0-9])?(?:[.:—–-]\s*.+)?|supplementary material)\s*[:.]?$/i;
 
 const table=/^table\s+(?:[ivxlcdm]+|\d+)(?:$|[.:—–-](?:\s|$))/i;
 const figure=/^fig(?:ure)?\.?\s*\d+[a-z]?(?:$|[.:—–-](?:\s|$))/i;
@@ -181,6 +181,17 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
       let text=line.text;
       if((i===0||i===lines.length-1)&&(edges.get(text)??0)>=2)continue;
       const label=omit.get(i);
+      if(label==='tables'||label==='equations'){
+        if(!current){
+          current={title,kind,pos:sections.length,text:'',ranges:[],page:index+1,paragraphPages:[]};
+          sections.push(current);
+        }
+        const continuation=i>0&&omit.get(i-1)===label;
+        if(!continuation)current.paragraphPages!.push(index+1);
+        current.text+=(continuation?' ':current.text?'\n':'')+text;
+        previous=undefined;
+        continue;
+      }
       if(label){
         excluded[label]+=tokenCount(text);
         if(label==='subheadings')previous=undefined;
@@ -189,7 +200,7 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
       const inline=/^(abstract|introduction|conclusions?)\s*[:.—–-]\s*(.+)$/i.exec(text);
       const name=inline?.[1]??heading.exec(text)?.[1];
       if(name){
-        if(/^(references|bibliography|works cited|acknowledg|appendix|supplementary)/i.test(name))break outer;
+        if(/^(references|bibliography|works cited|acknowledg|appendi|supplementary)/i.test(name))break outer;
         // A short title and author block before an abstract is front matter.
         if(!started&&current&&/^abstract$/i.test(name)&&tokenCount(current.text)<80)sections.pop();
         started=true;
@@ -207,7 +218,7 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
         sections.push(current);
       }
       const gap=previous?previous.y-line.y:0;
-      const paragraph=!current.text||list||(!previous||gap<0 ? sentenceEnd.test(current.text) :
+      const paragraph=!current.text||list||omit.get(i-1)==='tables'||omit.get(i-1)==='equations'||(!previous||gap<0 ? sentenceEnd.test(current.text) :
         gap>1.52*previous.size||(line.x-previous.x>.85*previous.size&&sentenceEnd.test(previous.text)));
       if(paragraph)current.paragraphPages!.push(index+1);
       if(!paragraph&&/[a-z]-$/.test(current.text)&&/^[a-z]/.test(text)){

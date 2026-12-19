@@ -1,5 +1,5 @@
 import { mergeAttributes, Node } from '@tiptap/core';
-import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
+import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer, useEditorState } from '@tiptap/react';
 import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, UserCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import { usePaperEditorContext } from '../context/PaperContext';
@@ -53,7 +53,8 @@ function AuthorInput({value, ref, ...props}: React.ComponentPropsWithRef<'input'
   return <input {...props} ref={field} defaultValue={value} />;
 }
 
-const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes }) => {
+const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, editor, updateAttributes }) => {
+  const customHeader=useEditorState({editor,selector:({editor})=>!!editor.state.doc.attrs.pageHeaderFooter});
   const { templateId, selectedBlockId, isViewMode, setSelectedBlockId } =
     usePaperEditorContext();
   const data: PaperHeaderData = {
@@ -269,7 +270,7 @@ const PaperHeaderComponent: React.FC<NodeViewProps> = ({ node, updateAttributes 
         }}
       >
         {/* APA 7th Professional Running Head (ALL CAPS flush left, page 1 flush right) */}
-        {isAPA && (
+        {isAPA && !customHeader && (
           <div className="flex items-center justify-between text-[12pt] text-slate-900 mb-10 select-text">
             <span
               className={`${isViewMode ? '' : 'print-only'} uppercase tracking-normal`}

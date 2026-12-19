@@ -206,8 +206,9 @@ function Details({result:r}:{result:Measurement}) {
 export function ResearchResults({review,editor,history=[],archived=false}:{review:Review;history?:Review[];editor?:Editor;archived?:boolean}) {
   const [baseline,setBaseline]=useState('');
   const [passage,setPassage]=useState<number>();
+  const enhanced=review.findings.some(f=>f.result?.enhanced);
   const candidates=history.filter(item=>item.checkedAt!==review.checkedAt&&item.mode===review.mode&&
-    item.pdf===review.pdf&&item.selected===review.selected&&!!item.sectionOnly===!!review.sectionOnly&&
+    item.findings.some(f=>f.result?.enhanced)===enhanced&&item.pdf===review.pdf&&item.selected===review.selected&&!!item.sectionOnly===!!review.sectionOnly&&
     item.paragraphs===review.paragraphs&&item.standardVersion===review.standardVersion&&item.findings.some(f=>f.result));
   const previous=candidates.find(item=>item.checkedAt===baseline);
   const prior=previous&&summarize(previous.findings.flatMap(f=>f.result?[f.result]:[]),previous.words,previous.paper);
@@ -268,7 +269,8 @@ export function ResearchResults({review,editor,history=[],archived=false}:{revie
         <h4 className="font-semibold">{review.sectionOnly?'Section':pdf?'PDF':selected?'Selection':'Paper'} results</h4>
         <span className="text-blue-200 capitalize">{mode}</span>
       </div>
-      {summary?<><div className="mt-2 flex items-baseline gap-1">
+      {summary?<><p className="mt-1 text-[11px] text-blue-100">Enhanced draft check {enhanced?'on':'off'}</p>
+      <div className="mt-2 flex items-baseline gap-1">
         <strong className="text-[32px] tracking-tight leading-none">{displayScore(summary.score)}</strong>
         <span className="text-blue-200">/ 100</span><span className="ml-auto text-[11px]">AI signal</span>
       </div>

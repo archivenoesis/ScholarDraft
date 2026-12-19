@@ -22,12 +22,12 @@ test('PDF import recovers paper blocks and supports either layout', async t=>{
   <canvas width="300" height="90"></canvas>
   <p>Figure 1. Measured values</p>
   <h2 style="break-before:page">2. Conclusion</h2><p>${prose}</p>
-  <h2>References</h2><p>[1] Test Author, Sample Study, 2024.</p>
+  <h2>References</h2><p>[1] Test Author, Sample Study, 2024.</p><h2>Appendix A. Measurements</h2><p>Additional data.</p>
   <script>let ctx=document.querySelector('canvas').getContext('2d');ctx.fillStyle='blue';ctx.fillRect(10,10,200,60);</script>`);
-  const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
+  const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true,displayHeaderFooter:true,headerTemplate:'<div style="font-size:10px">Journal of Testing</div>',footerTemplate:'<div style="font-size:10px">Page <span class="pageNumber"></span></div>'});
   let url=process.env.PDF_TEST_URL;
   if(!url){
-    const server=await createServer({server:{host:'127.0.0.1',port:0,hmr:false}});
+    const server=await createServer({mode:'desktop',server:{host:'127.0.0.1',port:0,hmr:false}});
     t.after(()=>server.close());
     await server.listen();url=server.resolvedUrls.local[0];
   }
@@ -44,6 +44,12 @@ test('PDF import recovers paper blocks and supports either layout', async t=>{
     await panel.getByText('Abstract',{exact:true}).filter({visible:true}).first().waitFor();
     await button('Back to projects').click();
   }
+  const direct=process.env.PDF_TEST_URL?undefined:await page.evaluate(async data=>{
+    const {readPdf}=await import('/src/research/pdf.ts');
+    const file=new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'study.pdf');
+    const {sections}=await readPdf(file,new AbortController().signal,()=>{});
+    return sections.map(({kind,text})=>[kind,text]);
+  },pdf.toString('base64'));
   for(const copy of [true,false]){
     if(!copy)await button('File').click();
     await button('Import PDF').click();
@@ -57,6 +63,21 @@ test('PDF import recovers paper blocks and supports either layout', async t=>{
     await button('Import as new project').click();
     await page.locator(copy?'.paper-template-blank':'.paper-template-ieee').waitFor();
     const nodes=await paper.evaluate(el=>el.editor.getJSON().content);
+    if(direct){
+      const editorParts=await paper.evaluate(async el=>{
+        const {sectionsOf}=await import('/src/research/sections.ts');
+        return sectionsOf(el.editor.state.doc,'ieee').map(({kind,text})=>[kind,text]);
+      });
+      assert.deepEqual(editorParts,direct);
+      assert.match(direct[1][1],/Adjusted 23 130/);
+      assert.match(direct[1][1],/E = mc2/);
+    }
+    assert.equal(nodes[0].attrs.data.title,'Recovery of Academic Manuscripts');
+    assert.ok(nodes.find(n=>n.type==='abstractBlock')?.attrs.data.abstract.startsWith('We compared'));
+    assert.ok(nodes.some(n=>n.type==='heading'&&n.content[0].text.includes('Appendix A')));
+    const settings=await paper.evaluate(el=>el.editor.getJSON().attrs.pageHeaderFooter);
+    assert.equal(settings.header.left,'Journal of Testing');
+    assert.equal(settings.footer.left,'Page {page}');
     assert.equal(nodes.filter(n=>n.type==='manualBreak').length,copy?1:0);
     assert.equal(nodes.find(n=>n.type==='academicEquation')?.attrs.latex,'E = mc^{2}');
     assert.equal(nodes.find(n=>n.type==='academicTable')?.attrs.rows[1][1],'23');

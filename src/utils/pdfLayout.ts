@@ -11,14 +11,14 @@ export interface Picture { x:number; end:number; top:number; bottom:number }
 type Row = Run & { cells:Run[] };
 type Block = {node:JSONContent; y:number; x:number; end:number};
 export type Page = {width:number;height:number;columns:number;blocks:JSONContent[]};
-export type PdfDraft = {pages:Page[];thumbnail:string;name:string;unreadable:number[];warnings:string[]};
+export type PdfDraft = {settings?:import('../extensions/PageHeaderFooter').PageSettings;pages:Page[];thumbnail:string;name:string;unreadable:number[];warnings:string[]};
 export type Crop = (area:Picture, trim:boolean)=>string | undefined;
 
 const fig=/^fig(?:ure)?\.?\s*(?:[A-Z]?\d+[a-z]?|[IVXLCDM]+)(?:[.:)\s–—-]+|$)/i;
 const table=/^table\s+(?:[IVXLCDM]+|[A-Z]?\d+)(?:[.:)\s–—-]+|$)/i;
-const section=/^(?:(?:[IVXLCDM]+\.|\d+(?:\.\d+)*\.?)\s+)?(?:abstract|introduction|background|related work|literature review|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendix(?: [A-Z])?|supplementary material)[:.]?$/i;
+const section=/^(?:(?:[IVXLCDM]+\.|\d+(?:\.\d+)*\.?)\s+)?(?:abstract|introduction|background|related work|related literature|theoretical framework|experimental design|literature review|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendix(?: [A-Z])?|supplementary material)[:.]?$/i;
 
-function rowsOf(runs:Run[]):Row[]{
+export function rowsOf(runs:Run[]):Row[]{
   const bands:Run[][]=[];
   for(const run of [...runs].sort((a,b)=>a.y-b.y)){
     const band=bands.at(-1);
@@ -41,6 +41,23 @@ function rowsOf(runs:Run[]):Row[]{
     const main=cells.reduce((a,b)=>a.text.length>=b.text.length?a:b);
     return {...main,x:cells[0].x,end:cells.at(-1)!.end,text:cells.map(c=>c.text).join(' '),cells};
   });
+}
+
+// ScholarDraft exports pseudocode as a caption followed by numbered steps.
+function algorithmAt(rows:{text:string;x:number;y:number;size:number}[],i:number){
+  const caption=/^Algorithm\s+\d+[.:]?\s+(.+)$/i.exec(rows[i].text);
+  if(!caption)return;
+  const steps:string[]=[];
+  let j=i+1;
+  for(;j<rows.length;j++){
+    const row=rows[j];
+    if(Math.abs(row.y-rows[j-1].y)>2.4*rows[i].size)break;
+    const m=/^(\d+)[.)]?\s+(.+)$/.exec(row.text);
+    if(m&&Number(m[1])===steps.length+1)steps.push(m[2]);
+    else if(steps.length&&row.x>rows[i].x+2*row.size&&!m)steps[steps.length-1]+=' '+row.text;
+    else break;
+  }
+  if(steps.length>=2)return {end:j,caption:caption[1],steps:steps.join('\n')};
 }
 
 function bodySize(runs:Run[]){
@@ -99,7 +116,10 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
   const mid=width/2;
   const long=runs.filter(r=>r.end-r.x>width*.22 && r.text.length>18);
   const left=long.filter(r=>r.end<=mid+2), right=long.filter(r=>r.x>=mid-2);
-  const columns=left.length>=3&&right.length>=3&&left.length+right.length>=long.length*.6?2:1;
+  const columns=left.length>=3&&right.length>=3&&left.length+right.length>=long.length*.6||
+    (runs.filter(r=>r.x>=mid&&r.end-r.x>width*.14).length>=8&&
+    runs.filter(r=>r.end<=mid&&r.end-r.x>width*.14).length>=8&&
+    runs.filter(r=>r.x<mid-3&&r.end>mid+3).length<3)?2:1;
   const lanes:Run[][]=[[],[],[]];
   const lane=(r:{x:number;end:number})=>columns===1||r.x<mid-3&&r.end>mid+3?0:r.x>=mid-3?2:1;
   for(const r of runs)lanes[lane(r)].push(r);
@@ -122,6 +142,13 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
     let previous:Row|undefined;
     for(let i=0;i<rows.length;i++){
       const r=rows[i];
+      const algorithm=algorithmAt(rows,i);
+      if(algorithm){
+        blocks.push({...r,node:{type:'academicAlgorithm',attrs:{id:newAssetId(),caption:algorithm.caption,steps:algorithm.steps}}});
+        i=algorithm.end-1;
+        previous=undefined;
+        continue;
+      }
       const caption=fig.exec(r.text);
       if(caption){
         const nearby=pictures.filter(p=>!used.has(p)&&p.bottom<=r.y+2&&r.y-p.bottom<65);
@@ -172,19 +199,24 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
       }
       const centered=Math.abs((r.x+r.end)/2-center)<(end-x)*.055&&r.end-r.x<(end-x)*.73;
       const isTitle=page===1&&side===0&&i<4&&r.y<height*.32&&r.size>=Math.max(14,body*1.26)&&!section.test(r.text);
-      const heading=isTitle||section.test(r.text)||(!caption&&!title&&r.text.length<120&&!/[!?;.]$/.test(r.text)&&
-        (r.size>body*1.12||/^(?:[IVXLCDM]+\.|\d+(?:\.\d+)*\.?|[A-Z]\.)\s+[A-Z]/.test(r.text)||/bold/i.test(r.font)));
+      const numbered=/^(?:[IVXLCDM]+\.|\d+(?:\.\d+)*\.?|[A-Z]\.)\s+[A-Z]/.test(r.text);
+      const standalone=i===0||r.y-rows[i-1].y>1.35*r.size;
+      const heading=isTitle||/^append(?:ix|ices)(?:\s+[A-Z0-9])?(?:[.:—–-]\s*.*)?$/i.test(r.text)||section.test(r.text)||
+        (!caption&&!title&&r.cells.length===1&&r.text.length<120&&!/[!?;.]$/.test(r.text)&&
+          !/^(?:abstract|key\s*words|index terms)\b/i.test(r.text)&&
+          (r.size>body*1.12&&r.size>=12||standalone&&r.size>=body*.98&&
+            (numbered||/bold/i.test(r.font)&&r.text.length<65)));
       const last=blocks.at(-1)?.node;
       const join=previous&&last?.type==='paragraph'&&!heading&&!title&&!caption&&
         r.y-previous.y<1.64*Math.max(previous.size,r.size)&&Math.abs(r.size-previous.size)<1.2&&
-        !/^(?:\[\d+\]|[•▪]|(?:Abstract|Keywords|Index terms)\b)/i.test(r.text)&&
+        !/^(?:\[\d+\]|\d+[.)]\s|[•▪]|(?:Abstract|Keywords|Index terms)\b)/i.test(r.text)&&
         !(r.x-previous.x>body*.8&&/[.!?]$/.test(previous.text))&&
         !pictures.some(p=>p.top>previous!.y&&p.top<r.y);
       if(join){
         const text=last!.content![0];
         text.text=/[a-z]-$/.test(text.text!)&&/^[a-z]/.test(r.text)?text.text!.slice(0,-1)+r.text:text.text+' '+r.text;
       }else{
-        const level=isTitle?1:/^(?:\d+\.\d+|[A-Z]\.)\s/.test(r.text)&&!/^I\./.test(r.text)?3:2;
+        const level=isTitle?1:/^(?:\d+\.\d+|[A-Z]\.)\s/.test(r.text)&&!/^[IVXLCDM]\.\s+[A-Z ]+$/.test(r.text)?3:2;
         blocks.push({x:r.x,end:r.end,y:r.y,node:{type:heading?'heading':'paragraph',
           attrs:{...(heading?{level}:{}),...(centered?{textAlign:'center'}:{})},
           content:[{type:'text',text:r.text,marks:format(r)}]}});
@@ -220,12 +252,12 @@ export function makePaper(draft:PdfDraft,choice:TemplateId|'copy'):PaperDocument
   for(const page of draft.pages){
     if(copy&&content.length&&page.blocks.length)content.push({type:'manualBreak'});
     for(const block of page.blocks){
-      if(block.type==='academicFigure'||block.type==='academicTable'||block.type==='academicEquation'){
+      if(block.type==='academicAlgorithm'||block.type==='academicFigure'||block.type==='academicTable'||block.type==='academicEquation'){
         content.push(block);
         continue;
       }
       const text=block.content![0].text!;
-      if(block.type==='heading'&&block.attrs?.level===1&&templateId!=='blank'&&content.length===0){
+      if(block.type==='heading'&&block.attrs?.level===1&&content.length===0){
         content.push({type:'paperHeader',attrs:{data:{title:text,runningHead:'',authors:[],correspondingNote:'',
           abstract:'',keywords:'',structuredAbstract:{background:'',methods:'',results:'',conclusion:''}}}});
       }else if(copy)content.push(block);
@@ -233,22 +265,59 @@ export function makePaper(draft:PdfDraft,choice:TemplateId|'copy'):PaperDocument
         content:[{type:'text',text}]});
     }
   }
+  const textOf=(n?:JSONContent)=>n?.content?.[0]?.text||'';
+  const header=content[0]?.type==='paperHeader'?content[0]:undefined;
+  if(header){
+    while(content[1]?.type==='heading'&&content[1].attrs?.level===1){
+      header.attrs!.data.title+=' '+textOf(content.splice(1,1)[0]);
+    }
+  }
+  const abstractLabel=/^abstract(?:\s*[:.—–-]\s*|\s*$)/i;
+  const keywordsLabel=/^(?:key\s*words|index terms)\s*[:.—–-]\s*/i;
+  const start=content.findIndex(n=>abstractLabel.test(textOf(n)));
+  if(start>=0){
+    const parts=[textOf(content[start]).replace(abstractLabel,'')];
+    let end=start+1;
+    while(content[end]?.type==='paragraph'&&!keywordsLabel.test(textOf(content[end]))){
+      if(parts.some(Boolean)&&!content.slice(end,end+3).some(n=>n.type==='heading'||keywordsLabel.test(textOf(n))))break;
+      parts.push(textOf(content[end++]));
+    }
+    const combined=parts.join(' ').trim();
+    const split=combined.split(/\s+(?:key\s*words|index terms)\s*[:.—–-]\s*/i);
+    const abstract=split.shift()!;
+    let keywords=split.join(' ');
+    if(keywordsLabel.test(textOf(content[end])))keywords=textOf(content[end++]).replace(keywordsLabel,'');
+    if(abstract)content.splice(start,end-start,{type:'abstractBlock',attrs:{data:{abstract,keywords,
+      structuredAbstract:{background:abstract,methods:'',results:'',conclusion:''}}}});
+  }
   // Only convert a bibliography when every entry is identifiable. Otherwise
   // keep its original text in the manuscript for manual editing.
   const at=content.findIndex(n=>n.type==='heading'&&/^(?:(?:[IVXLCDM]+|\d+)\.?\s+)?(?:references|bibliography|works cited)[:.]?$/i.test(n.content![0].text!));
   if(at>=0){
-    const tail=content.slice(at+1).filter(n=>n.type!=='manualBreak');
-    if(tail.length&&tail.every(n=>n.type==='paragraph'&&/^\[\d+\]\s*\S/.test(n.content![0].text!))){
-      for(const n of tail){
-        const ref=parseSingleCitationText(n.content![0].text!);
+    let end=at+1;
+    while(end<content.length&&content[end].type!=='heading')end++;
+    while(end>at+1&&content[end-1].type==='manualBreak')end--;
+    const tail=content.slice(at+1,end).filter(n=>n.type!=='manualBreak');
+    const entries:string[]=[];
+    const bracketed=/^\[\d+\]/.test(textOf(tail[0]));
+    for(const n of tail){
+      const text=textOf(n);
+      if(n.type!=='paragraph'||!text){entries.length=0;break;}
+      if(/^(?:\[\d+\]\s*\S|\d+[.)]\s+\S|.{2,100}\((?:19|20)\d\d[a-z]?\))/.test(text))entries.push(text);
+      else if(bracketed&&entries.length)entries[entries.length-1]+=' '+text;
+      else {entries.length=0;break;}
+    }
+    if(entries.length){
+      for(const entry of entries){
+        const ref=parseSingleCitationText(entry);
         if(ref)refs.push({...ref,id:newAssetId()});
       }
-      if(refs.length===tail.length)content.splice(at,content.length-at,{type:'referencesBlock'});
+      if(refs.length===entries.length)content.splice(at,end-at,{type:'referencesBlock'});
       else refs.length=0;
     }
   }
   return {version:1,templateId,paperSize:copy?layout.size:meta.defaultPaperSize,citationStyle:meta.defaultCitationStyle,
-    references:refs,editorJson:{type:'doc',content},lastSavedAt:new Date().toISOString(),
+    references:refs,editorJson:{type:'doc',attrs:draft.settings?{pageHeaderFooter:draft.settings}:undefined,content},lastSavedAt:new Date().toISOString(),
     filenameMeta:{conferenceTrack:'Manuscript',firstName:'',lastName:'',useAutoConvention:false,
-      customTitle:sanitizeFilenameForDownload(draft.name.replace(/\.pdf$/i,'')).slice(0,100)||'Imported paper'}};
+      customTitle:sanitizeFilenameForDownload(header?.attrs?.data.title||draft.name.replace(/\.pdf$/i,'')).slice(0,100)||'Imported paper'}};
 }

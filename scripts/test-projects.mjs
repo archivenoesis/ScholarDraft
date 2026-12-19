@@ -45,6 +45,9 @@ test('File actions isolate projects and Paper Parts restores deleted content', a
   await button('Create Project').click();
   await editor.press('Control+End');
   await page.keyboard.type('First project');
+  await menu('Paper Parts','Header & Footer');
+  await page.getByLabel('header left',{exact:true}).fill('Study One only');
+  await button('Apply').click();
   await button('Save').click();
   await page.keyboard.press('Control+s');
   assert.deepEqual(await page.evaluate(() => window.files.map(f => f.writes)), [2]);
@@ -55,6 +58,7 @@ test('File actions isolate projects and Paper Parts restores deleted content', a
   await button('Create Project').click();
   await editor.press('Control+z');
   assert.equal(await editor.innerText().then(s => s.trim()), '');
+  assert.equal(await page.locator('[data-page-area=header]').count(),0);
   for (const part of ['References', 'Abstract & Keywords', 'Title & Authors']) {
     await menu('Paper Parts', 'Insert ' + part);
   }
@@ -85,6 +89,7 @@ test('File actions isolate projects and Paper Parts restores deleted content', a
   await page.keyboard.press('Control+o');
   await page.waitForFunction(() => document.querySelector('.paper-prose')?.innerText.includes('First project'));
   assert.doesNotMatch(await editor.innerText(), /extra/);
+  assert.equal(await page.locator('[data-page-area=header]').first().textContent(),'Study One only');
   await page.keyboard.press('Control+s');
   assert.deepEqual(await page.evaluate(() => window.files.map(f => f.writes)), [3, 1, 1]);
   await page.evaluate(() => { window.files[0].data = '{}'; });
@@ -281,4 +286,92 @@ test('Save keeps the original file after reopening and section numbers follow do
   await page.keyboard.type('Methods');
   assert.deepEqual(await headings(), ['Appendix A. Data', 'Appendix B. Methods']);
   assert.deepEqual(errors, []);
+});
+
+test('running headers and footers persist and use actual page numbers in PDF and Word',async t=>{
+  const server=await createServer({server:{host:'127.0.0.1',port:0,hmr:false}});
+  t.after(()=>server.close());
+  await server.listen();
+  const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1480,height:900}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(15000);
+  await page.route('https://**/*',route=>route.abort());
+  const editor=page.locator('.paper-prose');
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const open=async()=>{
+    await button('Paper Parts').click();
+    await button('Header & Footer').click();
+  };
+  await page.goto(server.resolvedUrls.local[0]+'?template=blank');
+  await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
+    {type:'paragraph',content:[{type:'text',text:'First page'}]},
+    {type:'manualBreak'},
+    {type:'paragraph',content:[{type:'text',text:'Second page'}]},
+  ]}));
+  await page.locator('[data-page-card]').nth(1).waitFor();
+  await open();
+  await page.getByLabel('header left',{exact:true}).fill('Too long '.repeat(30));
+  assert.ok(await button('Apply').isDisabled());
+  await page.getByLabel('header left',{exact:true}).fill('Study "A"');
+  await page.getByLabel('header right',{exact:true}).fill('Draft');
+  const center=page.getByLabel('footer center',{exact:true});
+  await center.fill('Page ');
+  await button('Page number').click();
+  await page.keyboard.type(' of ');
+  await button('Page count').click();
+  assert.equal(await center.inputValue(),'Page {page} of {pages}');
+  await button('Apply').click();
+  const footer=page.locator('[data-page-area=footer]');
+  await footer.nth(1).waitFor();
+  assert.deepEqual(await footer.allTextContents(),['Page 1 of 2','Page 2 of 2']);
+  await page.waitForFunction(()=>localStorage.getItem('scholardraft_active_doc_v4')?.includes('Study'));
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  async function print(){
+    const task=getDocument({data:new Uint8Array(await page.pdf({preferCSSPageSize:true})),verbosity:0,useSystemFonts:true});
+    try{
+      const doc=await task.promise;
+      assert.equal(doc.numPages,2);
+      return await Promise.all([1,2].map(async n=>(await (await doc.getPage(n)).getTextContent()).items.map(i=>i.str).join(' ')));
+    }finally{await task.destroy();}
+  }
+  const pages=await print();
+  for(const [i,text] of pages.entries()){
+    assert.ok(text.includes('Study "A"')&&text.includes('Draft')&&text.includes('Page '+(i+1)+' of 2'),text);
+  }
+  await open();
+  await page.getByLabel('Skip first page').check();
+  await button('Apply').click();
+  await footer.nth(1).waitFor({state:'detached'});
+  assert.deepEqual(await footer.allTextContents(),['Page 2 of 2']);
+  const skipped=await print();
+  assert.ok(!skipped[0].includes('Study')&&!skipped[0].includes('Page 1 of 2')&&skipped[1].includes('Page 2 of 2'));
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem('scholardraft_active_doc_v4')).editorJson.attrs.pageHeaderFooter.skipFirst);
+  const encoded=await page.evaluate(async()=>{
+    const {buildDocxBlob}=await import('/src/utils/exporters.ts');
+    const {blob}=await buildDocxBlob(JSON.parse(localStorage.getItem('scholardraft_active_doc_v4')));
+    return btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+  });
+  const {unzipSync}=await import('fflate');
+  const files=unzipSync(Buffer.from(encoded,'base64'));
+  const xml=name=>new TextDecoder().decode(files['word/'+name+'.xml']);
+  assert.match(xml('document'),/<w:titlePg/);
+  assert.match(xml('header1'),/Study.*w:tab.*Draft/);
+  assert.match(xml('footer1'),/\bPAGE\b.*NUMPAGES/);
+  await open();
+  await button('Clear all').click();
+  await button('Apply').click();
+  await footer.first().waitFor({state:'detached'});
+  await editor.evaluate(el=>el.editor.commands.undo());
+  await footer.first().waitFor();
+  await page.goto(server.resolvedUrls.local[0]+'?template=apa');
+  const running=page.getByPlaceholder('SHORTENED PAPER TITLE (MAX 50 CHARS)');
+  await running.waitFor();
+  await open();
+  await button('Apply').click();
+  await running.waitFor({state:'detached'});
+  await page.locator('[data-page-area=header]').first().waitFor();
+  assert.deepEqual(errors,[]);
 });

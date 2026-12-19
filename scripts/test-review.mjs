@@ -53,7 +53,7 @@ test('interleaved IEEE columns read down then across between full-width blocks',
   assert.deepEqual(linesOf(ordered).map(l=>l.text),column);
 });
 
-test('PDF cleanup drops display material, keeps cross-references, inline math and list prose',()=>{
+test('PDF cleanup includes tables and equations, keeps cross-references, inline math and list prose',()=>{
   const l=(text,y,size=10,x=40)=>({text,y,size,x});
   const excluded=emptyExclusions();
   const sections=pdfSections([[
@@ -70,11 +70,11 @@ test('PDF cleanup drops display material, keeps cross-references, inline math an
   ]],excluded);
   assert.deepEqual(sections.map(s=>s.text),[
     'We measured flow at three sites.',
-    'Table I shows the results for the two sites.\nFig. 1 shows how the response varied.',
-    'We set n = 8 for all sites and used Eq. (1) to compute the sample mean.\nWe retained a sample from each site.\nWe marked the remaining sites.\nWe tracked the samples.'
+    'Table I shows the results for the two sites.\nTABLE I SITE MEASUREMENTS River East First row 12 19 Second row 11 10\nFig. 1 shows how the response varied.',
+    'We set n = 8 for all sites and used Eq. (1) to compute the sample mean.\nz = x + y (1)\nWe retained a sample from each site.\nWe marked the remaining sites.\nWe tracked the samples.'
   ]);
-  assert.deepEqual(excluded,{tables:10,figures:8,equations:3,keywords:6,subheadings:3});
-  assert.deepEqual(sections[2].paragraphPages,[1,1,1,1]);
+  assert.deepEqual(excluded,{tables:0,figures:8,equations:0,keywords:6,subheadings:3});
+  assert.deepEqual(sections[2].paragraphPages,[1,1,1,1,1]);
 });
 
 test('unpunctuated keywords and captions do not consume the next sentence or list',()=>{
@@ -246,6 +246,8 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await pdfButton('Choose PDF').waitFor();
   assert.ok(!(await pdfPanel.innerText()).includes('confidential'));
   assert.equal(await pdfPanel.getByText('PDF results').count(),0);
+  const enhanced=pdfPanel.getByLabel('Enhanced draft check',{exact:true});
+  await enhanced.uncheck();
   await pdfButton('Back to projects').click();
   await pdfButton('AI Check').evaluate((el,data)=>{
     const dt=new DataTransfer();
@@ -253,6 +255,8 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
     el.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true,cancelable:true}));
   },bytes.toString('base64'));
   await pdfPanel.getByText('drop.pdf',{exact:true}).waitFor();
+  assert.equal(await enhanced.isChecked(),false);
+  await enhanced.check();
   const history=pdfPanel.locator('details').filter({hasText:'Check history ('});
   const historyButton=name=>history.getByRole('button',{name,exact:true});
   await pdfPanel.getByText('Check history (1)').click();

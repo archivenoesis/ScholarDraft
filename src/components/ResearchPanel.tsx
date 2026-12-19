@@ -94,7 +94,15 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   const [hasSelection, setHasSelection] = useState(editor?bodySelected(editor):false);
   const pdfFile = useRef<HTMLInputElement>(null);
   const [pdf,setPdf] = useState<PdfInput>();
-  const [enhanced,setEnhanced]=useState(true);
+  // The project and Home PDF checkers mount separately. Keep the same setting
+  // when switching between them without saving any manuscript text.
+  const enhancedKey='scholardraft_enhanced_check';
+  const [enhanced,setEnhanced]=useState(()=>{
+    try{return localStorage.getItem(enhancedKey)!=='false';}catch{return true;}
+  });
+  useEffect(()=>{
+    try{localStorage.setItem(enhancedKey,String(enhanced));}catch{/* Storage unavailable */}
+  },[enhanced]);
   const [paragraphs,setParagraphs] = useState(false);
   const [splitSubsections,setSplitSubsections] = useState(false);
   const [groupShort,setGroupShort] = useState(true);
@@ -355,7 +363,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
             <button type="button" className="min-w-0 flex-1 break-words text-left text-blue-900 hover:underline" onClick={()=>setPast(item.checkedAt)}>
               {new Date(item.checkedAt).toLocaleString()}<br/>
               {item.sectionOnly?(item.findings[0]?.title||'Section'):item.pdf?'PDF':item.selected?'Selection':'Paper'} · {item.mode} · {item.words} words
-              {score!=null&&<strong className="block">Signal {score}/100</strong>}
+              {score!=null&&<strong className="block">Signal {score}/100 · Enhanced {item.findings.some(f=>f.result?.enhanced)?'on':'off'}</strong>}
             </button>
             <button type="button" className="shrink-0 rounded-md p-2 text-blue-900 hover:bg-blue-50 focus-visible:ring-2 focus-visible:ring-blue-600"
               aria-label="Bookmark report" aria-pressed={!!item.saved}
@@ -481,7 +489,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <p>Enhanced draft check uses the strongest qualifying comparison as a minimum score for each mode. It checks scientific abstracts, technical reasoning in non-abstract passages of at least 250 words and generated or rewritten drafts. It skips ambiguous draft matches and recognized edits of human originals. For passages under 100 words, Enhanced Standard keeps a high score uncertain if it has no separate match and either the base score is below 75 or the final score is below 80.</p>
         <p>Enhanced Standard also compares writing patterns by section. For structured abstracts it checks the wording with and without headings. These checks can raise the signal to 75 or flag a high score despite conflicting evidence. Conclusions stay uncertain when both section classifiers oppose a flag based on general agreement alone. Stricter review keeps disputed high scores uncertain. The checks share evidence and can make the same mistake.</p>
         <p>Coverage counts checked words among extracted prose. The flagged share counts words in higher-signal passages. Agreement counts where both models chose the same band. Amber highlights mean higher, lilac uncertain and blue lower.</p>
-        <p>Each passage needs {MIN_WORDS} English word tokens. The editor checks a structured abstract as one block and skips metadata, citations, tables, figures, equations and reference blocks. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
+        <p>Each passage needs {MIN_WORDS} English word tokens. Checks include table text and equations. Formulas and numbers alone cannot earn a prose score. The editor skips metadata, citations, figures, algorithms and references. In PDFs, headings and breaks are estimated. Check the preview for tables, headers and references.</p>
         <p>Comparisons look for patterns in generated drafts, AI-polished human writing and AI drafts rewritten by paraphrasers or humanizers. Style, subject and translation can produce similar patterns. A weak match cannot rule out editing.</p>
         <p>Only some abstracts show a closest group among GPT, Claude, Gemini, DeepSeek, Qwen and Gemma. A different model or a person could write similarly.</p>
         <p>Deep uses separate thresholds for abstracts, introductions, conclusions and body text. Its base score for conclusions and body text needs both combined and wording evidence to reach 75. Open “Why this score?” for the calculation.</p>

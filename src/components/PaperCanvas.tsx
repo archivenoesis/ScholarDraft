@@ -1,5 +1,6 @@
+import { areas,positions,pageSettings,pageText,pagePrintStyle } from '../extensions/PageHeaderFooter';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Editor, EditorContent } from '@tiptap/react';
+import { Editor, EditorContent, useEditorState } from '@tiptap/react';
 import { TextSelection } from '@tiptap/pm/state';
 import { Upload } from 'lucide-react';
 import { RefPaginationPlan } from '../context/PaperContext';
@@ -115,6 +116,8 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
   const onPageCountChangeRef = useRef(onPageCountChange);
   const onRefPaginationChangeRef = useRef(onRefPaginationChange);
 
+  const settings=useEditorState({editor,selector:({editor})=>pageSettings(editor?.state.doc.attrs)});
+  const marginFont=templateId==='slr'?'Georgia':'Times New Roman';
   const [pageCount, setPageCount] = useState(1);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
 
@@ -595,6 +598,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
             transform: scale === 1 ? undefined : `scale(${scale})`,
           }}
         >
+          {settings&&<style media="print">{pagePrintStyle(settings,marginFont)}</style>}
           {/* Distinct Separated Page Cards */}
           {Array.from({ length: pageCount }, (_, i) => {
             const topPx = i * pageStridePx;
@@ -646,7 +650,16 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
                   </div>
                 )}
 
-                {!isViewMode && templateId !== 'apa' && (
+                {settings&&(!settings.skipFirst||i>0)&&areas.map(area=>(
+                  <div key={area} data-page-area={area} className="absolute grid items-center text-[10pt] text-slate-800"
+                    style={{left:marginH,right:marginH,fontFamily:marginFont,
+                      ...(area==='header'?{top:0,height:marginTop}:{bottom:0,height:marginBottom})}}>
+                    {positions.map(pos=><span key={pos} style={{gridArea:'1/1',textAlign:pos,whiteSpace:'pre'}}>
+                      {pageText(settings[area][pos],i+1,pageCount)}
+                    </span>)}
+                  </div>
+                ))}
+                {!isViewMode && templateId !== 'apa' && !settings && (
                   <div className="paper-page-guide pointer-events-none absolute top-2.5 right-4 text-[10px] font-mono-tabular text-slate-400">
                     {paperSize.toUpperCase()} · Page {i + 1}
                   </div>

@@ -1,3 +1,4 @@
+import { pageSettings, pageParts, positions, type PageLine } from '../extensions/PageHeaderFooter';
 import katex from 'katex';
 import {Math as WordMath, MathFraction, MathRadical, MathRun, MathSubScript, MathSuperScript, MathSubSuperScript, type MathComponent} from 'docx';
 import { cellNodes } from './cellContent';
@@ -6,7 +7,7 @@ import {algorithmLines} from '../extensions/Algorithm';
 import { bulletStyles } from '../extensions/ListNumbering';
 import { assetLabel, exportContent } from './crossReferences';
 import {
-  FootnoteReferenceRun, PageBreak, AlignmentType,
+  FootnoteReferenceRun, PageBreak, AlignmentType, Header, Footer, PageNumber, Tab, TabStopType,
   BorderStyle,
   Document,
   HeadingLevel,
@@ -256,6 +257,7 @@ export async function buildDocxBlob(
   const bodySizeHalfPt = { ieee: 20, imrad: 23, slr: 21, apa: 24, blank: 22 }[templateId];
   const hasAbstractBlock = content.some((n) => n.type === 'abstractBlock');
 
+  const margins=pageSettings(editorJson.attrs);
   const headerParagraphs: Paragraph[] = [];
   const bodyChildren: Array<Paragraph | Table> = [];
 
@@ -274,7 +276,7 @@ export async function buildDocxBlob(
       const data = attrs.data as PaperHeaderData | undefined;
       if (!data) continue;
 
-      if (isAPA && data.runningHead) {
+      if (isAPA && !margins && data.runningHead) {
         headerParagraphs.push(
           new Paragraph({
             alignment: AlignmentType.LEFT,
@@ -1164,11 +1166,38 @@ export async function buildDocxBlob(
     }
   }
 
+  const width=docState.paperSize==='letter'?12240:11906;
+  const height=docState.paperSize==='letter'?15840:16838;
+  const inset=isIEEE?936:1440;
+  const lineWidth=width-2*inset;
+  function marginLine(line:PageLine){
+    return new Paragraph({
+      tabStops:[
+        ...(line.center?[{type:TabStopType.CENTER,position:Math.round(lineWidth/2)}]:[]),
+        {type:TabStopType.RIGHT,position:lineWidth},
+      ],
+      children:positions.flatMap((pos,index)=>{
+        const runs=pageParts(line[pos]).map(part=>new TextRun({font:fontName,size:20,children:[
+          part==='{page}'?PageNumber.CURRENT:part==='{pages}'?PageNumber.TOTAL_PAGES:part
+        ]}));
+        if(index>0 && line[pos])runs.unshift(new TextRun({children:[new Tab()]}));
+        return runs;
+      }),
+    });
+  }
+  const running=margins?{
+    headers:{default:new Header({children:[marginLine(margins.header)]})},
+    footers:{default:new Footer({children:[marginLine(margins.footer)]})},
+  }:{};
+  const pageFormat=margins?{size:{width,height}}:{};
   const sections = isIEEE
     ? [
         {
+          ...running,
           properties: {
+            titlePage:margins?.skipFirst,
             page: {
+              ...pageFormat,
               margin: { top: 1080, bottom: 1080, left: 936, right: 936 },
             },
           },
@@ -1177,6 +1206,7 @@ export async function buildDocxBlob(
         {
           properties: {
             type: SectionType.CONTINUOUS,
+            ...(margins?{page:{...pageFormat,margin:{top:1080,bottom:1080,left:936,right:936}}}:{}),
             column: {
               count: 2,
               space: 360,
@@ -1187,8 +1217,11 @@ export async function buildDocxBlob(
       ]
     : [
         {
+          ...running,
           properties: {
+            titlePage:margins?.skipFirst,
             page: {
+              ...pageFormat,
               margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 },
             },
           },

@@ -1,7 +1,8 @@
+import { HeaderFooterDialog } from './HeaderFooterDialog';
 import React, { useEffect, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type { Node as PaperNode } from '@tiptap/pm/model';
-import { BookOpen, ChevronDown, LayoutList, Text, Type, FilePlus2, SeparatorHorizontal, Superscript } from 'lucide-react';
+import { BookOpen, PanelTopBottomDashed, ChevronDown, LayoutList, Text, Type, FilePlus2, SeparatorHorizontal, Superscript } from 'lucide-react';
 import { canRunPaperAction, runPaperAction, type PaperAction } from '../extensions/AuthorTools';
 import { getShortcutLabel } from '../utils/shortcuts';
 import type { TemplateId } from '../types/paper';
@@ -26,6 +27,7 @@ export function rememberRemovedParts(before: PaperNode, after: PaperNode, remove
 }
 
 export function PaperPartsMenu({ editor, removed, templateId }: { editor: Editor; removed: RemovedParts; templateId: TemplateId }) {
+  const [pageDialog,setPageDialog]=useState(false);
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -79,6 +81,7 @@ export function PaperPartsMenu({ editor, removed, templateId }: { editor: Editor
         className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-800 border border-slate-200 bg-white rounded hover:bg-blue-50 aria-expanded:bg-blue-50">
         <LayoutList size={14} className="text-blue-900"/> <span className="action-label">Paper Parts</span> <ChevronDown size={12}/>
       </button>
+      {pageDialog&&<HeaderFooterDialog editor={editor} apa={templateId==='apa'} close={()=>setPageDialog(false)}/>}
       {open && <div className="parts-menu absolute top-full left-0 mt-1.5 rounded-lg border border-slate-200 bg-white shadow-xl w-64 max-h-[calc(100dvh-110px)] overflow-y-auto p-1.5 z-40">
         {parts.map(({ type, label, Icon }) => {
           const action = find(type) !== undefined ? 'Go to' : removed.has(type) ? 'Restore' : 'Insert';
@@ -88,6 +91,10 @@ export function PaperPartsMenu({ editor, removed, templateId }: { editor: Editor
             <span className="ml-auto text-[11px] font-medium text-blue-900">{action}</span>
           </button>;
         })}
+        <button type="button" onClick={()=>{setOpen(false);setPageDialog(true);}}
+          className="flex w-full items-center gap-2 rounded px-2.5 py-2.5 text-left text-xs text-slate-800 hover:bg-blue-50">
+          <PanelTopBottomDashed size={15} className="text-blue-900"/> Header &amp; Footer
+        </button>
         <button type="button" aria-label="Insert Appendix" onClick={() => run('insertAppendix')}
           data-tooltip="Add an appendix" data-shortcut={getShortcutLabel('insertAppendix')}
           className="flex items-center text-left px-2.5 py-2.5 text-xs text-slate-800 gap-2 hover:bg-blue-50 w-full rounded">

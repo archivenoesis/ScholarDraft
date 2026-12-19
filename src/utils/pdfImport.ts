@@ -1,5 +1,5 @@
 import {withPdf,PdfProblem} from './pdfReader';
-import {parsePage,type PdfDraft,type Picture,type Run} from './pdfLayout';
+import {rowsOf,parsePage,type PdfDraft,type Picture,type Run} from './pdfLayout';
 
 function cropPage(canvas:HTMLCanvasElement,box:Picture,scale:number,trim:boolean){
   let x=Math.max(0,Math.floor(box.x*scale)),y=Math.max(0,Math.floor(box.top*scale));
@@ -43,10 +43,57 @@ function imageBoxes(coords:ArrayLike<number>,width:number,height:number){
   return boxes;
 }
 
-export async function readManuscript(file:File,signal:AbortSignal,progress:(msg:string)=>void){
+type TextItem={str:string;transform:number[];width:number;height:number;hasEOL:boolean};
+type ScanOptions={onPage:(items:TextItem[])=>void;useLayout:()=>boolean};
+
+export async function readManuscript(file:File,signal:AbortSignal,progress:(msg:string)=>void,scan?:ScanOptions){
   return withPdf(file,signal,async pdf=>{
     const draft:PdfDraft={pages:[],thumbnail:'',name:file.name,unreadable:[],warnings:[]};
-    let chars=0,bytes=0,missed=0;
+    // Identify recurring margin cells before line wrapping joins them to body text.
+    let chars=0;
+    const margins=new Map<string,{area:'header'|'footer';position:'left'|'center'|'right';text:string;pages:Map<number,Run>}>();
+    for(let n=1;n<=pdf.numPages;n++){
+      signal.throwIfAborted();
+      progress('Checking margins on page '+n+' of '+pdf.numPages);
+      const page=await pdf.getPage(n);
+      const view=page.getViewport({scale:1});
+      const runs:Run[]=[];
+      const items=(await page.getTextContent()).items.filter(item=>'str' in item);
+      chars+=items.reduce((total,item)=>total+item.str.length,0);
+      if(chars>1500000)throw new PdfProblem('Too much text to import at once. Split this paper into smaller files.');
+      scan?.onPage(items);
+      for(const item of items){
+        if(!('str' in item)||!item.str.trim())continue;
+        const [x,y]=view.convertToViewportPoint(item.transform[4],item.transform[5]);
+        if(y<view.height*.09||y>view.height*.91)runs.push({x,y,end:x+item.width,size:item.height||10,font:'',text:item.str.trim()});
+      }
+      for(const cell of rowsOf(runs).flatMap(row=>row.cells)){
+        if(cell.size>14||cell.text.length>120)continue;
+        const area=cell.y<view.height/2?'header':'footer';
+        const middle=(cell.x+cell.end)/2/view.width;
+        const position=middle<.39?'left':middle>.61?'right':'center';
+        const text=cell.text.replace(/\b\d+\b/g,(v,offset)=>Number(v)===n&&!/(?:of|\/)\s*$/i.test(cell.text.slice(0,offset))?'{page}':v)
+          .replace(/(of\s+|\/\s*)(\d+)$/i,(all,p,v)=>Number(v)===pdf.numPages?p+'{pages}':all);
+        const key=[area,position,text].join('|');
+        if(!margins.has(key))margins.set(key,{area,position,text,pages:new Map()});
+        margins.get(key)!.pages.set(n,cell);
+      }
+      page.cleanup();
+    }
+    if(scan&&!scan.useLayout())return draft;
+    const remove=new Map<number,Run[]>();
+    for(const {area,position,text,pages} of margins.values()){
+      if(pages.size<Math.max(2,pdf.numPages-1)&&!(pages.size===pdf.numPages&&/^(?:page\s*)?\{page\}(?:\s*(?:of|\/)\s*\{pages\})?$/i.test(text)))continue;
+      if(pages.size!==pdf.numPages&&pages.has(1))continue;
+      draft.settings??={header:{left:'',center:'',right:''},footer:{left:'',center:'',right:''},skipFirst:!pages.has(1)};
+      if(draft.settings[area][position]||draft.settings.skipFirst===pages.has(1))continue;
+      draft.settings[area][position]=text;
+      for(const [n,cell] of pages){
+        if(!remove.has(n))remove.set(n,[]);
+        remove.get(n)!.push(cell);
+      }
+    }
+    let bytes=0,missed=0;
     for(let n=1;n<=pdf.numPages;n++){
       signal.throwIfAborted();
       progress('Reading page '+n+' of '+pdf.numPages);
@@ -70,10 +117,9 @@ export async function readManuscript(file:File,signal:AbortSignal,progress:(msg:
           const text=item.str.trim().replace(/\s+/g,' ').replace(/[ﬀ-ﬆ]/g,c=>c.normalize('NFKC'));
           const font=page.commonObjs.has(item.fontName)?page.commonObjs.get(item.fontName)?.name:'';
           runs.push({text,x,y,end:x+item.width,size,font:font||content.styles[item.fontName]?.fontFamily||''});
-          chars+=text.length;
+
         }
-        if(chars>1500000)throw new PdfProblem('Too much text to import at once. Split this paper into smaller files.');
-        if(n===1){
+        if(n===1&&!scan){
           const preview=document.createElement('canvas');
           preview.width=320;preview.height=Math.min(640,Math.round(320*height/width));
           preview.getContext('2d')!.drawImage(canvas,0,0,320,preview.height);
@@ -81,9 +127,12 @@ export async function readManuscript(file:File,signal:AbortSignal,progress:(msg:
         }
         const boxes=imageBoxes(page.imageCoordinates||[],width,height);
         if(!runs.length&&!boxes.length)draft.unreadable.push(n);
-        const result=parsePage(width,height,runs.filter(r=>!(r.y>height*.92&&/^(?:page\s*)?\d+(?:\s*(?:of|\/)\s*\d+)?$/i.test(r.text))),
+        const result=parsePage(width,height,runs.filter(r=>
+          !remove.get(n)?.some(c=>Math.abs(c.y-r.y)<3&&r.x>=c.x-1&&r.end<=c.end+1)),
           boxes,(area,trim)=>{
+            if(scan&&!trim)return 'figure';
             const src=cropPage(canvas,area,scale,trim);
+            if(scan)return src?'figure':undefined;
             bytes+=src?.length||0;
             if(bytes>24000000)throw new PdfProblem('The figures are too large for one project. Import a smaller page range as a separate PDF.');
             return src;
@@ -96,7 +145,7 @@ export async function readManuscript(file:File,signal:AbortSignal,progress:(msg:
         page.cleanup();
       }
     }
-    if(!draft.pages.some(p=>p.blocks.length))throw new PdfProblem('No readable content found. For scanned papers, run OCR and choose the searchable PDF.');
+    if(!scan&&!draft.pages.some(p=>p.blocks.length))throw new PdfProblem('No readable content found. For scanned papers, run OCR and choose the searchable PDF.');
     if(draft.unreadable.length)draft.warnings.push('No readable content on pages '+draft.unreadable.join(', ')+'. Run OCR to include scanned text.');
     if(missed)draft.warnings.push(missed+' possible figure or table captions were kept as text. Check them against the original.');
     if(bytes>3000000)draft.warnings.push('Large figures may exceed browser storage. Save a project file after importing.');
