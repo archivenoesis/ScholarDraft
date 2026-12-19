@@ -1,5 +1,5 @@
 import {displayScore,eligibleProse,type Measurement} from './offline.mjs';
-import type {Section} from './sections';
+import {scoringText,type Section} from './sections';
 import type {Node} from '@tiptap/pm/model';
 
 const segmenter=new Intl.Segmenter('en',{granularity:'sentence'});
@@ -73,7 +73,7 @@ export function promptsIn(example:string,original:string){
 
 // Equations, inline objects and code can change the extracted length. Only
 // translate offsets on lines that match the editor text exactly.
-function locate(text:string,ranges:Section['ranges'],doc:Node|undefined,start:number,length:number){
+export function locate(text:string,ranges:Section['ranges'],doc:Node|undefined,start:number,length:number){
   if(!doc)return;
   const lines=text.split('\n');
   if(lines.length!==ranges.length)return;
@@ -177,7 +177,7 @@ export async function probePassage(text:string,score:(part:string)=>number|undef
   for(let i=0;i<limit;i++){
     const index=Math.round(i*(sentences.length-1)/Math.max(1,limit-1));
     const s=sentences[index];
-    const part=replaceSpan(text,s,'');
+    const part=scoringText(replaceSpan(text,s,''));
     if(!eligibleProse(part))continue;
     await new Promise(resolve=>setTimeout(resolve,0));
     signal.throwIfAborted();

@@ -1,4 +1,4 @@
-import {tokenCount} from '../src/research/offline.mjs';
+import {decodeStandard,measure,scoreDocument,tokenCount} from '../src/research/offline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -8,13 +8,97 @@ import express from 'express';
 import Papa from 'papaparse';
 import {chromium} from 'playwright-core';
 import {emptyExclusions,pdfSections,linesOf} from '../src/research/pdfText.ts';
-import {paragraphsOf,reviewUnits} from '../src/research/sections.ts';
+import {paragraphsOf,reviewUnits,scoringText} from '../src/research/sections.ts';
 import {revisionChecks,skippedAdvice,revisionText,probePassage,probeSummary,promptsIn,sentencesOf,replaceSpan,suggestedParagraph,trialParagraphs} from '../src/research/revisionAdvice.ts';
 import {highlightGroups,highlightClass,scoreReason,highlightTitle,groupComparison,localFlags} from '../src/research/passageHighlights.ts';
 import {checkReport} from './check-report.mjs';
+import {paperCandidates} from '../src/research/paperEvidence.ts';
+import {applyPdfTrial} from '../src/research/applyTrial.ts';
+import {impactColor,impactColors,impactRuns,impactGroups,sentenceImpacts} from '../src/research/sentenceImpact.ts';
 
 const sample='We compared the rainfall at the study site with that of a nearby field. The team also recorded the water levels in the river at the end of each week. '.repeat(4);
 const short='We took samples of the water in a nearby river. '.repeat(4).trim();
+
+test('sentence colors preserve offsets and distinguish direction from passage score',()=>{
+  const text='A first example.\nHere is a second. Here is a third.';
+  const lower={start:0,end:16,before:50,without:62};
+  const higher={start:17,end:34,before:50,without:46};
+  const unchanged={start:35,end:text.length,before:50,without:50.01};
+  const runs=impactRuns(text,[lower,higher,unchanged]);
+  assert.equal(runs.map(r=>r.text).join(''),text);
+  assert.equal(impactColor(lower),impactColors[0]);
+  assert.equal(impactColor(higher),impactColors[4]);
+  assert.equal(impactColor(unchanged),undefined);
+  assert.deepEqual(runs.filter(r=>r.hit).map(r=>r.text),['A first example.','Here is a second.']);
+});
+
+test('sentence comparisons use a fixed eligible context, preserve prose and stop on cancellation',async()=>{
+  const model=decodeStandard(readFileSync('models/english-v2.sdmodel'));
+  const text=sample+'It also rained during the spring season. '+short;
+  const finding={kind:'body',ranges:[],result:{enhanced:true}};
+  const review={pdf:false,findings:[finding,{...finding,result:null}]};
+  const signal=new AbortController().signal;
+  const [hits,skipped]=await sentenceImpacts(review,[text,text],model,signal,()=>{});
+  assert.ok(hits.length>0);
+  assert.deepEqual(skipped,[]);
+  const hit=hits[0],group=impactGroups(text,false)[0];
+  const part=text.slice(group.start,group.end);
+  const copy=replaceSpan(part,{start:hit.start-group.start,text:text.slice(hit.start,hit.end)},'');
+  assert.equal(measure(part,'body',model,undefined,true).value,hit.before);
+  assert.equal(measure(copy,'body',model,undefined,true).value,hit.without);
+  assert.equal(impactRuns(text,hits).map(r=>r.text).join(''),text);
+  await assert.rejects(sentenceImpacts(review,[text,text],model,AbortSignal.abort(),()=>{}),{name:'AbortError'});
+});
+
+test('paper examples use the checked prose and preserve original PDF offsets',()=>{
+  const unit=(text,pos)=>({text,pos,title:'Methods',ranges:[],kind:'body',paragraphPages:[1,2]});
+  const first=String.raw`We measured \(s_x\) in the first series of field samples.`;
+  const second='The follow-up group repeated the experiment on another day.';
+  const sections=[unit(first+'\n'+second,0),unit('omitted',1),unit(second,2)];
+  const {text,candidates}=paperCandidates(sections,[true,false,true],true);
+  assert.equal(text,scoringText(first)+'\n'+second+'\n'+second);
+  assert.equal(candidates.length,3);
+  for(const c of candidates){
+    const original=sections[c.unit].text.slice(c.offset,c.offset+c.length);
+    assert.equal(text.slice(c.start,c.end),scoringText(original));
+  }
+  const pdf={sections};
+  const edit={start:0,original:second,replacement:'A different group conducted the follow-up.'};
+  const next=applyPdfTrial(pdf,{pos:0,paragraph:2},second,edit);
+  assert.equal(next.sections[0].text,first+'\n'+edit.replacement);
+  assert.equal(next.sections[2].text,second);
+  assert.equal(pdf.sections[0].text,first+'\n'+second);
+  assert.equal(applyPdfTrial(next,{pos:0,paragraph:2},second,edit),undefined);
+});
+
+test('inline math edits preserve the same passage and paper inputs without changing excerpts',()=>{
+  const model=decodeStandard(readFileSync('models/english-v2.sdmodel'));
+  const symbols=[
+    ['\\(\\bar{x}\\)','\\(s_x\\)'],['\\(\\bar{x}\\','\\(s_x\\)'],
+    ['\\\\bar{x}\\','\\(s_x\\)'],['\\bar{x}\\','\\(s_x\\)'],
+    ['\\bar{x}','\\(s_x\\)'],['bar{x}','\\(s_x\\)'],['bar{x}','\\s_x\\)']
+  ];
+  const section=text=>({title:'Methods',kind:'body',text,pos:0,ranges:[]});
+  const source=(a,b)=>[section(sample.repeat(3)),section('We recorded '+a+' and '+b+'. '+sample.repeat(3)),
+    section(sample.replaceAll('rainfall','temperature').repeat(3))];
+  for(const paragraphs of [false,true]){
+    const expected=reviewUnits(source('x','sx'),paragraphs,true);
+    const score=({inputs,parts})=>scoreDocument(parts,inputs.map(({text,kind})=>measure(text,kind,model,undefined,true)));
+    const baseline=score(expected);
+    assert.equal(baseline.sections,3);
+    for(const [a,b] of symbols){
+      const original=source(a,b);
+      const result=reviewUnits(original,paragraphs,true);
+      assert.ok(result.units[1].text.startsWith('We recorded '+a+' and '+b+'.'));
+      assert.deepEqual(result.inputs,expected.inputs);
+      assert.deepEqual(result.parts,expected.parts);
+    }
+    assert.deepEqual(score(reviewUnits(source(...symbols.at(-1)),paragraphs,true)),baseline);
+  }
+  const prose='For groups (a) and (b), keep file_name, the value (3.2), and the note \\(unfinished.';
+  assert.equal(scoringText(prose),prose);
+  assert.equal(scoringText('The \\(\\hat{y}\\) and \\(x_{12}\\) terms.'),'The y and x12 terms.');
+});
 
 test('revision advice locates wording and distinguishes evidence from editorial checks',()=>{
   const a='We used standard procedures.', b='The score was significantly higher.';
@@ -244,6 +328,33 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await editor.evaluate((el,text)=>el.editor.commands.setContent('<h2>Introduction</h2><p>'+text+'</p><p>Second paragraph.</p><h2>Methods</h2><p>Other section.</p>'),sample);
   await button('Check paper').click();
   await panel.getByText('Passage heatmap').waitFor();
+  const impact=panel.getByRole('region',{name:'Sentence impact'});
+  const checked=await doc();
+  await button('Show sentence highlights').click();
+  const article=impact.getByRole('article');
+  await article.waitFor();
+  const marked=article.locator('span[role=button]').first();
+  await marked.click();
+  await impact.getByText(/local signal · With .* · Without/).waitFor();
+  await button('Test highlighted sentence').click();
+  assert.equal(await impact.getByLabel('Trial sentence',{exact:true}).inputValue(),await marked.textContent());
+  await button('Close test').click();
+  await button('Show colors in paper').click();
+  const annotation=editor.locator('.research-impact').first();
+  await annotation.waitFor();
+  assert.equal(await annotation.evaluate(el=>getComputedStyle(el).backgroundColor),await marked.evaluate(el=>getComputedStyle(el).backgroundColor));
+  assert.deepEqual(await doc(),checked);
+  const [highlightPdf]=await Promise.all([page.waitForEvent('download'),button('Export highlighted PDF').click()]);
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task=getDocument({data:new Uint8Array(readFileSync(await highlightPdf.path())),verbosity:0});
+  const document=await task.promise;
+  const firstPage=await document.getPage(1);
+  const printed=(await firstPage.getTextContent()).items.map(s=>s.str).join(' ').replace(/\s+/g,' ');
+  assert.match(printed,/Sentence highlights.*rainfall.*Lowers signal.*Raises signal/);
+  await task.destroy();
+  await button('Hide sentence highlights').click();
+  await annotation.waitFor({state:'detached'});
+  assert.deepEqual(await doc(),checked);
   const tile=panel.getByRole('button',{name:/^1 · Introduction ·/});
   await button('Test a paragraph').click();
   const paragraphDraft=panel.getByLabel('Trial paragraph',{exact:true});
@@ -316,8 +427,12 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   const trial=panel.getByLabel('Trial sentence');
   assert.match(await trial.inputValue(),/estimate with units/);
   assert.equal(await button('Check my edit').isDisabled(),true);
+  assert.equal(await button('Apply changes').isDisabled(),true);
+  await trial.fill('This incomplete draft will be replaced.');
+  await page.waitForTimeout(400);
   await trial.fill('The two groups differed in the rate of change.');
-  await button('Check my edit').click();
+  await page.waitForTimeout(700);
+  assert.equal(await panel.getByText(/With your edit · Full passage/).count(),0);
   await panel.getByText(/With your edit · Full passage .* → /).waitFor();
   await button('Test without this sentence').click();
   await panel.getByText(/Without sentence 1 · Full passage .* → /).waitFor();
@@ -417,6 +532,15 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   assert.deepEqual(await doc(),before);
   await editor.evaluate(el=>el.editor.commands.setContent('<p>Fresh content</p>'));
   await pdfPanel.getByText('PDF results').waitFor();
+  await pdfButton('Test a paragraph').last().click();
+  await pdfTrial.fill(sample.trim().replaceAll('rainfall','snowfall'));
+  await pdfButton('Apply changes').click();
+  await pdfPanel.getByText(/Changes applied to the extracted copy/).waitFor();
+  assert.equal(await pdfPanel.getByText('PDF results').count(),0);
+  const preview=pdfPanel.locator('details').filter({hasText:'Preview extracted text'}).first();
+  assert.match(await preview.textContent(),/snowfall/);
+  await pdfButton('Undo last edit').click();
+  assert.doesNotMatch(await preview.textContent(),/snowfall/);
   await pdfButton('Remove PDF').click();
   await pdfButton('Choose PDF').waitFor();
   assert.ok(!(await pdfPanel.innerText()).includes('confidential'));
@@ -510,6 +634,26 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await button('Jump to Methods').waitFor();
   assert.equal(await button('Jump to Introduction').count(),0);
   assert.equal(await panel.getByText('Paper overall').count(),0);
+  const unedited=await doc();
+  await button('Test a paragraph').first().click();
+  const original=await paragraphDraft.inputValue();
+  await paragraphDraft.fill('Revised trial. '+original);
+  await panel.getByText(/Paragraph 1 · .* → /).waitFor();
+  assert.deepEqual(await doc(),unedited);
+  await button('Apply changes').click();
+  await panel.getByText(/Changes applied to your paper/).waitFor();
+  assert.equal((await editor.innerText()).split('Revised trial.').length,2);
+  await editor.evaluate(el=>el.editor.commands.undo());
+  assert.deepEqual(await doc(),unedited);
+  await button('Check paper').click();
+  await panel.getByText('Paper results').waitFor();
+  await button('Test a sentence').first().click();
+  await trial.fill('Only this one sentence was changed by the trial editor.');
+  await button('Apply changes').click();
+  await panel.getByText(/Changes applied to your paper/).waitFor();
+  assert.equal((await editor.innerText()).split('Only this one sentence').length,2);
+  await editor.evaluate(el=>el.editor.commands.undo());
+  assert.deepEqual(await doc(),unedited);
   assert.equal(await button('Import PDF').count(),0);
   await button('Outline & Check').click();
   await button('AI Check').click();

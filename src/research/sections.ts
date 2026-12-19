@@ -36,7 +36,7 @@ function combineShort(parts:Section[]):Section[] {
     words=0;
   };
   for(const [i,part] of parts.entries()){
-    const count=groupableWords(part.text);
+    const count=groupableWords(scoringText(part.text));
     const before=parts[i-1]?.ranges[0], current=part.ranges[0];
     // A gap in editor positions can contain a heading or an excluded block.
     const siblings=before?.list!=null && before.list===current?.list && current.from===before.to+4;
@@ -70,17 +70,35 @@ export function paragraphsOf(sections: Section[], groupShort=false): Section[] {
   });
 }
 
-// Preserve section boundaries for the paper check even in paragraph view.
-// Only join text the passage scan actually checked.
+// Keep literal TeX in excerpts, trial edits and editor ranges. For scoring,
+// read compact accents and scripts like the corresponding inline equations.
+// Delimiters may be half removed during editing. Never scan across prose to
+// find a closing delimiter or strip ordinary parenthetical text.
+const accent=/(?:bar|hat|tilde|vec|dot|ddot|overline)\{([a-zA-Z])\}/;
+const scripted=/([a-zA-Z](?:[_^](?:[a-zA-Z0-9]|\{[a-zA-Z0-9]+\}))+)/;
+const inlineSymbol=new RegExp(
+  /(?<![\w\\])(?:\\\()?\\{0,2}/.source+
+  '(?:'+accent.source+'|'+scripted.source+')'+
+  /(?:\\\)?)?(?![\w\\])/.source,'g');
+export function scoringText(text:string){
+  if(!/[{_^]/.test(text))return text;
+  return text.replace(inlineSymbol,(_,letter:string,script:string)=>letter||mathText({latex:script}));
+}
+
+// Keep offsets in the originals. Use the same input for each model and
+// rebuild the paper only from paragraphs the passage scan actually checked.
 export function reviewUnits(source:Section[],paragraphs:boolean,groupShort:boolean){
-  if(!paragraphs)return {units:source,parts:source};
-  const units:Section[]=[];
-  const parts=source.map(section=>{
-    const rows=paragraphsOf([section],groupShort);
-    for(const row of rows)units.push(row);
-    return {kind:section.kind,text:rows.filter(r=>eligibleProse(r.text)).map(r=>r.text).join('\n')};
-  });
-  return {units,parts};
+  const input=({kind,text}:Section)=>({kind,text:scoringText(text)});
+  if(!paragraphs){
+    const inputs=source.map(input);
+    return {units:source,inputs,parts:inputs};
+  }
+  const rows=source.map(section=>paragraphsOf([section],groupShort));
+  const inputs=rows.map(group=>group.map(input));
+  const parts=inputs.map((group,i)=>({
+    kind:source[i].kind,text:group.filter(r=>eligibleProse(r.text)).map(r=>r.text).join('\n')
+  }));
+  return {units:rows.flat(),inputs:inputs.flat(),parts};
 }
 
 function headingName(raw: string) {

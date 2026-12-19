@@ -5,6 +5,8 @@ export type Signal='higher'|'uncertain'|'lower';
 export type Mode='standard'|'deep'|'hybrid';
 export interface Model {readonly format:'scholardraft-ensemble-v1'|'scholardraft-ensemble-v2'}
 export type PaperContext={withoutSection?:number;spanMatch?:boolean};
+export type PaperExample={index:number;third:number;without:number;reason:'wording'|'order'|'transition'|'combined'};
+export function tracePaperMatch(text:string,points:number,spans:{start:number;end:number}[],signal:AbortSignal):Promise<{tested:number;examples:PaperExample[]}|undefined>;
 type Part={kind:Kind;text:string};
 type Match='direct'|'edited'|'rewritten'|'ambiguous';
 type Comparison={match:Match|null;support:boolean;family?:string};

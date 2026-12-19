@@ -10,6 +10,54 @@ Public web builds need no engine access. The desktop release is prepared with a 
 
 ## Interpreting results
 
+### Sentence highlights
+
+Use **Show sentence highlights** under the overall result of a fresh check. Select a colored sentence to compare the same passage with and without that sentence. Choose **Test highlighted sentence** to try your own wording.
+
+| Color | What happened when the sentence was included |
+| --- | --- |
+| Gold | The local Standard score rose. |
+| Mint | The local Standard score fell. |
+| Plain | The change was below 0.1 points or there was too little eligible context for a comparison. |
+
+The three shades in each direction begin at 0.1, 2 and 10 points. Standard runs the comparison locally in every mode. It groups complete sentences within each checked passage, aiming for about 180 words. Both the original and shortened groups must be eligible. Sentences shorter than three words stay plain. A sentence can raise the score of a low-scoring passage or lower the score of a high-scoring one.
+
+Removing text also changes length and context. The colors describe sensitivity to that change. They cannot establish authorship. These local comparisons leave the overall result unchanged. The paper examples below use a broader comparison and may highlight different sentences.
+
+**Export highlighted PDF** includes the reviewed text, headings and color key. It reflows extracted text and may omit or alter formulas, citations and layout from an imported PDF. The regular report and CSV keep their existing text controls. Temporary editor colors disappear when the view closes or the document changes.
+
+### Heavily rewritten drafts
+
+With **Enhanced draft check** on, Standard, Deep and Hybrid can compare wording and sentence structure in three separate parts of a paper. The comparison requires at least three distinct eligible sections and 1,000–20,000 checked words. It runs when earlier whole-paper comparisons find no match. Similar style alone cannot raise the score through this check. The result varies with the strength of the evidence and leaves individual section scores unchanged.
+
+Open **Score breakdown** to compare the weighted score with the result after this check. The three modes share the comparison, so identical overall scores can reflect a single finding. A score of 58 does not mean 58% of the text came from AI.
+
+For edited technical writing, an existing match may strengthen when both the full text and part of the paper support the same technical wording comparison. A weak or contradictory third limits the adjustment. This additional comparison is capped at 70, below the high threshold of 75. It leaves earlier high results, individual passage scores and the option to turn Enhanced off unchanged.
+
+### Locating sentence examples
+
+When this pattern raises the overall score, **Why the paper score rose** shows the initial weighted score and the updated score. The checker samples up to 12 sentences per third. For each trial it omits one sentence, keeps the other sentences in their original thirds and recalculates the strength of this pattern. The scan can take longer on large papers. The checker shows up to one example per third, choosing the largest decrease of at least 0.1 points among the sampled sentences. A third can have no example.
+
+Each example gives the section, paragraph, sentence number within the checked passage and an extracted page location when available. The reason describes which part of the comparison weakened when tested separately. Removing a sentence also changes the length and context. The decreases overlap and cannot be added together. They neither establish authorship nor predict the overall score after a rewrite.
+
+Trial edits rescore the current passage in the original mode. Applying an edit clears the previous results. Run a new check to recalculate the paper score, including its section boundaries and eligibility. Older reports retain their original readings. Example text is excluded from CSV exports and only appears in PDF reports when **Include headings and excerpts in PDF** is selected.
+
+### Evaluation of rewritten drafts
+
+In a local Enhanced Standard comparison, high scores began at 75. The table compares the baseline before the check across thirds with the current candidate. The later adjustment for technical writing made no changes to these counts.
+
+| Sample | Before | After |
+| --- | ---: | ---: |
+| Previously examined AI paper rewrites | 23/25 | 24/25 |
+| Pre-2022 human research papers | 0/64 | 0/64 |
+| Two light automated edits of each human paper | 0/128 | 0/128 |
+| Held-back AI essays before rewriting | 30/35 | 30/35 |
+| Heavily rewritten versions of those essays | 0/35 | 0/35 |
+
+The paper rewrites influenced development and some contributed to earlier fitting. The two edited copies of a human paper share a source. The essay pairs came from [provider-labelled originals](https://www.turnitin0.com/research/datasets/dataset-180-gpt-5-6-sol-essays-across-30-majors) and [rewrites](https://www.turnitin0.com/research/datasets/dataset-humanized-gpt-5-6-sol-essays-across-30-majors) matched by subject and phrase overlap. The pairing is inferred. Five other pairs were inspected during development and excluded from the held-back comparison.
+
+These results do not establish accuracy on AI drafts substantially rewritten by people. A person can write prose that resembles a generated draft, and extensive editing can remove the patterns this checker looks for. The score cannot reconstruct the writing process.
+
 ### Version 1.8.1
 
 Enhanced Standard compares an abstract, introduction or conclusion with writing patterns for that type of section. It also checks structured abstracts with and without their headings. Either comparison can set a minimum score of 75. A change in passage scores can affect the overall paper score. Deep and Hybrid do not use the new comparisons.

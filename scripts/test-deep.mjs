@@ -51,7 +51,8 @@ test('offline Deep and Hybrid scans, explanations, temporary highlights and mode
   await button('Check paper').waitFor();
   await open();
   await button('Check paper').waitFor();
-  const abstract='Measurements from the study site were compared with those of a nearby control site during the spring. '.repeat(8);
+  const abstract='Measurements from the study site were compared with those of a nearby control site during the spring. '.repeat(8)+
+    'The spread was denoted by \\(s_x\\).';
   const html='<h2>Confidential title</h2><p>Very short sample.</p><h2>Abstract</h2><p>'+abstract+'</p><h2>References</h2><p>Excluded text</p>';
   await set(html);
   const doc=await editor.evaluate(el=>el.editor.getJSON());
@@ -78,8 +79,14 @@ test('offline Deep and Hybrid scans, explanations, temporary highlights and mode
   await button('Test a paragraph').click();
   const draft=panel.getByLabel('Trial paragraph',{exact:true});
   assert.equal(await draft.inputValue(),abstract.trim());
-  await draft.fill(abstract.replace('spring','summer'));
+  await draft.fill(abstract.replace('\\(s_x','\\s_x'));
   await button('Check my edit').click();
+  await panel.getByText(/^Paragraph 1 · (\d+\.\d) → \1$/).waitFor();
+  await draft.fill(abstract.replace('spring','summer'));
+  await panel.getByText('Rechecking the copy…').waitFor();
+  assert.ok(await draft.isEditable());
+  await draft.fill(abstract.replace('spring','winter'));
+  assert.equal(await panel.getByText('Rechecking the copy…').count(),0);
   await panel.getByText(/Paragraph 1 · .* → /).waitFor();
   await button('Close test').click();
   await panel.getByText(/^Clarity edits \(/).evaluate(el=>el.parentElement.open=true);

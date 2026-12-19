@@ -1,6 +1,6 @@
 import type {Node} from '@tiptap/pm/model';
 import {displayScore, eligibleProse, MIN_WORDS, tokenCount, type Signal, type Measurement} from './offline.mjs';
-import type {Section} from './sections';
+import {scoringText,type Section} from './sections';
 
 export type Highlight = {
   start:number; end:number; ranges:Section['ranges'];
@@ -61,6 +61,7 @@ export function highlightTitle({signal,value,reason}:Reading){
 }
 
 const sentences = new Intl.Segmenter('en',{granularity:'sentence'});
+const eligible=(text:string)=>eligibleProse(scoringText(text));
 
 // Keep independently checkable paragraphs separate. Split long ones only at
 // sentence boundaries and fold a short final run into the previous reading.
@@ -73,7 +74,7 @@ export function highlightGroups(text:string,ranges:Section['ranges'],doc?:Node) 
   function flush(){
     if(!pending)return;
     const last=groups.at(-1);
-    if(last && !eligibleProse(text.slice(pending.start,pending.end))){
+    if(last && !eligible(text.slice(pending.start,pending.end))){
       last.end=pending.end;
       last.ranges.push(...pending.ranges);
     }else groups.push(pending);
@@ -83,11 +84,12 @@ export function highlightGroups(text:string,ranges:Section['ranges'],doc?:Node) 
     const range=ranges[i];
     const start=offset;
     offset+=line.length+1;
-    if(!eligibleProse(line)){
+    const input=scoringText(line);
+    if(!eligibleProse(input)){
       pending??={start,end:start,ranges:[]};
       pending.end=start+line.length;
       if(range)pending.ranges.push(range);
-      if(eligibleProse(text.slice(pending.start,pending.end)))flush();
+      if(eligible(text.slice(pending.start,pending.end)))flush();
       continue;
     }
     const prefix=pending;
@@ -97,17 +99,17 @@ export function highlightGroups(text:string,ranges:Section['ranges'],doc?:Node) 
     const base=range && doc && !range.block
       ? doc.textBetween(range.from,range.to,'','\uFFFC').indexOf(line) : -1;
     const cuts=[0];
-    if((!range || base>=0) && tokenCount(line)>=2*MIN_WORDS){
+    if((!range || base>=0) && tokenCount(input)>=2*MIN_WORDS){
       let words=0;
       for(const {index,segment} of sentences.segment(line)){
-        words+=tokenCount(segment);
+        words+=tokenCount(scoringText(segment));
         const end=index+segment.length;
-        if(words>=MIN_WORDS && eligibleProse(line.slice(cuts.at(-1),end))){
+        if(words>=MIN_WORDS && eligible(line.slice(cuts.at(-1),end))){
           cuts.push(end);
           words=0;
         }
       }
-      if(cuts.length>1 && !eligibleProse(line.slice(cuts.at(-1))))cuts.pop();
+      if(cuts.length>1 && !eligible(line.slice(cuts.at(-1))))cuts.pop();
     }
     cuts.push(line.length);
     for(let j=1;j<cuts.length;j++){

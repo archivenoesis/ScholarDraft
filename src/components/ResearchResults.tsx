@@ -1,5 +1,5 @@
 import {passageDecision} from '../research/offline.mjs';
-import {scoreBand} from '../research/scoreGuide';
+import {paperMatchNote,scoreBand} from '../research/scoreGuide';
 import {reviewInContext, type PaperContext} from '../research/offline.mjs';
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
@@ -20,13 +20,23 @@ import {paperShare,type DocumentScore} from '../research/offline.mjs';
 import {highlightClass,highlightTitle,localFlags,scoreReason,type Highlight} from '../research/passageHighlights';
 
 import type {Probe,Revision} from '../research/revisionAdvice';
-import {RevisionGuide} from './RevisionGuide';
+import {CopyTrial,RevisionGuide} from './RevisionGuide';
+import {SentenceHighlights} from './SentenceHighlights';
+import {impactColor,impactLabel,type Impact} from '../research/sentenceImpact';
+import type {TrialEdit} from '../research/applyTrial';
+import {reasonText,thirdName,trialNote,type PaperEvidence} from '../research/paperEvidence';
 import type {Model} from '../research/offline.mjs';
 
-function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measurement|null;highlights?:Highlight[]}[],focus?:Section['ranges'],strict=false,phrase=false) {
+function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measurement|null;highlights?:Highlight[]}[],focus?:Section['ranges'],strict=false,phrase=false,impacts?:Impact[][]) {
   if(editor.isDestroyed)return;
   const {doc,tr}=editor.state;
   const decorations:Decoration[]=[];
+  if(impacts)for(const hits of impacts)for(const hit of hits){
+    for(const {from,to} of hit.ranges??[]){
+      if(from>=to||to>doc.content.size)continue;
+      decorations.push(Decoration.inline(from,to,{class:'research-impact',style:'--sentence-color:'+impactColor(hit),title:impactLabel(hit)}));
+    }
+  }
   if(phrase&&focus)for(const {from,to} of focus){
     if(from<to&&to<=doc.content.size)decorations.push(Decoration.inline(from,to,{class:'research-focus research-edit'}));
   }
@@ -59,7 +69,7 @@ function Excerpt({excerpt,result,highlights,strict}:Pick<Finding,'excerpt'|'resu
     return <React.Fragment key={h.start}>{gap}<span className={highlightClass(reading)} title={highlightTitle(reading)}>{excerpt.slice(h.start,h.end)}</span></React.Fragment>;
   })}{excerpt.slice(highlights.at(-1)!.end)}</>;
 }
-export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore};
+export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore;evidence?:PaperEvidence};
 
 function PatternComparison({result}:{result:Measurement}){
   const match=patternOf(result);
@@ -128,6 +138,8 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Whole-paper signal (0-100)':review.paper?displayScore(review.paper.whole):'',
     'Enhanced paper match':review.paper?.enhancedPaper?.name??'',
     'Enhanced paper signal':review.paper?.enhancedPaper?displayScore(review.paper.enhancedPaper.points):'',
+    'Paper comparison examples':review.evidence?.examples.filter(e=>e.unit===index).map(e=>
+      [thirdName[e.third],e.page?'page '+e.page:'','paragraph '+e.paragraph,'sentence '+e.sentence,e.reason,'without '+displayScore(e.without)].filter(Boolean).join(' · ')).join(' | ')??'',
     'Overall before enhanced paper check':review.paper?.enhancedPaper?displayScore(review.paper.enhancedPaper.prior):'',
     'Whole-paper weight (%)':review.paper?100*paperShare:0,
     'Passage average (0-100)':displayScore(summary.passageMean),
@@ -246,7 +258,9 @@ function Details({result:r}:{result:Measurement}) {
   </details>;
 }
 
-export function ResearchResults({review,editor,history=[],archived=false,texts,model}:{review:Review;history?:Review[];editor?:Editor;archived?:boolean;texts?:string[];model?:Model}) {
+export function ResearchResults({review,editor,history=[],archived=false,texts,model,applyTrial}:{review:Review;history?:Review[];editor?:Editor;archived?:boolean;texts?:string[];model?:Model;applyTrial?:(index:number,edit:TrialEdit)=>string|undefined}) {
+  const [testing,setTesting]=useState<number>();
+  const applyAt=(index:number)=>applyTrial?(edit:TrialEdit)=>applyTrial(index,edit):undefined;
   const [baseline,setBaseline]=useState('');
   const [passage,setPassage]=useState<number>();
   const enhanced=review.findings.some(f=>f.result?.enhanced);
@@ -256,6 +270,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
   const previous=candidates.find(item=>item.checkedAt===baseline);
   const prior=previous&&summarize(previous.findings.flatMap(f=>f.result?[f.result]:[]),previous.words,previous.paper);
   const [mark,setMark]=useState(false);
+  const [impacts,setImpacts]=useState<Impact[][]>();
   const [focus,setFocus]=useState<Section['ranges']>();
   const [higherOnly,setHigherOnly]=useState(false);
   const [strict,setStrict]=useState(false);
@@ -294,14 +309,14 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
     id,label,n:rows.filter(r=>patternOf(r)===id).length,
   }));
   useEffect(()=>{
-    if(!editor||archived||pdf||(!mark&&!focus))return;
-    const phrase=focus&&findings.some(f=>f.probe?.ranges===focus||f.revisions?.some(h=>h.ranges===focus));
+    if(!editor||archived||pdf||(!mark&&!focus&&!impacts))return;
+    const phrase=focus&&(review.evidence?.examples.some(e=>e.ranges===focus)||findings.some(f=>f.probe?.ranges===focus||f.revisions?.some(h=>h.ranges===focus)));
     const marked=mark?findings:findings.filter(f=>f.ranges===focus||f.highlights?.some(h=>h.ranges===focus));
-    markSections(editor,marked,focus,strict,!!phrase);
+    markSections(editor,marked,focus,strict,!!phrase,impacts);
     if(focus && (phrase||findings.some(f=>f.highlights?.some(h=>h.ranges===focus))))
       editor.view.dom.querySelector('.research-focus')?.scrollIntoView({block:'center'});
     return ()=>markSections(editor,[]);
-  },[editor,archived,mark,findings,pdf,focus,strict]);
+  },[editor,archived,mark,findings,pdf,focus,strict,review.evidence,impacts]);
   const jump=(pos:number,ranges:Section['ranges'])=>{
     if(!editor||editor.isDestroyed)return;
     setFocus(focus===ranges?undefined:ranges);
@@ -311,6 +326,9 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     element.scrollIntoView({behavior:reduced?'instant':'smooth',block:'center'});
   };
+  const matchNote=paperMatchNote(review.paper);
+  const match=review.paper?.enhancedPaper;
+  const evidence=review.evidence;
   return <div className="space-y-2.5 tabular-nums">
     <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
       <div className="flex justify-between items-center">
@@ -340,7 +358,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
       </details>}
       {summary.score>=75&&!summary.flagged&&<p className="mt-1 text-amber-100">The overall score is high, but no individual {unit} was flagged.</p>}
       <p className="mt-1 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked</p>
-      <p className="mt-1 text-[11px] text-blue-100">Scores measure similarity to AI writing. They cannot establish authorship.</p>
+      <p className="mt-1 text-[11px] text-blue-100">{matchNote??'Scores measure similarity to AI writing. They cannot establish authorship.'}</p>
       <details className="mt-2 border-t border-white/20 pt-2 text-[11px]">
         <summary className="cursor-pointer font-semibold">Score breakdown</summary>
         <p className="my-2">{scoreBand(summary.score).label} · Enhanced check {enhanced?'on':'off'}</p>
@@ -355,7 +373,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
               <p className="font-semibold text-amber-100">Why the paper score rose · {displayScore(review.paper.enhancedPaper.prior)} → {displayScore(summary.score)}</p>
               <p>The combined text matched this pattern, setting a minimum of {displayScore(review.paper.enhancedPaper.points)} for each mode after weighting. Individual scores stayed the same.</p>
               {review.paper.enhancedPaper.span&&<p>Two overlapping 150-word samples matched.</p>}
-              {related.length?<p>Choose “Review paper match” to see the affected {unit}s.</p>:<p>This check did not isolate a specific sentence.</p>}
+              {!!evidence?.examples.length?<p>See the sentence examples below the score.</p>:related.length?<p>Choose “Review paper match” to see the affected {unit}s.</p>:<p>This check did not isolate a specific sentence.</p>}
             </>:<p>The combined reading of {displayScore(review.paper.enhancedPaper.points)}/100 did not raise the weighted score.</p>}
           </div>}
           <div className="col-span-2 text-blue-100">Draft matches in {review.paper.matches} of {review.paper.sections} sections</div>
@@ -382,6 +400,42 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
+      {texts&&model&&!archived&&<SentenceHighlights review={review} texts={texts} model={model} editor={editor}
+        applyAt={applyAt} marking={!!impacts} showMarks={value=>{setMark(false);setFocus(undefined);setImpacts(value);}}/>}
+      {matchNote&&match&&<section aria-label="Paper match evidence" className="rounded-xl border border-indigo-200 p-3 space-y-2 text-xs leading-relaxed text-slate-800">
+        <div className="flex flex-wrap justify-between items-baseline gap-1">
+          <h4 className="text-sm font-semibold text-blue-950">Why the paper score rose</h4>
+          <strong className="text-blue-950">{displayScore(match.prior)} → {displayScore(summary.score)}</strong>
+        </div>
+        <p>The order of common words and the way sentences are built resembled AI drafts across the paper. The wording comparison also found a match. Individual {unit} scores stayed the same.</p>
+        {evidence?.tested?<p className="text-[11px]">Tested {evidence.tested} sentences. {trialNote}</p>:null}
+        {evidence?.examples.length?evidence.examples.map(e=>{
+          const finding=findings[e.unit],text=texts?.[e.unit];
+          const source=text??finding.excerpt;
+          const context=source&&source.slice(e.start,e.end)===e.quote?source:undefined;
+          const start=context?Math.max(0,e.start-180):0;
+          return <div key={e.third} className="border-t border-indigo-100 pt-2 space-y-1.5 break-words">
+            <div className="font-semibold text-indigo-950">{thirdName[e.third]} · {finding.title}</div>
+            <p className="text-[11px] text-slate-600">{e.page?'PDF p. '+e.page+' · ':''}Paragraph {e.paragraph} · Sentence {e.sentence} in this {unit}</p>
+            <blockquote className="border-l-2 border-indigo-400 bg-indigo-50 px-2.5 py-2 text-slate-950">{e.quote}</blockquote>
+            <p>{reasonText[e.reason]}</p>
+            <p>Pattern score without this sentence <strong className="whitespace-nowrap">{displayScore(match.points)} → {displayScore(e.without)}</strong></p>
+            {context&&<details>
+              <summary className="cursor-pointer font-semibold text-blue-900">Read in context</summary>
+              <p className="mt-1 whitespace-pre-wrap">{start>0?'…':''}{context.slice(start,e.start)}<mark>{e.quote}</mark>{context.slice(e.end,e.end+180)}{context.length>e.end+180?'…':''}</p>
+            </details>}
+            <div className="flex gap-3 flex-wrap">
+              {!pdf&&!archived&&e.ranges&&<button type="button" className="font-semibold text-blue-900 underline" aria-pressed={focus===e.ranges}
+                onClick={()=>setFocus(focus===e.ranges?undefined:e.ranges)}>{focus===e.ranges?'Clear highlight':'Show in paper'}</button>}
+              {text&&testing!==e.third&&<button type="button" className="font-semibold text-teal-900 underline"
+                onClick={()=>setTesting(e.third)}>Test this sentence</button>}
+            </div>
+            {text&&testing===e.third&&finding.result&&<CopyTrial text={text} model={model} result={finding.result} kind={finding.kind}
+              initial={e.sentence} originalFirst edits={finding.revisions??[]} pdf={pdf} firstParagraph={finding.paragraph??1}
+              apply={applyAt(e.unit)} close={()=>setTesting(undefined)}/>}
+          </div>;
+        }):<p>{archived&&!evidence?'Run a new check to look for sentence examples.':'The match spans the paper. No single sentence in the sample clearly reduced it when omitted.'}</p>}
+      </section>}
       <section className="rounded-lg border p-3 space-y-2">
         <h4 className="font-semibold text-blue-950">Passage heatmap</h4>
         <div className="grid grid-cols-10 gap-1">
@@ -454,7 +508,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
         </select>
       </div>
       {(!pdf&&!archived||summary.flagged>0)&&<div className="flex gap-1.5 items-center text-[11px]">
-        {!pdf&&!archived&&<button type="button" aria-pressed={mark} onClick={()=>{setFocus(undefined);setMark(!mark);}}
+        {!pdf&&!archived&&<button type="button" aria-pressed={mark} onClick={()=>{setImpacts(undefined);setFocus(undefined);setMark(!mark);}}
           className="flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1.5 aria-pressed:bg-sky-100">
           <Highlighter size={12}/> Highlight {unit}s
         </button>}
@@ -502,7 +556,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
             {page&&<span>· p. {page}</span>}
           </span>
         </button>
-        <RevisionGuide finding={finding} strict={strict} model={model} text={texts?.[findings.indexOf(finding)]} show={pdf||archived?undefined:target=>{
+        <RevisionGuide finding={finding} strict={strict} model={model} text={texts?.[findings.indexOf(finding)]} apply={applyAt(findings.indexOf(finding))} show={pdf||archived?undefined:target=>{
           if(target===ranges)jump(pos,ranges);
           else setFocus(target);
         }}/>

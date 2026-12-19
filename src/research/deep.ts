@@ -1,16 +1,10 @@
 import spec from './deep-manifest.json';
 import type { NeuralResult } from './neural';
 import InferenceWorker from './inference.worker?worker&inline';
+import {invalid,verifyDeep} from './deepStore';
+export {verifyDeep,deepStore} from './deepStore';
 
 export const deepURL='https://github.com/'+spec.repo+'/releases/download/'+spec.tag+'/'+spec.filename;
-const invalid='The package does not match Deep English '+spec.version+'. Import the original ZIP without extracting it.';
-
-export async function verifyDeep(bytes:ArrayBuffer) {
-  if (bytes.byteLength!==spec.bytes) throw Error(invalid);
-  if (!globalThis.crypto?.subtle) throw Error('Use localhost, HTTPS or the desktop app for verified model installation.');
-  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
-  if (Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')!==spec.sha256) throw Error(invalid);
-}
 
 export async function downloadDeep(file:File|undefined,signal:AbortSignal,progress:(n:number)=>void) {
   if (file) {
@@ -26,33 +20,15 @@ export async function downloadDeep(file:File|undefined,signal:AbortSignal,progre
   throw Error('Open the desktop app to download Deep, or import a verified ZIP.');
 }
 
-// Keep the large model on disk until Deep or Hybrid is explicitly run.
-export function deepStore(action:'has'|'read'|'remove'|ArrayBuffer):Promise<ArrayBuffer|boolean|undefined>{
-  return new Promise((resolve,reject)=>{
-    const request=indexedDB.open('scholardraft_deep',1);
-    request.onupgradeneeded=()=>request.result.createObjectStore('weights');
-    request.onerror=()=>reject(request.error);
-    request.onsuccess=()=>{
-      const db=request.result;
-      try {
-        const tx=db.transaction('weights',action==='read'||action==='has'?'readonly':'readwrite');
-        const store=tx.objectStore('weights');
-        const result=action==='has'?store.count('english'):action==='read'?store.get('english')
-          :action==='remove'?store.delete('english'):store.put(action,'english');
-        tx.oncomplete=()=>resolve(action==='has'?!!result.result:action==='read'?result.result:undefined);
-        tx.onabort=()=>reject(tx.error);
-      }catch(e){reject(e);}finally{db.close();}
-    };
-  });
-}
-
-export async function startDeep(bytes:ArrayBuffer,signal:AbortSignal){
-  await verifyDeep(bytes);
+export async function startDeep(bytes:ArrayBuffer|undefined,signal:AbortSignal){
+  // Trial edits load the installed package inside the worker so the editor
+  // need not handle a 100 MB buffer each time the user pauses.
+  if(bytes)await verifyDeep(bytes);
   signal.throwIfAborted();
   const worker=new InferenceWorker();
   const stop=()=>worker.terminate();
   signal.addEventListener('abort',stop,{once:true});
-  const run=(message:{bytes:ArrayBuffer}|{text:string},progress?:(n:number,total:number)=>void)=>
+  const run=(message:{bytes:ArrayBuffer}|{loadStored:true}|{text:string},progress?:(n:number,total:number)=>void)=>
     new Promise<NeuralResult>((resolve,reject)=>{
       signal.throwIfAborted();
       const abort=()=>reject(new DOMException('Check cancelled','AbortError'));
@@ -67,7 +43,7 @@ export async function startDeep(bytes:ArrayBuffer,signal:AbortSignal){
       worker.onerror=e=>{cleanup();reject(Error(e.message||'Deep Check could not start. Try the desktop app.'));};
       worker.postMessage(message,'bytes' in message?[message.bytes]:[]);
     });
-  try {await run({bytes});}catch(e){stop();throw e;}
+  try {await run(bytes?{bytes}:{loadStored:true});}catch(e){stop();throw e;}
   return {analyze:(text:string,progress:(n:number,total:number)=>void)=>run({text},progress),
     close:()=>{stop();signal.removeEventListener('abort',stop);}};
 }

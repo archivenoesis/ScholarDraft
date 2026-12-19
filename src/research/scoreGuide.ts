@@ -11,3 +11,9 @@ export function scoreBand(score:number){
 
 export const scoreGuide=scoreBands.map(b=>b.range+' - '+b.label).join('. ')+'.';
 export const signalNote='The score measures writing patterns on a 0-100 scale. It cannot tell who wrote the text or how much AI was used.';
+
+export function paperMatchNote(paper?:{score:number;enhancedPaper?:{name:string;prior:number}}){
+  const match=paper?.enhancedPaper;
+  if(paper && match?.name==='Wording and sentence structure across thirds' && paper.score>match.prior)
+    return 'The checker compared wording and sentence patterns across three parts of the paper. These patterns can survive rewriting, but they cannot show who wrote the first draft.';
+}

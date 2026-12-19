@@ -25,12 +25,20 @@ test('strict demotions, editing and conflicting evidence stay distinct',()=>{
   assert.equal(styleSummary(75,[]).label,'');
 });
 
-import {scoreBand,scoreBands} from '../src/research/scoreGuide.ts';
+import {paperMatchNote,scoreBand,scoreBands} from '../src/research/scoreGuide.ts';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 
 test('score ranges preserve raw decision boundaries',()=>{
   assert.deepEqual([0,19.999,20,39.999,40,74.999,75,100].map(x=>scoreBand(x).min),[0,0,20,20,40,40,75,75]);
+});
+
+test('explain a comparison across thirds only when it raised the score',()=>{
+  const enhancedPaper={name:'Wording and sentence structure across thirds',prior:12};
+  assert.match(paperMatchNote({score:52,enhancedPaper}),/three parts.*cannot show who wrote/);
+  assert.equal(paperMatchNote({score:12,enhancedPaper}),undefined);
+  assert.equal(paperMatchNote({score:52,enhancedPaper:{...enhancedPaper,name:'Technical reasoning'}}),undefined);
+  assert.equal(paperMatchNote(),undefined);
 });
 
 test('benchmark matches shipped files and accounts for every score',()=>{

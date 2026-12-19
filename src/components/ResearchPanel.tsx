@@ -9,14 +9,16 @@ import type { TemplateId } from '../types/paper';
 import { verifyModel } from '../research/install';
 import bundledStandard from '../../models/english-v2.sdmodel?inline';
 import { MIN_WORDS, eligibleProse, tokenCount, skippedReason, type Model } from '../research/offline.mjs';
-import { reviewUnits, sectionsOf } from '../research/sections';
+import { reviewUnits, scoringText, sectionsOf } from '../research/sections';
 import {highlightGroups, scoreReason, type Highlight} from '../research/passageHighlights';
 import {probePassage,revisionChecks} from '../research/revisionAdvice';
 import {passageDecision,reviewBand} from '../research/offline.mjs';
 import {paperShare,scoreDocument} from '../research/offline.mjs';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
 import benchmark from '../../docs/research/passage-benchmark.json';
-import {scoreBands,signalNote} from '../research/scoreGuide';
+import {scoreBands,signalNote,paperMatchNote} from '../research/scoreGuide';
+import {explainThirds} from '../research/paperEvidence';
+import {applyEditorTrial,applyPdfTrial,staleEdit,type TrialEdit} from '../research/applyTrial';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
 import spec from '../research/deep-manifest.json';
@@ -98,6 +100,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   const [hasSelection, setHasSelection] = useState(editor?bodySelected(editor):false);
   const pdfFile = useRef<HTMLInputElement>(null);
   const [pdf,setPdf] = useState<PdfInput>();
+  const [pdfEdits,setPdfEdits]=useState<PdfInput[]>([]);
+  const [applied,setApplied]=useState(false);
   // The project and Home PDF checkers mount separately. Keep the same setting
   // when switching between them without saving any manuscript text.
   const enhancedKey='scholardraft_enhanced_check';
@@ -128,6 +132,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       job.current?.abort();
       scan.current++;
       setReview(undefined);
+      setApplied(false);
       setStale(true);
     };
     editor?.on('transaction', invalidate);
@@ -153,6 +158,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
 
   const clearResults=()=>{
     scan.current=0;
+    setApplied(false);
     setStale(false);
     setError('');
     setReview(undefined);
@@ -168,6 +174,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     setPast(undefined);
     resetPicker();
     setPdf(undefined);
+    setPdfEdits([]);
     const controller=new AbortController();
     job.current=controller;
     clearResults();
@@ -233,6 +240,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
 
     setWorking(true);
     setBusy('Preparing sections…');
+    setApplied(false);
     setStale(false);
     setReview(undefined);
     setError('');
@@ -247,14 +255,15 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       if(index!=null&&!all[index])throw Error('Choose a section again.');
       const source=index==null?all:[all[index]];
       const byParagraph=paragraphs&&!(index!=null&&source[0].kind==='abstract');
-      const {units:sections,parts}=reviewUnits(source,byParagraph,groupShort);
+      const {units:sections,inputs,parts}=reviewUnits(source,byParagraph,groupShort);
       for (const [i,{text,...section}] of sections.entries()){
         signal.throwIfAborted();
-        const sample=eligibleProse(text);
-        const wordCount=sample?.tokens.length??tokenCount(text);
+        const input=inputs[i].text;
+        const sample=eligibleProse(input);
+        const wordCount=sample?.tokens.length??tokenCount(input);
         words+=wordCount;
         if(!sample){
-          findings.push({...section,result:null,reason:skippedReason(text),skippedWords:wordCount});
+          findings.push({...section,result:null,reason:skippedReason(input),skippedWords:wordCount});
           continue;
         }
         if(mode!=='standard'&&!engine){
@@ -268,16 +277,16 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         }
         const status=(byParagraph?'Passage ':'Section ')+(i+1)+' of '+sections.length;
         setBusy(status);
-        const neural=await engine?.analyze(text,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
+        const neural=await engine?.analyze(input,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
-        const result=measure(text,section.kind,mode==='deep'?undefined:model,neural,enhanced);
+        const result=measure(input,section.kind,mode==='deep'?undefined:model,neural,enhanced);
         // Local readings are display-only. Never include them in paper scoring.
         const highlights:Highlight[]=[];
         const groups=result?highlightGroups(text,section.ranges,doc):[];
         for(const [j,group] of groups.entries()){
           await new Promise(resolve=>setTimeout(resolve,0));
           signal.throwIfAborted();
-          const part=text.slice(group.start,group.end).trim();
+          const part=scoringText(text.slice(group.start,group.end).trim());
           if(!eligibleProse(part))continue;
           setBusy(status+' · highlight '+(j+1)+' of '+groups.length);
           const localNeural=await engine?.analyze(part,()=>{});
@@ -305,10 +314,15 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]));
       if(paper?.enhancedPaper&&paper.score>=75){
         setBusy('Comparing sections with the full paper…');
-        await explainPaper(paper,sections,findings,paragraphs,signal);
+        await explainPaper(paper,inputs,findings,byParagraph,signal);
+      }
+      let evidence:Review['evidence'];
+      if(paper?.enhancedPaper&&paperMatchNote(paper)){
+        setBusy('Checking which sentences affect the paper match…');
+        evidence=await explainThirds(sections,findings.map(f=>!!f.result),!!pdf,paper.enhancedPaper.points,signal,doc);
       }
       if(id===scan.current&&!signal.aborted){
-        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
+        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,evidence,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:'v2'};
         setReview({report,texts:sections.map(s=>s.text)});
         setPast(undefined);
@@ -322,6 +336,21 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     }
   };
 
+  const applyTrial=(index:number,edit:TrialEdit)=>{
+    const finding=review?.report.findings[index],text=review?.texts[index];
+    if(!finding||!text||busy||past)return staleEdit;
+    if(editor){
+      const error=applyEditorTrial(editor,finding,text,edit);
+      if(error)return error;
+    }else if(pdf){
+      const changed=applyPdfTrial(pdf,finding,text,edit);
+      if(!changed)return staleEdit;
+      setPdfEdits(previous=>[...previous,pdf]);
+      setPdf(changed);
+    }else return staleEdit;
+    clearResults();
+    setApplied(true);
+  };
   const results=<>
       {past&&<div className="space-y-2">
         <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close report</button>
@@ -330,7 +359,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
       </div>}
 
       {review&&!past&&<ResearchResults key={review.report.checkedAt} review={review.report} history={history} editor={editor}
-        texts={review.texts} model={model}/>}
+        texts={review.texts} model={model} applyTrial={applyTrial}/>}
   </>;
   const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
   return (
@@ -355,11 +384,17 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
               <button type="button" className="rounded-lg bg-blue-900 px-5 py-2.5 text-white font-semibold hover:bg-blue-800 disabled:opacity-50" disabled={!!busy}
                 onClick={()=>pdfFile.current?.click()}>{pdf?'Replace PDF':'Choose PDF'}</button>
               {pdf&&<button type="button" disabled={!!busy} className="flex items-center gap-1 text-blue-900"
-                onClick={()=>{clearResults();resetPicker();setPdf(undefined);setPast(undefined);}}><X size={14}/>Remove PDF</button>}
+                onClick={()=>{clearResults();resetPicker();setPdf(undefined);setPdfEdits([]);setPast(undefined);}}><X size={14}/>Remove PDF</button>}
             </div>
           </div>
         {pdf&&<div className="mt-4 space-y-2 text-sm">
           <p className="break-all font-medium text-slate-800">{pdf.name}</p>
+          {pdfEdits.length>0&&<div className="rounded-lg bg-teal-50 p-2 text-teal-950">
+            <p>Edited copy · The original PDF is unchanged. Edits last until you close or replace this copy.</p>
+            <button type="button" disabled={!!busy} className="font-semibold underline" onClick={()=>{
+              clearResults();setPast(undefined);setPdf(pdfEdits.at(-1));setPdfEdits(pdfEdits.slice(0,-1));setStale(true);
+            }}>Undo last edit</button>
+          </div>}
           <p>{pdf.pages} {pdf.pages===1?'page':'pages'} · {pdf.words.toLocaleString()} words extracted</p>
           {exclusionSummary(pdf.excluded)&&<p>Estimated words filtered out · {exclusionSummary(pdf.excluded)}. Check the preview for omissions.</p>}
           {pdf.empty>0&&<p className="text-amber-900">{pdf.empty} pages without text. Run OCR to include scanned pages.</p>}
@@ -490,6 +525,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           {(editor||pdf?.sections.some(s=>s.kind==='abstract'))&&<button type="button" className={secondary}
             onClick={()=>check(false,'abstract')}>Check abstract</button>}
           {!home&&hasSelection&&<button type="button" className={secondary} onClick={()=>check(true)}>Check selection</button>}
+          {applied&&<p role="status" className="rounded bg-teal-50 p-2 text-teal-950">Changes applied to {home?'the extracted copy':'your paper'}. Run {home?'Check PDF':'Check paper'} to update the full score.</p>}
           {stale&&<p>Text changed. Open Check history for earlier reports or run a new check.</p>}
         </div>}
       </>}

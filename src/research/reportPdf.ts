@@ -1,6 +1,8 @@
 import {probeSummary,skippedAdvice,revisionText} from './revisionAdvice';
 import {groupComparison,localFlags,scoreReason} from './passageHighlights';
-import {scoreBand,scoreGuide,signalNote} from './scoreGuide';
+import {paperMatchNote,scoreBand,scoreGuide,signalNote} from './scoreGuide';
+import {reasonText,thirdName,trialNote} from './paperEvidence';
+import {impactColors,impactColor,impactRuns,type Impact} from './sentenceImpact';
 import pdfMake from 'pdfmake/build/pdfmake';
 import fonts from 'pdfmake/build/vfs_fonts';
 import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces';
@@ -136,7 +138,12 @@ function priorities(review:Review,s:Summary,strict:boolean):Content {
   if(review.paper){
     const diff=s.score-s.passageMean;
     const enhancedPaper=review.paper.enhancedPaper;
+    const matchNote=paperMatchNote(review.paper);
     if(enhancedPaper)notes.push(note('Enhanced paper match — '+enhancedPaper.name+'. Combined prose signal '+displayScore(enhancedPaper.points)+'/100 sets a minimum for each mode after weighting. Before this comparison the overall score was '+displayScore(enhancedPaper.prior)+'/100. Passage flags are separate.'));
+    if(matchNote)notes.push(note(matchNote));
+    if(review.evidence?.examples.length)notes.push({text:['Sentence examples in ',...review.evidence.examples.map((e,j)=>({
+      text:(j?', ':'')+'passage '+numberOf(e.unit)+' (sentence '+e.sentence+')',bold:true,color:accent,linkToDestination:anchor(e.unit),
+    })),'. '+trialNote],fontSize:9.5,margin:[0,4,0,0]});
     notes.push(note('Base paper score '+displayScore(review.paper.whole)+' ('+100*paperShare+'% weight)   /   Passage average '+
       displayScore(s.passageMean)+' ('+100*(1-paperShare)+'% weight). '+
       (Math.abs(diff)<.05?'The readings agree within 0.1 points.':'The overall score is '+Math.abs(diff).toFixed(1)+' points '+(diff>0?'above':'below')+' the passage average.')+
@@ -243,7 +250,7 @@ function guide(review:Review,strict:boolean,includeText:boolean):Content {
   ]};
 }
 
-function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Review['paper']):Content {
+function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Review['paper'],evidence?:Review['evidence']):Content {
   const r=f.result;
   const band=bands[r?.signal??'skipped'];
   const location=[
@@ -261,6 +268,11 @@ function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Re
   const stack:Content[]=[note(location)];
   if(!r)stack.push(field('Next step',skippedAdvice(f.skippedWords)));
   else{
+    if(paper?.enhancedPaper)for(const e of evidence?.examples??[]){
+      if(e.unit!==index)continue;
+      stack.push(field('Paper match · '+thirdName[e.third],(e.page?'Page '+e.page+' · ':'')+'Paragraph '+e.paragraph+' · Sentence '+e.sentence+' in this passage. '+
+        (withText?'“'+clean(e.quote,600)+'” ':'')+reasonText[e.reason]+' Pattern score without this sentence '+displayScore(paper.enhancedPaper.points)+' → '+displayScore(e.without)+'.'));
+    }
     const reason=scoreReason(r);
     if(reason)stack.push(field('Why the score reached 75',reason));
     const groups=groupComparison(r,f.highlights??[],strict);
@@ -367,16 +379,56 @@ export function reportDefinition(review:Review,strict:boolean,includeText:boolea
       ...overview(review,strict),
       ...(review.findings.some(f=>f.result)?[
         {text:'Passage evidence',fontSize:20,bold:true,pageBreak:'before' as const},
-        ...review.findings.map((f,i)=>detail(f,i,includeText,strict,review.paper)),
+        ...review.findings.map((f,i)=>detail(f,i,includeText,strict,review.paper,review.evidence)),
         guide(review,strict,includeText),
-      ]:review.findings.map((f,i)=>detail(f,i,includeText,strict,review.paper))),
+      ]:review.findings.map((f,i)=>detail(f,i,includeText,strict,review.paper,review.evidence))),
     ],
   };
 }
 
+export function impactDefinition(review:Review,texts:string[],hits:Impact[][]):TDocumentDefinitions{
+  const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
+  const summary=summarize(rows,review.words,review.paper);
+  const legend:Content={text:['Lowers signal   ',...impactColors.map(color=>({text:'● ',color,fontSize:13})),'  Raises signal'],
+    fontSize:9,color:slate,alignment:'right'};
+  const paragraphs:Content[]=[];
+  for(const [i,f] of review.findings.entries()){
+    paragraphs.push({text:[clean(f.title,135),f.paragraph?'   /   ¶ '+f.paragraph:'',f.page?'   /   p. '+f.page:'',f.result?'':'   /   Skipped'].join(''),
+      fontSize:11,bold:true,color:ink,margin:[0,13,0,5]});
+    const spans=impactRuns(texts[i],hits[i]);
+    const runs=spans.map(({text,hit})=>({
+      text:text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,'').replace(/\n/g,'\n\n').replace(/\S{60}/gu,'$&\u200b'),
+      background:hit?impactColor(hit):undefined,
+    }));
+    paragraphs.push({text:runs,margin:[0,0,0,4]});
+  }
+  return {
+    info:{title:'ScholarDraft • Sentence highlights',author:'ScholarDraft'},
+    pageSize:'A4',pageMargins:[40,52,40,55],
+    defaultStyle:{font:'Roboto',fontSize:10.5,color:'#19242c',lineHeight:1.32},
+    header:{columns:[{text:'ScholarDraft   /   AI Check',bold:true,color:accent},
+      {text:'Sentence highlights',alignment:'right',color:slate}],fontSize:9,margin:[40,22,40,0]},
+    footer:(page,total)=>({columns:[{text:'Page '+page+' of '+total,color:slate,fontSize:9,margin:[0,5,0,0]},legend],margin:[40,15,40,0]}),
+    content:[
+      {text:'Sentence highlights',fontSize:23,bold:true,color:ink},
+      {text:titleCase(review.mode)+' overall   '+score(summary.score)+'    ·    '+scoreBand(summary.score).label,fontSize:12,bold:true,color:accent,margin:[0,4,0,6]},
+      note('The local Standard comparison tests a passage with and without each sentence. Gold raises the signal. Green lowers it. Darker colors indicate larger changes. Plain text has little change or too little evidence. The colors cannot establish authorship.'),
+      ...paragraphs,
+    ],
+  };
+}
+
+export async function saveHighlightedReport(review:Review,texts:string[],hits:Impact[][]){
+  return savePdf(impactDefinition(review,texts,hits),'ScholarDraft-Highlights',review);
+}
+
 export async function saveCheckReport(review:Review,strict:boolean,includeText:boolean) {
-  const pdf=pdfMake.createPdf(reportDefinition(review,strict,includeText));
-  const suggestedName='ScholarDraft-AI-Check-'+titleCase(review.mode)+'-'+new Date(review.checkedAt).toLocaleDateString('sv-SE')+'.pdf';
+  return savePdf(reportDefinition(review,strict,includeText),'ScholarDraft-AI-Check',review);
+}
+
+async function savePdf(definition:TDocumentDefinitions,prefix:string,review:Review) {
+  const pdf=pdfMake.createPdf(definition);
+  const suggestedName=prefix+'-'+titleCase(review.mode)+'-'+new Date(review.checkedAt).toLocaleDateString('sv-SE')+'.pdf';
   const desktop=getDesktopBridge();
   if(desktop){
     const result=await desktop.exportPdf({suggestedName,pageSize:'a4',reportBytes:await pdf.getBuffer()});

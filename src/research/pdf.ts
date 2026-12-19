@@ -1,7 +1,7 @@
 import type {JSONContent} from '@tiptap/core';
 import {readManuscript} from '../utils/pdfImport';
 import {makePaper} from '../utils/pdfLayout';
-import {sectionsOf} from './sections';
+import {scoringText,sectionsOf} from './sections';
 import {PdfProblem} from '../utils/pdfReader';
 import {emptyExclusions,linesOf,pdfSections,type PdfInput,type PdfLine} from './pdfText';
 import {tokenCount} from './offline.mjs';
@@ -40,7 +40,7 @@ export async function readPdf(file:File,signal:AbortSignal,progress:(s:string)=>
     }));
   }
   if(!sections.length)sections=pdfSections(pages,excluded);
-  const words=sections.reduce((n,s)=>n+tokenCount(s.text),0);
+  const words=sections.reduce((n,s)=>n+tokenCount(scoringText(s.text)),0);
   if(!sections.length||!pages.some(p=>p.some(l=>/\p{L}/u.test(l.text)))){
     throw new PdfProblem('No selectable prose found. Run OCR on scanned pages, then import the searchable PDF.');
   }
