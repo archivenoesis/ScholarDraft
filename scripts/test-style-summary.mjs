@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {styleSummary} from '../src/research/styleSummary.ts';
+import {reviewedBand,styleSummary} from '../src/research/styleSummary.ts';
 
 const row=(match,words=100,signal='higher',value=75)=>({comparison:{match},words,signal,value});
 test('interpret raw scores before rounding, including exactly 75',()=>{
@@ -11,18 +11,30 @@ test('interpret raw scores before rounding, including exactly 75',()=>{
 test('separate matched words from unclassified high signals and paper-only flags',()=>{
   const general='Likely AI-generated or rewritten style';
   assert.deepEqual(styleSummary(75,[row(null),row('direct',300,'lower',38)]),{label:general,unclassifiedShare:25});
-  assert.deepEqual(styleSummary(75,[row(null,100,'lower',38)],{score:75}),{label:general,unclassifiedShare:0});
+  assert.deepEqual(styleSummary(75,[row(null,100,'lower',38)],{score:75,whole:90}),{label:general,unclassifiedShare:0});
   assert.deepEqual(styleSummary(75,[{...row(null),supplemental:true}]),{label:general,unclassifiedShare:0});
   assert.equal(styleSummary(75,[row('direct'),row('rewritten')]).label,general);
 });
 test('strict demotions, editing and conflicting evidence stay distinct',()=>{
-  for(const r of [row('direct',100,'uncertain'),row('ambiguous')]){
-    assert.equal(styleSummary(75,[r]).label,'High signal · Style uncertain');
-  }
+  assert.equal(styleSummary(75,[row('direct',100,'uncertain')]).label,'Uncertain · Limited support for the high score');
+  assert.equal(styleSummary(75,[row('ambiguous')]).label,'High signal · Style uncertain');
   assert.equal(styleSummary(80,[row('direct')],{score:80,enhancedPaper:{conflict:true}}).label,'Uncertain · Conflicting evidence');
   assert.equal(styleSummary(75,[{...row('rewritten'),extra:{conflict:true}}]).label,'Uncertain · Conflicting evidence');
   assert.equal(styleSummary(75,[row('edited')]).label,'High signal · Editing pattern only');
   assert.equal(styleSummary(75,[]).label,'');
+});
+
+test('held readings stay uncertain while supported high passages and papers remain visible',()=>{
+  const held={...row(null,100,'uncertain',90),extra:{conflict:true}};
+  assert.equal(reviewedBand(90,[held]).headline,'Uncertain');
+  assert.equal(reviewedBand(90,[held]).label,'Uncertain · Raw score 75 to 100');
+  assert.equal(reviewedBand(18,[{...held,value:18}]).headline,'Uncertain');
+  assert.equal(reviewedBand(75,[row('direct',100,'uncertain')]).headline,'Uncertain');
+  assert.equal(reviewedBand(80,[held,row('direct')]).headline,'High AI signal');
+  assert.equal(reviewedBand(80,[held],{score:80,whole:72}).headline,'Uncertain');
+  assert.equal(reviewedBand(80,[held],{score:80,whole:78}).headline,'High AI signal');
+  assert.equal(reviewedBand(80,[held],{score:80,whole:60,enhancedPaper:{points:80}}).headline,'High AI signal');
+  assert.equal(reviewedBand(80,[row('direct')],{score:80,whole:78,enhancedPaper:{conflict:true}}).headline,'Uncertain');
 });
 
 import {paperMatchNote,scoreBand,scoreBands} from '../src/research/scoreGuide.ts';
@@ -49,8 +61,9 @@ test('benchmark matches shipped files and accounts for every score',()=>{
   assert.equal(b.groups.human.tested,10415);
   assert.equal(b.groups.generated.tested,12547);
   assert.equal(b.groups.revised.tested,7705);
-  assert.ok(b.groups.human.flagged*1000<4*b.groups.human.tested);
-  assert.ok(b.groups.generated.flagged*10>=9*b.groups.generated.tested);
+  assert.ok(b.groups.human.flagged<=35);
+  assert.ok(b.groups.generated.flagged>=11310);
+  assert.ok(b.groups.revised.flagged>=1118);
   assert.equal(b.model,hash('models/english-v2.sdmodel'));
   for(const group of Object.values(b.groups)){
     assert.equal(group.bands.length,scoreBands.length);

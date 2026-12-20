@@ -823,11 +823,12 @@ export async function buildDocxBlob(
       figureCounter += 1;
       const src = String(attrs.src || '');
       const caption = String(attrs.caption || '');
-      const pngData = await dataUrlToPngBytes(src, attrs.chart ? 2040 : 720);
+      const pngData = await dataUrlToPngBytes(src, attrs.chart || attrs.panels ? 2040 : 720);
       if (pngData) {
         // Keep the high-resolution source, but size the drawing to the Word column.
-        const frame=attrs.adjustment as {width:number;height:number} | undefined;
-        const width = frame ? Math.round((isIEEE?280:440)*frame.width/100) : Math.round(Math.min(pngData.width, isIEEE ? 280 : 440) * (attrs.widthMode === '50%' ? 0.5 : 1));
+        const frame=attrs.adjustment as {width:number;height:number;locked?:boolean} | undefined;
+        const desired=frame?(isIEEE?280:440)*frame.width/100:Math.min(pngData.width,isIEEE?280:440)*(attrs.widthMode==='50%'?.5:1);
+        const width=Math.max(1,Math.round(frame&&!frame.locked?desired:Math.min(desired,415*pngData.width/pngData.height)));
         bodyChildren.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -839,7 +840,7 @@ export async function buildDocxBlob(
                 altText: { title: caption, description: String(attrs.alt || caption), name: `Figure ${figureCounter}` },
                 transformation: {
                   width,
-                  height: frame ? frame.height : Math.round(width * pngData.height / pngData.width),
+                  height: frame&&!frame.locked ? frame.height : Math.max(1,Math.round(width * pngData.height / pngData.width)),
                 },
                 type: 'png',
               }),

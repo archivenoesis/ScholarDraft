@@ -123,6 +123,8 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   await refs.first().click();
   await button('Crop & resize').click();
   const modal=page.getByRole('dialog',{name:'Crop and resize'});
+  assert.equal(await modal.getByLabel('Lock proportions').isChecked(),true);
+  await modal.getByLabel('Lock proportions').uncheck();
   const height=await modal.getByLabel('Height').inputValue();
   await modal.getByLabel('Left',{exact:true}).fill('50');
   await modal.getByLabel('Width',{exact:true}).fill('65');

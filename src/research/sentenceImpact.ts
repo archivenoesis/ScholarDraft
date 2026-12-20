@@ -1,14 +1,16 @@
 import type {Node} from '@tiptap/pm/model';
-import {displayScore,eligibleProse,measure,tokenCount,type Model} from './offline.mjs';
+import {displayScore,measure,technicalPassage,tokenCount,type Model,type Measurement} from './offline.mjs';
+import {reasonText,type Example} from './paperEvidence';
 import {locate,replaceSpan,sentencesOf} from './revisionAdvice';
 import {scoringText,type Section} from './sections';
 import type {Review} from '../components/ResearchResults';
 
 // One scale for the reader, the temporary editor decorations and the PDF.
-// A score decrease on omission means the sentence raised the local signal.
+// A decrease on omission means the sentence raised the indicated signal.
 export const impactColors=['#62cfaa','#a9e6d2','#ddf6ed','#fff1cc','#ffda88','#f5bc46'];
 export type Impact={
   start:number;end:number;sentence:number;before:number;without:number;
+  source?:'technical'|'paper';reason?:Example['reason'];
   ranges?:Section['ranges'];page?:number;
 };
 export function impactColor({before,without}:Impact){
@@ -18,8 +20,27 @@ export function impactColor({before,without}:Impact){
   return impactColors[delta>0?3+band:2-band];
 }
 export function impactLabel(hit:Impact){
-  return 'Sentence '+hit.sentence+' · '+(hit.before>hit.without?'Raises':'Lowers')+' local signal · With '+displayScore(hit.before)+' · Without '+displayScore(hit.without);
+  const scope=hit.source==='paper'?'paper pattern':hit.source==='technical'?'technical reasoning signal':'local signal';
+  return 'Sentence '+hit.sentence+' · '+(hit.before>hit.without?'Raises':'Lowers')+' '+scope+' · With '+displayScore(hit.before)+' · Without '+displayScore(hit.without);
 }
+
+export function impactExplanation(hit:Impact){
+  if(hit.source==='paper'&&hit.reason)return reasonText[hit.reason]+' The test keeps the rest of the paper in the same thirds.';
+  if(hit.source==='technical')return 'The technical check compares words, word pairs and sentence patterns across the full passage. It raised the passage score. These numbers show how much this sentence affected that check alone.';
+  return 'Standard compared the same short passage with and without this sentence.';
+}
+
+function technicalRaised(row:Measurement){
+  const match=row.extra;
+  return row.enhanced&&match?.name==='Technical reasoning'&&!match.conflict&&row.value>match.prior;
+}
+
+export function impactScope({kind,result}:Review['findings'][number]){
+  if(!result)return 'Skipped';
+  return kind==='body'&&technicalRaised(result)?'Technical reasoning · full passage':'Standard · local groups';
+}
+
+export const impactGuide='Gold raises the signal. Green lowers it. Darker shades show larger changes. Underlined examples show the paper pattern. Other colors show the check named above each passage. Plain sentences changed little or were untested.';
 
 export function impactRuns(text:string,hits:Impact[]){
   let pos=0;
@@ -60,26 +81,64 @@ export function impactGroups(text:string,pdf:boolean){
   return groups;
 }
 
-// Use the same bundled Standard model in all views. This display-only
-// diagnostic is run on request and never feeds back into a paper score.
+function paperHits(review:Review,text:string,i:number){
+  const hits:Impact[]=[];
+  const paper=review.paper?.enhancedPaper;
+  if(!paper||!review.paper||review.paper.score<=paper.prior)return hits;
+  for(const e of review.evidence?.examples??[]){
+    if(e.unit!==i||paper.points-e.without<.1||text.slice(e.start,e.end)!==e.quote)continue;
+    hits.push({start:e.start,end:e.end,sentence:e.sentence,page:e.page,ranges:e.ranges,
+      before:paper.points,without:e.without,source:'paper',reason:e.reason});
+  }
+  return hits;
+}
+
+// Sentence colors may already be open when the user asks for paper examples.
+// Merge the verified examples without running the local comparisons again.
+export function withPaperExamples(review:Review,texts:string[],rows:Impact[][]){
+  if(!review.evidence?.examples.length)return rows;
+  return rows.map((hits,i)=>{
+    const paper=paperHits(review,texts[i],i);
+    if(!paper.length)return hits;
+    return [...hits.filter(hit=>!paper.some(e=>e.sentence===hit.sentence)),...paper].sort((a,b)=>a.start-b.start);
+  });
+}
+
+// Reuse verified paper examples first. Else isolate the technical check
+// when it raised a body passage, or compare local Standard readings.
+// No diagnostic changes the score or requests another neural pass.
 export async function sentenceImpacts(review:Review,texts:string[],model:Model,signal:AbortSignal,
   progress:(unit:number)=>void,doc?:Node){
   const result:Impact[][]=[];
   let lastYield=performance.now();
   for(const [i,f] of review.findings.entries()){
-    const hits:Impact[]=[];
+    signal.throwIfAborted();
+    const hits=f.result?paperHits(review,texts[i],i):[];
     result.push(hits);
     if(!f.result)continue;
     progress(i+1);
     const text=texts[i],enhanced=f.result.enhanced;
-    const score=(s:string)=>measure(scoringText(s),f.kind,model,undefined,enhanced)?.value;
-    for(const group of impactGroups(text,review.pdf)){
+    const paperSentences=new Set(hits.map(hit=>hit.sentence));
+    const technical=f.kind==='body'&&technicalRaised(f.result)?f.result.extra:undefined;
+    const score=(s:string)=>technical?technicalPassage(scoringText(s)):measure(scoringText(s),f.kind,model,undefined,enhanced)?.value;
+    let groups=impactGroups(text,review.pdf);
+    if(technical){
+      // Keep all other text fixed. Bound work for unusually long sections
+      // by sampling evenly instead of making a full pass for every sentence.
+      const sentences=groups.flatMap(g=>g.sentences);
+      const limit=Math.max(2,Math.floor(300000/f.result.words));
+      const sample=sentences.length<=limit?sentences:Array.from({length:limit},(_,k)=>
+        sentences[Math.round(k*(sentences.length-1)/(limit-1))]);
+      groups=[{start:0,end:text.length,sentences:sample}];
+    }
+    for(const group of groups){
       signal.throwIfAborted();
       const local=text.slice(group.start,group.end);
-      if(group.sentences.length<2||!eligibleProse(scoringText(local)))continue;
+      if(group.sentences.length<2)continue;
       const before=score(local);
-      if(before==null)continue;
+      if(before==null||technical&&Math.abs(before-technical.points)>1e-6)continue;
       for(const s of group.sentences){
+        if(paperSentences.has(s.sentence))continue;
         if(performance.now()-lastYield>=32){
           await new Promise(resolve=>setTimeout(resolve,0));
           lastYield=performance.now();
@@ -88,14 +147,14 @@ export async function sentenceImpacts(review:Review,texts:string[],model:Model,s
         const original=text.slice(s.start,s.end);
         if(tokenCount(scoringText(original))<3)continue;
         const omitted=replaceSpan(local,{start:s.start-group.start,text:original},'');
-        if(!eligibleProse(scoringText(omitted)))continue;
         const without=score(omitted);
         if(without==null||Math.abs(before-without)<.1)continue;
         const line=(f.paragraph??1)-1+text.slice(0,s.start).split('\n').length-1;
-        hits.push({...s,before,without,page:f.paragraphPages?.[line]??f.page,
+        hits.push({...s,before,without,source:technical?'technical':undefined,page:f.paragraphPages?.[line]??f.page,
           ranges:locate(text,f.ranges,doc,s.start,s.end-s.start)});
       }
     }
+    hits.sort((a,b)=>a.start-b.start);
   }
   return result;
 }

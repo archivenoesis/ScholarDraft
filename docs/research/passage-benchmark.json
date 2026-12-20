@@ -1,36 +1,36 @@
 {
-  "engine": "9b2cd32a4cf99bc48648fbbf4ba518a13f613599d04495b0df16fe611953a578",
+  "engine": "684b1d1b3c276a2de4106a49e7f8ebc600ff495ae9810a115400b811ca565c07",
   "model": "f8bdfc39710f2d6243408cd18bd5973ed9a0b583b1556868a8bfacf63fc17f94",
   "checkpoints": 193,
   "groups": {
     "human": {
       "tested": 10415,
-      "flagged": 41,
+      "flagged": 35,
       "bands": [
-        4590,
-        4116,
+        4591,
+        4117,
         1560,
-        149
+        147
       ]
     },
     "generated": {
       "tested": 12547,
-      "flagged": 11297,
+      "flagged": 11310,
       "bands": [
-        60,
+        62,
         387,
-        613,
-        11487
+        598,
+        11500
       ]
     },
     "revised": {
       "tested": 7705,
-      "flagged": 1129,
+      "flagged": 1118,
       "bands": [
         380,
         1687,
-        3479,
-        2159
+        3484,
+        2154
       ]
     }
   },

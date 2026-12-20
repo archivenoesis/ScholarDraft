@@ -5,6 +5,17 @@ export type Signal='higher'|'uncertain'|'lower';
 export type Mode='standard'|'deep'|'hybrid';
 export interface Model {readonly format:'scholardraft-ensemble-v1'|'scholardraft-ensemble-v2'}
 export type PaperContext={withoutSection?:number;spanMatch?:boolean};
+export type RewritePattern={
+  openings:number;linked:number;
+  sentences?:number;paragraphs?:number;average?:number;variation?:number;
+  examples:{unit:number;paragraph:number;start:number;end:number}[];
+};
+type Anchor={unit:number;position:number;start:number;end:number};
+/** Additional review observations. Neither function changes model scores or flags. */
+export function rewritePattern(texts:string[]):RewritePattern|undefined;
+export function draftOverlap(before:string[],after:string[]):{
+  ordered:number;shared:number;examples:{left:Anchor;right:Anchor}[];
+}|undefined;
 export type PaperExample={index:number;third:number;without:number;reason:'wording'|'order'|'transition'|'combined'};
 export function tracePaperMatch(text:string,points:number,spans:{start:number;end:number}[],signal:AbortSignal):Promise<{tested:number;examples:PaperExample[]}|undefined>;
 type Part={kind:Kind;text:string};
@@ -32,6 +43,8 @@ export function decodeStandard(bytes:Uint8Array):Model;
 export function tokenCount(text:string):number;
 export function skippedReason(text:string):string;
 export function eligibleProse(text:string):{tokens:string[]}|null;
+/** Isolated technical comparison for an eligible body passage. */
+export function technicalPassage(text:string):number|undefined;
 export function groupableWords(text:string):number;
 export function displayScore(value:number):string;
 export function signalFor(value:number):Signal;

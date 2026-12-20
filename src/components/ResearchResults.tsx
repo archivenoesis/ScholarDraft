@@ -1,5 +1,5 @@
 import {passageDecision} from '../research/offline.mjs';
-import {paperMatchNote,scoreBand} from '../research/scoreGuide';
+import {paperMatchNote} from '../research/scoreGuide';
 import {reviewInContext, type PaperContext} from '../research/offline.mjs';
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
@@ -13,7 +13,7 @@ import {researchMarks as marks} from '../extensions/ResearchHighlights';
 import {Decoration,DecorationSet} from '@tiptap/pm/view';
 import {patterns,reviewBand} from '../research/offline.mjs';
 import {saveCheckReport} from '../research/reportPdf';
-import {styleSummary,styleNote,conflictNote} from '../research/styleSummary';
+import {reviewedBand,styleSummary,styleNote,conflictNote} from '../research/styleSummary';
 import {comparisonVersion} from '../research/offline.mjs';
 import {paperShare,type DocumentScore} from '../research/offline.mjs';
 
@@ -22,9 +22,10 @@ import {highlightClass,highlightTitle,localFlags,scoreReason,type Highlight} fro
 import type {Probe,Revision} from '../research/revisionAdvice';
 import {CopyTrial,RevisionGuide} from './RevisionGuide';
 import {SentenceHighlights} from './SentenceHighlights';
-import {impactColor,impactLabel,type Impact} from '../research/sentenceImpact';
+import {impactColor,impactLabel,withPaperExamples,type Impact} from '../research/sentenceImpact';
 import type {TrialEdit} from '../research/applyTrial';
-import {reasonText,thirdName,trialNote,type PaperEvidence} from '../research/paperEvidence';
+import {explainThirds,reasonText,thirdName,trialNote,rewriteSummary,rewriteNote,type PaperEvidence,type RewriteEvidence} from '../research/paperEvidence';
+import {DraftComparison} from './DraftComparison';
 import type {Model} from '../research/offline.mjs';
 
 function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measurement|null;highlights?:Highlight[]}[],focus?:Section['ranges'],strict=false,phrase=false,impacts?:Impact[][]) {
@@ -34,7 +35,7 @@ function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measur
   if(impacts)for(const hits of impacts)for(const hit of hits){
     for(const {from,to} of hit.ranges??[]){
       if(from>=to||to>doc.content.size)continue;
-      decorations.push(Decoration.inline(from,to,{class:'research-impact',style:'--sentence-color:'+impactColor(hit),title:impactLabel(hit)}));
+      decorations.push(Decoration.inline(from,to,{class:'research-impact',style:'--sentence-color:'+impactColor(hit)+(hit.source==='paper'?';text-decoration:underline':''),title:impactLabel(hit)}));
     }
   }
   if(phrase&&focus)for(const {from,to} of focus){
@@ -69,7 +70,18 @@ function Excerpt({excerpt,result,highlights,strict}:Pick<Finding,'excerpt'|'resu
     return <React.Fragment key={h.start}>{gap}<span className={highlightClass(reading)} title={highlightTitle(reading)}>{excerpt.slice(h.start,h.end)}</span></React.Fragment>;
   })}{excerpt.slice(highlights.at(-1)!.end)}</>;
 }
-export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore;evidence?:PaperEvidence};
+export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPages?:number; emptyPages?:number; excluded?:PdfExclusions; paragraphs:boolean; findings:Finding[]; words:number; mode:Mode; standardVersion?:string; checkedAt:string;paper?:DocumentScore;evidence?:PaperEvidence;rewrite?:RewriteEvidence};
+
+// Apply the same review setting to both sides of a comparison without
+// changing the saved measurements or requiring the original manuscript.
+function reviewedFindings(review:Review,strict:boolean){
+  return review.findings.map(row=>{
+    if(!row.result)return row;
+    const result=passageDecision(row.kind,row.result,strict);
+    const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement,result.extra?.prior);
+    return result===row.result&&signal===result.signal?row:{...row,result:{...result,signal}};
+  });
+}
 
 function PatternComparison({result}:{result:Measurement}){
   const match=patternOf(result);
@@ -94,13 +106,15 @@ const labels = {
 };
 const percent=(x:number)=>x.toFixed(1)+'%';
 const signed=(n:number)=>(n>0?'+':'')+n.toFixed(1);
-const mixedEvidence=(r:Measurement)=>r.signal==='uncertain'&&signalFor(r.value)==='lower';
+const mixedEvidence=(r:Measurement)=>r.signal==='uncertain'&&signalFor(r.value)==='lower'&&!r.extra?.conflict;
 
 // Only export fixed labels, model versions and measurements. Section titles,
 // evidence, filenames and repeated phrases can all contain manuscript text.
 function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict:boolean) {
   const {mode,selected,findings,standardVersion}=review;
-  const style=styleSummary(summary.score,findings.flatMap(f=>f.result?[f.result]:[]),review.paper);
+  const measurements=findings.flatMap(f=>f.result?[f.result]:[]);
+  const style=styleSummary(summary.score,measurements,review.paper);
+  const overall=reviewedBand(summary.score,measurements,review.paper,!!review.rewrite);
   const rows=findings.map(({kind,result,paragraph,endParagraph,page,withoutSection,spanMatch},index)=>({
     Scope:review.sectionOnly?'Section':review.pdf?'PDF':selected?'Selection':'Paper',
     Unit:endParagraph?'Paragraph group':review.paragraphs?'Paragraph':'Section',
@@ -128,8 +142,11 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Combined Deep signal before wording check':result?.support?displayScore(result.support.joint):'',
     'Independent wording signal':result?.support?displayScore(result.support.wording):'',
     'Overall signal (0-100)':displayScore(summary.score),
-    'Overall score range':scoreBand(summary.score).label,
-    'Passage score range':result?scoreBand(result.value).label:'',
+    'Overall score range':overall.label,
+    'Rewrite review (no score change)':review.rewrite?rewriteSummary(review.rewrite):'',
+    'Repeated opening examples':review.rewrite?.examples.map(e=>'Passage '+(e.unit+1)+', paragraph '+e.paragraph+
+      (e.sentence?', sentence '+e.sentence:'')).join(' | ')??'',
+    'Passage score range':result?reviewedBand(result.value,[result]).label:'',
     'Overall interpretation at 75 or higher':style.label,
     'Passage interpretation at 75 or higher':result?styleSummary(result.value,[result]).label:'',
     'Flagged words without a style match (%)':style.unclassifiedShare.toFixed(1),
@@ -258,7 +275,59 @@ function Details({result:r}:{result:Measurement}) {
   </details>;
 }
 
-export function ResearchResults({review,editor,history=[],archived=false,texts,model,applyTrial}:{review:Review;history?:Review[];editor?:Editor;archived?:boolean;texts?:string[];model?:Model;applyTrial?:(index:number,edit:TrialEdit)=>string|undefined}) {
+type EvidenceProps={review:Review;editor?:Editor;texts?:string[];onEvidence:(checkedAt:string,evidence:PaperEvidence)=>void};
+
+// This optional diagnostic has its own lifetime. Leaving the report, editing
+// the text or starting a new scan unmounts the button and stops the work.
+function PaperMatchAction({review,texts,editor,onEvidence}:EvidenceProps){
+  const job=React.useRef<AbortController|null>(null);
+  const [running,setRunning]=useState(false);
+  const [error,setError]=useState('');
+  useEffect(()=>()=>job.current?.abort(),[]);
+  const inspect=async()=>{
+    const match=review.paper?.enhancedPaper;
+    if(job.current||!match)return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    job.current=controller;
+    setError('');
+    setRunning(true);
+    try{
+      const doc=editor?.state.doc;
+      // Let the pending state paint before the first full-paper comparison.
+      await new Promise(resolve=>setTimeout(resolve,0));
+      signal.throwIfAborted();
+      const sections=review.findings.map((f,i)=>({...f,text:texts?.[i]??f.excerpt??''}));
+      const result=await explainThirds(sections,review.findings.map(f=>!!f.result),review.pdf,match.points,signal,doc);
+      if(signal.aborted||editor?.isDestroyed||editor?.state.doc!==doc)return;
+      if(result)onEvidence(review.checkedAt,result);
+      else setError('The saved text could not reproduce this match. Run a fresh check to try again.');
+    }catch{
+      if(!signal.aborted)setError('Could not compare these sentences. You can try again.');
+    }finally{
+      if(job.current===controller){job.current=null;if(!signal.aborted)setRunning(false);}
+    }
+  };
+  const cancel=()=>{
+    job.current?.abort();
+    job.current=null;
+    setRunning(false);
+  };
+  return <div className="space-y-1.5">
+    {running?<div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-indigo-50 px-2 py-2">
+      <span aria-live="polite">Checking which sentences affect the paper match…</span>
+      <button type="button" className="font-semibold text-blue-900 underline" onClick={cancel}>Cancel analysis</button>
+    </div>:<>
+      <button type="button" className="rounded-md bg-blue-950 px-3 py-2 text-left font-semibold text-white hover:bg-blue-900" onClick={inspect}>
+        Show which sentences affected the score
+      </button>
+      <p className="text-[11px] text-slate-600">This extra analysis can take time on long papers. Your score stays the same.</p>
+    </>}
+    {error&&<p role="alert" className="text-amber-900">{error}</p>}
+  </div>;
+}
+
+export function ResearchResults({review,editor,history=[],archived=false,texts,model,applyTrial,onEvidence}:EvidenceProps & {history?:Review[];archived?:boolean;model?:Model;applyTrial?:(index:number,edit:TrialEdit)=>string|undefined}) {
   const [testing,setTesting]=useState<number>();
   const applyAt=(index:number)=>applyTrial?(edit:TrialEdit)=>applyTrial(index,edit):undefined;
   const [baseline,setBaseline]=useState('');
@@ -268,7 +337,6 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
     item.findings.some(f=>f.result?.enhanced)===enhanced&&item.pdf===review.pdf&&item.selected===review.selected&&!!item.sectionOnly===!!review.sectionOnly&&
     item.paragraphs===review.paragraphs&&item.standardVersion===review.standardVersion&&item.findings.some(f=>f.result));
   const previous=candidates.find(item=>item.checkedAt===baseline);
-  const prior=previous&&summarize(previous.findings.flatMap(f=>f.result?[f.result]:[]),previous.words,previous.paper);
   const [mark,setMark]=useState(false);
   const [impacts,setImpacts]=useState<Impact[][]>();
   const [focus,setFocus]=useState<Section['ranges']>();
@@ -280,15 +348,14 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
   const [exportError,setExportError]=useState('');
   const {mode,selected,pdf,paragraphs}=review;
   const unit=!paragraphs?'section':review.findings.some(f=>f.endParagraph)?'passage':'paragraph';
-  const findings=React.useMemo(()=>review.findings.map(row=>{
-    if(!row.result)return row;
-    const result=passageDecision(row.kind,row.result,strict);
-    const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement,result.extra?.prior);
-    return result===row.result&&signal===result.signal?row:{...row,result:{...result,signal}};
-  }),[review,strict]);
+  const findings=React.useMemo(()=>reviewedFindings(review,strict),[review,strict]);
+  const prior=React.useMemo(()=>previous&&summarize(
+    reviewedFindings(previous,strict).flatMap(f=>f.result?[f.result]:[]),previous.words,previous.paper
+  ),[previous,strict]);
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
   const style=styleSummary(summary?.score??0,rows,review.paper);
+  const overall=reviewedBand(summary?.score??0,rows,review.paper,!!review.rewrite);
   const exportReport=async()=>{
     setExportError('');
     setExporting(true);
@@ -310,13 +377,13 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
   }));
   useEffect(()=>{
     if(!editor||archived||pdf||(!mark&&!focus&&!impacts))return;
-    const phrase=focus&&(review.evidence?.examples.some(e=>e.ranges===focus)||findings.some(f=>f.probe?.ranges===focus||f.revisions?.some(h=>h.ranges===focus)));
+    const phrase=focus&&(review.evidence?.examples.some(e=>e.ranges===focus)||review.rewrite?.examples.some(e=>e.ranges===focus)||findings.some(f=>f.probe?.ranges===focus||f.revisions?.some(h=>h.ranges===focus)));
     const marked=mark?findings:findings.filter(f=>f.ranges===focus||f.highlights?.some(h=>h.ranges===focus));
-    markSections(editor,marked,focus,strict,!!phrase,impacts);
+    markSections(editor,marked,focus,strict,!!phrase,impacts&&texts?withPaperExamples(review,texts,impacts):impacts);
     if(focus && (phrase||findings.some(f=>f.highlights?.some(h=>h.ranges===focus))))
       editor.view.dom.querySelector('.research-focus')?.scrollIntoView({block:'center'});
     return ()=>markSections(editor,[]);
-  },[editor,archived,mark,findings,pdf,focus,strict,review.evidence,impacts]);
+  },[editor,archived,mark,findings,pdf,focus,strict,review,texts,impacts]);
   const jump=(pos:number,ranges:Section['ranges'])=>{
     if(!editor||editor.isDestroyed)return;
     setFocus(focus===ranges?undefined:ranges);
@@ -329,6 +396,9 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
   const matchNote=paperMatchNote(review.paper);
   const match=review.paper?.enhancedPaper;
   const evidence=review.evidence;
+  // Archived editor reports only keep short excerpts. PDF reports retain
+  // the complete checked passages and can still run the optional analysis.
+  const canInspect=!!texts||pdf&&review.findings.every(f=>!f.result||!!f.excerpt);
   return <div className="space-y-2.5 tabular-nums">
     <div role="status" className="rounded-xl bg-blue-950 text-white p-3.5">
       <div className="flex justify-between items-center">
@@ -339,7 +409,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
       <div className="mt-2 flex items-baseline gap-1">
         <strong className="text-[32px] tracking-tight leading-none">{displayScore(summary.score)}</strong>
         <span className="text-blue-200">/ 100</span>
-        <span className="ml-auto text-xs font-medium">{signalFor(summary.score)==='higher'?'High AI signal':signalFor(summary.score)==='lower'?'Low AI signal':'Mixed AI signal'}</span>
+        <span className="ml-auto text-xs font-medium">{overall.headline}</span>
       </div>
       <div className="my-2 rounded-full h-1.5 bg-white/20 overflow-hidden"><div className="h-full rounded-full bg-cyan-300" style={{width:summary.score+'%'}} /></div>
       <p className="text-xs">{summary.flagged} of {rows.length} {unit}{rows.length===1?'':'s'} flagged{summary.uncertain>0&&' · '+summary.uncertain+' uncertain'}{findings.length>rows.length&&' · '+(findings.length-rows.length)+' skipped'}</p>
@@ -356,12 +426,16 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
           </div>)}
         </div>
       </details>}
-      {summary.score>=75&&!summary.flagged&&<p className="mt-1 text-amber-100">The overall score is high, but no individual {unit} was flagged.</p>}
+      {review.rewrite&&summary.score<40?<p className="mt-1 text-amber-100">The score is low. Repeated {review.rewrite.sentences?'sentence':'paragraph'} openings warrant a closer look.</p>
+        :overall.held?<p className="mt-1 text-amber-100">{summary.score>=75
+        ?'The score is high, but the evidence is too weak or conflicting to flag this result.'
+        :'The score is low. Other writing checks disagree, so the result needs review.'}</p>
+        :summary.score>=75&&!summary.flagged&&<p className="mt-1 text-amber-100">The paper scored high as a whole. No individual {unit} was flagged.</p>}
       <p className="mt-1 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked</p>
       <p className="mt-1 text-[11px] text-blue-100">{matchNote??'Scores measure similarity to AI writing. They cannot establish authorship.'}</p>
       <details className="mt-2 border-t border-white/20 pt-2 text-[11px]">
         <summary className="cursor-pointer font-semibold">Score breakdown</summary>
-        <p className="my-2">{scoreBand(summary.score).label} · Enhanced check {enhanced?'on':'off'}</p>
+        <p className="my-2">{overall.label} · Enhanced check {enhanced?'on':'off'}</p>
         {style.label&&<p className="mb-2 font-semibold text-amber-100">{style.label}</p>}
       <dl className="text-[11px] grid grid-cols-2 gap-x-2 gap-y-1.5">
         {review.paper&&<>
@@ -373,7 +447,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
               <p className="font-semibold text-amber-100">Why the paper score rose · {displayScore(review.paper.enhancedPaper.prior)} → {displayScore(summary.score)}</p>
               <p>The combined text matched this pattern, setting a minimum of {displayScore(review.paper.enhancedPaper.points)} for each mode after weighting. Individual scores stayed the same.</p>
               {review.paper.enhancedPaper.span&&<p>Two overlapping 150-word samples matched.</p>}
-              {!!evidence?.examples.length?<p>See the sentence examples below the score.</p>:related.length?<p>Choose “Review paper match” to see the affected {unit}s.</p>:<p>This check did not isolate a specific sentence.</p>}
+              {!!evidence?.examples.length?<p>See the sentence examples below the score.</p>:matchNote&&!evidence?<p>See “Why the paper score rose” below for the optional sentence analysis.</p>:related.length?<p>Choose “Review paper match” to see the affected {unit}s.</p>:<p>This check did not isolate a specific sentence.</p>}
             </>:<p>The combined reading of {displayScore(review.paper.enhancedPaper.points)}/100 did not raise the weighted score.</p>}
           </div>}
           <div className="col-span-2 text-blue-100">Draft matches in {review.paper.matches} of {review.paper.sections} sections</div>
@@ -400,8 +474,22 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
-      {texts&&model&&!archived&&<SentenceHighlights review={review} texts={texts} model={model} editor={editor}
-        applyAt={applyAt} marking={!!impacts} showMarks={value=>{setMark(false);setFocus(undefined);setImpacts(value);}}/>}
+      {review.rewrite&&<section aria-label="Rewrite review" className="rounded-xl border border-violet-200 bg-violet-50/60 p-3 space-y-2 text-xs leading-relaxed text-slate-800">
+        <h4 className="font-semibold text-violet-950">Review possible rewriting</h4>
+        <p>{rewriteSummary(review.rewrite)}</p>
+        <p className="text-[11px] text-slate-600">{rewriteNote}</p>
+        {review.rewrite.examples.map(e=>{
+          const finding=findings[e.unit];
+          const text=texts?.[e.unit]??finding.excerpt;
+          return <div key={e.unit+'-'+e.start} className="border-t border-violet-200 pt-1.5 break-words">
+            <span className="text-[11px] font-semibold">{finding.title} · ¶{e.paragraph}{e.sentence?' · Sentence '+e.sentence:''}{e.page?' · p. '+e.page:''}</span>
+            {text&&text.length>=e.end&&<p><mark className="bg-violet-200">{text.slice(e.start,e.end)}</mark>{text.slice(e.end,e.end+64).split('\n')[0]}…</p>}
+            {!pdf&&!archived&&e.ranges&&<button type="button" className="text-[11px] font-semibold text-violet-950 underline"
+              aria-pressed={focus===e.ranges} onClick={()=>setFocus(focus===e.ranges?undefined:e.ranges)}>
+              {focus===e.ranges?'Clear opening highlight':'Show opening in paper'}</button>}
+          </div>;
+        })}
+      </section>}
       {matchNote&&match&&<section aria-label="Paper match evidence" className="rounded-xl border border-indigo-200 p-3 space-y-2 text-xs leading-relaxed text-slate-800">
         <div className="flex flex-wrap justify-between items-baseline gap-1">
           <h4 className="text-sm font-semibold text-blue-950">Why the paper score rose</h4>
@@ -409,7 +497,9 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
         </div>
         <p>The order of common words and the way sentences are built resembled AI drafts across the paper. The wording comparison also found a match. Individual {unit} scores stayed the same.</p>
         {evidence?.tested?<p className="text-[11px]">Tested {evidence.tested} sentences. {trialNote}</p>:null}
-        {evidence?.examples.length?evidence.examples.map(e=>{
+        {!evidence?canInspect?<PaperMatchAction review={review} texts={texts} editor={editor} onEvidence={onEvidence}/>
+          :<p>Run a fresh check to analyze the sentences in this paper.</p>
+        :evidence.examples.length?evidence.examples.map(e=>{
           const finding=findings[e.unit],text=texts?.[e.unit];
           const source=text??finding.excerpt;
           const context=source&&source.slice(e.start,e.end)===e.quote?source:undefined;
@@ -434,8 +524,10 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
               initial={e.sentence} originalFirst edits={finding.revisions??[]} pdf={pdf} firstParagraph={finding.paragraph??1}
               apply={applyAt(e.unit)} close={()=>setTesting(undefined)}/>}
           </div>;
-        }):<p>{archived&&!evidence?'Run a new check to look for sentence examples.':'The match spans the paper. No single sentence in the sample clearly reduced it when omitted.'}</p>}
+        }):<p>{evidence.tested?'The match spans the paper. No single sentence in the sample clearly reduced it when omitted.':'No eligible sentences were available for comparison.'}</p>}
       </section>}
+      {texts&&model&&!archived&&<SentenceHighlights review={{...review,findings}} texts={texts} model={model} editor={editor}
+        applyAt={applyAt} marking={!!impacts} showMarks={value=>{setMark(false);setFocus(undefined);setImpacts(value);}}/>}
       <section className="rounded-lg border p-3 space-y-2">
         <h4 className="font-semibold text-blue-950">Passage heatmap</h4>
         <div className="grid grid-cols-10 gap-1">
@@ -487,8 +579,9 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
             })}
             <p>Sections match by unique title. A dash means no unique match or no score.</p>
           </details>}
-          <p>Counts use original flags.</p>
+          <p>Both reports use {strict?'stricter':'default'} flags. The scores are unchanged.</p>
         </div>}
+        {summary.words>=500&&<DraftComparison key={previous?.checkedAt} review={review} texts={texts} previous={previous}/>}
       </section>
       {related.length>0&&<button type="button" aria-pressed={pattern==='context'}
         className="w-full rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs font-semibold text-amber-950 aria-pressed:bg-amber-100"

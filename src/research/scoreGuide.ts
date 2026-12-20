@@ -10,7 +10,7 @@ export function scoreBand(score:number){
 }
 
 export const scoreGuide=scoreBands.map(b=>b.range+' - '+b.label).join('. ')+'.';
-export const signalNote='The score measures writing patterns on a 0-100 scale. It cannot tell who wrote the text or how much AI was used.';
+export const signalNote='The score measures writing patterns on a 0-100 scale. A passage marked uncertain stays unflagged even at 75 or above. The score cannot tell who wrote the text or how much AI was used.';
 
 export function paperMatchNote(paper?:{score:number;enhancedPaper?:{name:string;prior:number}}){
   const match=paper?.enhancedPaper;

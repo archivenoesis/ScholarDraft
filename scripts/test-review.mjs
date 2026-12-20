@@ -1,4 +1,4 @@
-import {decodeStandard,measure,scoreDocument,tokenCount} from '../src/research/offline.mjs';
+import {decodeStandard,measure,scoreDocument,tokenCount,rewritePattern,draftOverlap} from '../src/research/offline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -12,12 +12,85 @@ import {paragraphsOf,reviewUnits,scoringText} from '../src/research/sections.ts'
 import {revisionChecks,skippedAdvice,revisionText,probePassage,probeSummary,promptsIn,sentencesOf,replaceSpan,suggestedParagraph,trialParagraphs} from '../src/research/revisionAdvice.ts';
 import {highlightGroups,highlightClass,scoreReason,highlightTitle,groupComparison,localFlags} from '../src/research/passageHighlights.ts';
 import {checkReport} from './check-report.mjs';
-import {paperCandidates} from '../src/research/paperEvidence.ts';
+import {paperCandidates,checkRewriting} from '../src/research/paperEvidence.ts';
 import {applyPdfTrial} from '../src/research/applyTrial.ts';
-import {impactColor,impactColors,impactRuns,impactGroups,sentenceImpacts} from '../src/research/sentenceImpact.ts';
+import {impactColor,impactColors,impactRuns,impactGroups,impactLabel,impactExplanation,impactScope,sentenceImpacts,withPaperExamples} from '../src/research/sentenceImpact.ts';
 
 const sample='We compared the rainfall at the study site with that of a nearby field. The team also recorded the water levels in the river at the end of each week. '.repeat(4);
 const short='We took samples of the water in a nearby river. '.repeat(4).trim();
+
+// Deliberately patterned synthetic paragraphs exercise offsets and privacy.
+// Each made-up field label occurs once, so order can be tested independently.
+function fixture(){
+  const terms='river grove woodland grass forest ridge hillside beach valley harbor stream village pasture shelter coast trail marsh path journal cabin willow slope garden terrace spring basin quarry pond tunnel'.split(' ');
+  let k=0;
+  const label=()=> 'field'+String.fromCharCode(97+Math.floor(k/26),97+k++%26);
+  return Array.from({length:10},(_,i)=>{
+    let n=i*17;
+    const next=()=>terms[(n+=7+i)%terms.length];
+    return (i%2?'We walked':'There was')+' a short distance from the '+next()+'. '+
+      Array.from({length:6},(_,j)=>[
+        'Sometimes the '+next()+' at '+label()+' was hard to see because the '+next()+' near '+label()+' was flooded after the rain.',
+        'Even when '+label()+' was dry, there was a '+next()+' at '+label()+' that we could see from the '+next()+'.',
+        'We often saw a '+next()+' by '+label()+' and a '+next()+' across from '+label()+' while we were walking back.'
+      ][j%3]).join(' ');
+  });
+}
+
+function foldedFixture(){
+  return fixture().map(t=>t.replaceAll('Sometimes the','There was also a time when the')
+    .replaceAll('was hard to see','was sometimes hard to see')
+    .replaceAll('was dry','was still dry')
+    .replaceAll('We often saw','However, we often saw')).join(' ');
+}
+
+test('a merged PDF can prompt review with accurate sentence and page positions',()=>{
+  const merged=foldedFixture();
+  const scan=text=>checkRewriting([{text,ranges:[],page:3,paragraphPages:[3,4,5]}],
+    [{enhanced:true,words:tokenCount(scoringText(text)),comparison:{match:null}}]);
+  const base=scan(merged);
+  assert.ok(base?.sentences);
+  assert.equal(base.examples.length,3);
+  assert.equal(new Set(base.examples.map(e=>e.sentence)).size,3);
+  for(const symbol of ['\\(\\bar{d}\\)', '$\\bar{d}$', 'd\u0304', 'd\u200b\u0304\u00ad']){
+    const text=merged.replaceAll('after the rain','after the rain near '+symbol)
+      .replace(/^(.{2400,2500}?) /,'$1\n').replace(/^([\s\S]{5000,5050}?) /,'$1\n');
+    const result=scan(text);
+    assert.equal(result.openings,base.openings);
+    for(const e of result.examples){
+      assert.equal(text.slice(e.start,e.end),'There was');
+      assert.equal(e.page,2+text.slice(0,e.start).split('\n').length);
+      assert.equal(sentencesOf(text,true)[e.sentence-1].start,e.start);
+    }
+    assert.doesNotMatch(JSON.stringify(result),/field|there was/i);
+  }
+  assert.equal(scan(merged.replaceAll('There was','The walk was')),undefined);
+  assert.equal(scan(merged.replaceAll(/sometimes|because|however|often|even|still|also/gi,'near')),undefined);
+  assert.equal(scan([merged,merged,merged].join(' ')),undefined);
+});
+
+test('review cues require distinct paragraphs and leave measurements alone',()=>{
+  const lines=fixture(),text=lines.join('\n');
+  const row={enhanced:true,words:tokenCount(text),comparison:{match:null}};
+  const unit={text,ranges:[],paragraphPages:lines.map((_,i)=>10+i)};
+  const pattern=checkRewriting([unit],[row]);
+  assert.equal(pattern.openings,5);
+  assert.deepEqual(pattern.examples.map(e=>[e.paragraph,e.page,text.slice(e.start,e.end)]),
+    [[1,10,'There was'],[5,14,'There was'],[9,18,'There was']]);
+  assert.doesNotMatch(JSON.stringify(pattern),/field|there was/i);
+  for(const variant of [null,{...row,enhanced:false},{...row,extra:{conflict:true}},
+      {...row,comparison:{match:'edited'}},{...row,comparison:{match:'ambiguous'}}])
+    assert.equal(checkRewriting([unit],[variant]),undefined);
+  assert.equal(rewritePattern(Array(10).fill(lines[0])),undefined);
+  assert.equal(rewritePattern(lines.map(t=>t.replace('There was','The walk was'))),undefined);
+  assert.equal(rewritePattern([text.replaceAll('\n',' ')]),undefined);
+  assert.equal(rewritePattern(lines.slice(0,7)),undefined);
+  const baseline=lines.map(t=>t.replaceAll('dry','damp').replaceAll('after','following'));
+  assert.equal(draftOverlap(baseline,lines).examples.length,3);
+  assert.equal(draftOverlap(baseline,[...lines].reverse()),undefined);
+  assert.equal(draftOverlap(baseline.slice(0,2),lines),undefined);
+  assert.equal(draftOverlap([text],[text.replaceAll(/field[a-z]+/g,'token')]),undefined);
+});
 
 test('sentence colors preserve offsets and distinguish direction from passage score',()=>{
   const text='A first example.\nHere is a second. Here is a third.';
@@ -50,6 +123,46 @@ test('sentence comparisons use a fixed eligible context, preserve prose and stop
   await assert.rejects(sentenceImpacts(review,[text,text],model,AbortSignal.abort(),()=>{}),{name:'AbortError'});
 });
 
+test('paper evidence has priority over local colors only at verified offsets',async()=>{
+  const text=sample+'It also rained during the spring season. '+short;
+  const model=decodeStandard(readFileSync('models/english-v2.sdmodel'));
+  const finding={kind:'body',ranges:[],result:{enhanced:true}};
+  const review={pdf:false,findings:[finding]};
+  const run=async()=> (await sentenceImpacts(review,[text],model,new AbortController().signal,()=>{}))[0];
+  const local=await run();
+  const hit=local.at(-1);
+  const e={...hit,unit:0,without:27,reason:'order',quote:text.slice(hit.start,hit.end)};
+  review.paper={score:48,enhancedPaper:{points:48,prior:4,name:'Wording and sentence structure across thirds'}};
+  review.evidence={examples:[e]};
+  const marked=await run();
+  assert.deepEqual(withPaperExamples(review,[text],[local]),[marked]);
+  assert.deepEqual(withPaperExamples(review,[text],[marked]),[marked]);
+  assert.equal(marked.length,local.length);
+  assert.equal(impactRuns(text,marked).map(r=>r.text).join(''),text);
+  assert.match(impactLabel(marked.at(-1)),/Raises paper pattern · With 48.0 · Without 27.0/);
+  assert.match(impactExplanation(marked.at(-1)),/order and spacing/);
+  e.quote='different text';
+  assert.deepEqual(withPaperExamples(review,[text],[local]),[local]);
+  assert.deepEqual(await run(),local);
+  e.quote=text.slice(hit.start,hit.end);
+  review.paper.enhancedPaper.prior=48;
+  assert.deepEqual(await run(),local);
+});
+
+test('technical attribution requires an active, reproducible passage comparison',async()=>{
+  const result={enhanced:true,value:62,words:400,extra:{name:'Technical reasoning',points:62,prior:3}};
+  const finding={kind:'body',ranges:[],result};
+  assert.match(impactScope(finding),/Technical reasoning/);
+  const review={pdf:true,findings:[finding]};
+  const hits=await sentenceImpacts(review,[sample.repeat(4)],undefined,new AbortController().signal,()=>{});
+  assert.deepEqual(hits,[[]]);
+  result.extra.prior=62;
+  assert.match(impactScope(finding),/Standard/);
+  result.extra.prior=3;
+  result.extra.conflict=true;
+  assert.match(impactScope(finding),/Standard/);
+});
+
 test('paper examples use the checked prose and preserve original PDF offsets',()=>{
   const unit=(text,pos)=>({text,pos,title:'Methods',ranges:[],kind:'body',paragraphPages:[1,2]});
   const first=String.raw`We measured \(s_x\) in the first series of field samples.`;
@@ -76,7 +189,10 @@ test('inline math edits preserve the same passage and paper inputs without chang
   const symbols=[
     ['\\(\\bar{x}\\)','\\(s_x\\)'],['\\(\\bar{x}\\','\\(s_x\\)'],
     ['\\\\bar{x}\\','\\(s_x\\)'],['\\bar{x}\\','\\(s_x\\)'],
-    ['\\bar{x}','\\(s_x\\)'],['bar{x}','\\(s_x\\)'],['bar{x}','\\s_x\\)']
+    ['\\bar{x}','\\(s_x\\)'],['bar{x}','\\(s_x\\)'],['bar{x}','\\s_x\\)'],
+    ['$\\bar{x}$','$$s_{x}$$'],['\\[ \\bar{ x } \\]','\\( s _ { x } \\)'],
+    ['x\u0304','sₓ'],['$x$','sˣ'],['\\( x \\)','s_x'],['$$x$$','\\[s_x\\]'],
+    ['x\u200b','s\u00adx'],['\\(\\ba\u2060r{x}\\)','s_\ufeffx']
   ];
   const section=text=>({title:'Methods',kind:'body',text,pos:0,ranges:[]});
   const source=(a,b)=>[section(sample.repeat(3)),section('We recorded '+a+' and '+b+'. '+sample.repeat(3)),
@@ -95,9 +211,25 @@ test('inline math edits preserve the same passage and paper inputs without chang
     }
     assert.deepEqual(score(reviewUnits(source(...symbols.at(-1)),paragraphs,true)),baseline);
   }
-  const prose='For groups (a) and (b), keep file_name, the value (3.2), and the note \\(unfinished.';
+  const prose='For groups (a) and (b), keep file_name, the value (3.2), $5 to $15, $x + y$ and the note \\(unfinished.';
   assert.equal(scoringText(prose),prose);
   assert.equal(scoringText('The \\(\\hat{y}\\) and \\(x_{12}\\) terms.'),'The y and x12 terms.');
+  assert.equal(scoringText('Compare $\\bar{d}_{i}$ with dᵢ and x¹².'),'Compare di with di and x12.');
+  for(const d of ['\\(\\bar{d}\\)','\\(\\bar{d}\\','\\\\bar{d}\\','\\bar{d}', 'd\u0304', '$\\bar{d}$']){
+    assert.equal(scoringText('For '+d+' and \\(s_d\\), the result holds.'),'For d and sd, the result holds.');
+  }
+});
+
+test('invisible breaks cannot push a short passage past the model minimum',()=>{
+  const source=Array.from({length:79},(_,i)=>['research','team','walked','through','the','valley'][i%6]).join(' ');
+  const model=decodeStandard(readFileSync('models/english-v2.sdmodel'));
+  assert.equal(tokenCount(source),79);
+  for(const hint of ['\u00ad','\u200b','\u2060','\ufeff']){
+    const text=source.replace('research','rese'+hint+'arch');
+    assert.equal(scoringText(text),source);
+    assert.equal(measure(scoringText(text),'body',model,undefined,true),null);
+    assert.equal(scoringText('river-bed\nstudy'),'river-bed\nstudy');
+  }
 });
 
 test('revision advice locates wording and distinguishes evidence from editorial checks',()=>{
@@ -455,6 +587,8 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   assert.ok((await panel.getByRole('status').innerText()).includes(share+'%'));
   const [scores]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
   const exportedScores=Papa.parse(readFileSync(await scores.path(),'utf8'),{header:true}).data;
+  assert.equal(exportedScores[0]['Passage score range'],'Uncertain · Raw score 75 to 100');
+  assert.match(complete,/Uncertain .*Raw score 75 to 100/);
   assert.equal(exportedScores[0]['Checked words matching rewritten AI drafts (%)'],share);
   const interpretation='Likely rewritten AI-generated style';
   assert.equal(exportedScores[1]['Passage interpretation at 75 or higher'],interpretation);
@@ -483,8 +617,9 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   assert.equal(await pdfButton('Check paper').count(),0);
   const benchmark=pdfPanel.locator('details').filter({hasText:'High flags with default settings'}).last();
   await benchmark.locator('summary').first().click();
-  await benchmark.getByText('90.04%',{exact:true}).waitFor();
-  await benchmark.getByText('0.394%',{exact:true}).waitFor();
+  const rates=JSON.parse(readFileSync('docs/research/passage-benchmark.json')).groups;
+  for(const [key,row] of Object.entries(rates))
+    await benchmark.getByText((100*row.flagged/row.tested).toFixed(key==='human'?3:2)+'%',{exact:true}).waitFor();
   await benchmark.locator('summary').first().click();
   const upload=buffer=>pdfPanel.getByLabel('PDF to check').setInputFiles({name:'confidential.pdf',mimeType:'application/pdf',buffer});
   await upload(Buffer.from('This is not a PDF'));
@@ -659,6 +794,92 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await button('AI Check').click();
   await button('Check paper').waitFor();
   assert.equal(await button('Remove PDF').count(),0);
+  // A high number can be held for review. Compare identical scans to ensure
+  // that a settings change alone cannot look like an improvement.
+  await editor.evaluate((el,text)=>el.editor.commands.setContent('<h2>Introduction</h2><p>'+text+'</p>'),weak);
+  await button('Check paper').click();
+  const status=panel.getByRole('status');
+  await status.getByText('High AI signal',{exact:true}).waitFor();
+  const highScore=await status.locator('strong').first().innerText();
+  await button('Check paper').click();
+  await status.getByText('High AI signal',{exact:true}).waitFor();
+  await panel.getByLabel('Compare reports').selectOption({index:1});
+  await panel.getByText('Higher signal 1 → 1 · Uncertain 0 → 0').waitFor();
+  await panel.getByLabel('Stricter flags').check();
+  await status.getByText('Uncertain',{exact:true}).waitFor();
+  await panel.getByText('Higher signal 0 → 0 · Uncertain 1 → 1').waitFor();
+  assert.equal(await status.locator('strong').first().innerText(),highScore);
+  assert.doesNotMatch(await status.innerText(),/High AI signal/);
+  await button('Show sentence highlights').click();
+  const [heldPdf]=await Promise.all([page.waitForEvent('download'),button('Export highlighted PDF').click()]);
+  const heldTask=getDocument({data:new Uint8Array(readFileSync(await heldPdf.path())),verbosity:0});
+  const heldPage=await (await heldTask.promise).getPage(1);
+  const heading=(await heldPage.getTextContent()).items.map(x=>x.str).join(' ').replace(/\s+/g,' ');
+  assert.match(heading,/Standard overall .*Uncertain .*Raw score 75 to 100/);
+  await heldTask.destroy();
+  // Complete a fresh check, compare with an unsaved draft, then verify the
+  // on-screen examples and score-only exports without adding the pasted text.
+  const paragraphs=fixture();
+  await editor.evaluate((el,lines)=>el.editor.commands.setContent(lines.map(t=>'<p>'+t+'</p>').join('')),paragraphs);
+  await panel.getByLabel('Enhanced draft check').check();
+  await button('Check paper').click();
+  const reviewCue=panel.getByRole('region',{name:'Rewrite review'});
+  await reviewCue.getByText('Review possible rewriting').waitFor();
+  await status.getByText('Uncertain',{exact:true}).waitFor();
+  assert.match(await status.innerText(),/0 of 1 section flagged/);
+  const numeric=await status.locator('strong').first().innerText();
+  assert.ok(Number(numeric)<40);
+  await reviewCue.getByText('Show opening in paper').nth(1).click();
+  await editor.locator('.research-edit').filter({hasText:'There was'}).waitFor();
+  await reviewCue.getByText('Clear opening highlight').click();
+  await button('Compare with an earlier draft').click();
+  const pasted=panel.getByLabel('Earlier draft',{exact:true});
+  await pasted.fill('Baselineonlymarker '+paragraphs.join('\n').replaceAll('dry','damp'));
+  await button('Compare drafts').click();
+  await panel.getByText(/shared terms appear in the same order/).waitFor();
+  await panel.getByText('Compare wording in context').click();
+  const comparison=panel.getByRole('region',{name:'Draft comparison'});
+  assert.equal(await comparison.locator('mark').count(),6);
+  assert.equal(await status.locator('strong').first().innerText(),numeric);
+  const [reviewDownload]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
+  const reviewCsv=readFileSync(await reviewDownload.path(),'utf8');
+  const publicReport=await checkReport(page,'Standard');
+  assert.match(reviewCsv,/Uncertain · Review possible rewriting/);
+  assert.match(publicReport,/Review possible rewriting/);
+  assert.doesNotMatch(reviewCsv+publicReport,/Baselineonlymarker|fieldaa|There was a short distance/i);
+  const stored=await page.evaluate(()=>new Promise((resolve,reject)=>{
+    const request=indexedDB.open('scholardraft_checks');
+    request.onsuccess=()=>{
+      const db=request.result;
+      const records=db.transaction('reports').objectStore('reports').getAll();
+      records.onsuccess=()=>{db.close();resolve(JSON.stringify(records.result))};
+      records.onerror=()=>reject(records.error);
+    };
+    request.onerror=()=>reject(request.error);
+  }));
+  assert.match(stored,/"openings":5/);
+  assert.doesNotMatch(stored,/Baselineonlymarker/i);
+  await button('Close draft comparison').click();
+  await button('Compare with an earlier draft').click();
+  assert.equal(await pasted.inputValue(),'');
+  // Paragraph boundaries can disappear in a PDF. The sentence review must
+  // still jump to the original opening, even after a compact math variable.
+  await editor.evaluate((el,t)=>el.editor.commands.setContent('<p>'+t+'</p>'),
+    foldedFixture().replaceAll('after the rain','after the rain near $\\bar{d}$'));
+  await button('Check paper').click();
+  await reviewCue.getByText(/sentences use a similar opening/).waitFor();
+  assert.equal(await reviewCue.locator('mark').count(),3);
+  await reviewCue.getByText('Show opening in paper').last().click();
+  await editor.locator('.research-edit').filter({hasText:'There was'}).waitFor();
+  await reviewCue.getByText('Clear opening highlight').click();
+  const [foldedDownload]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
+  assert.match(readFileSync(await foldedDownload.path(),'utf8'),/paragraph 1, sentence \d+/);
+  // Editing clears the report and makes the scan settings available again.
+  await editor.evaluate(el=>el.editor.commands.insertContentAt(1,'Yesterday, '));
+  await panel.getByLabel('Enhanced draft check').uncheck();
+  await button('Check paper').click();
+  await panel.getByText('Paper results').waitFor();
+  assert.equal(await reviewCue.count(),0);
   assert.deepEqual(requests.slice(start).filter(url=>/^https?:/.test(url)),[]);
   assert.deepEqual(errors,[]);
 });

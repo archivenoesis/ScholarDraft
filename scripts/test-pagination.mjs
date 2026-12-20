@@ -76,7 +76,7 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
     // Wait for the editor's debounced resize observer and both animation frames.
     await page.waitForFunction(() => {
       const storage = document.querySelector('.paper-prose').editor.storage.academicPagination;
-      return storage.timerId === null && storage.rafId === null;
+      return storage.timerId === null && storage.rafId === null && storage.wrapStarted == null;
     });
     const layout = await page.evaluate(inspectLayout);
     assert.deepEqual(layout.errors, [], label);
@@ -245,7 +245,9 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
   await checkLayout('Rapid writing above existing references');
   // Text above a full-width table balances into two short columns. Counting it
   // as one column used to move the last six entries onto an unnecessary page.
-  for (const [repeat, pages] of [[25,1],[40,2],[150,3]]) {
+  // The 150-repeat boundary case fits in two pages with some font metrics.
+  // Keep it and exercise a longer manuscript that requires a third page.
+  for (const [repeat, pages] of [[25,1],[40,2],[150,null],[210,3]]) {
     await prose.evaluate((el,n)=>{
       const text=(type,text)=>({type,content:[{type:'text',text}]});
       el.editor.commands.setContent({type:'doc',content:[
@@ -256,7 +258,10 @@ test('IEEE content stays inside the printed area as the editor reflows', async t
       ]});
     },repeat);
     await page.getByLabel('Paper Zoom Percentage').fill(repeat===25?'65':'100');
-    assert.equal(await checkLayout('References below full table '+repeat,1),pages);
+    const actual=await checkLayout('References below full table '+repeat,1);
+    if(pages==null)assert.ok(actual===2||actual===3,'Unexpected page count for the boundary case');
+    else assert.equal(actual,pages,'References below full table '+repeat);
+    assert.equal(await prose.locator(':scope > p').first().textContent(),'We analyzed temperature records taken at the station. '.repeat(repeat));
     assert.equal(await prose.locator('[data-ref-item-idx]').count(),15);
     if(repeat===40){
       const remaining=await prose.evaluate(el=>{

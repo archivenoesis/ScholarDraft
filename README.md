@@ -39,7 +39,7 @@ Open **AI Check** on the desktop Home screen for a PDF or in a project's sidebar
 
 Choose **Check paper** or select body text and choose **Check selection**. Expand **Why this score?** for wording consistency, repeated phrases and other measurements. Jump to a section, highlight results temporarily, or **Export scores (.csv)** without including manuscript text. **Remove Deep** deletes the optional package. Standard is part of the application.
 
-Choose **Show sentence highlights** under a fresh result to read the checked text in context. Gold marks sentences that raised the local signal and mint marks sentences that lowered it. Select a sentence to see the scores with and without it. **Show colors in paper** applies temporary highlights in the editor. **Export highlighted PDF** creates a separate reading copy with the full reviewed text and a color key. [How the sentence colors work](docs/research/overview.md#sentence-highlights).
+Choose **Show sentence highlights** under a fresh result. Gold marks sentences that raised a signal and mint marks sentences that lowered it. Underlined examples affected the paper pattern. Select a sentence to see which check changed and its scores with and without that sentence. **Show colors in paper** applies temporary highlights in the editor. **Export highlighted PDF** creates a separate reading copy with the full reviewed text and a color key. [How the sentence colors work](docs/research/overview.md#sentence-highlights).
 
 Inside a project, **AI Check** reviews the current paper. Open **Check one section**, choose a heading, and click **Check section** to review just that section. You can also highlight text and use **Check selection**.
 
@@ -51,13 +51,15 @@ Choose **Export detailed PDF** after a check to save a searchable report. Report
 
 Experimental comparisons show similarities to generated drafts, AI-polished human writing and rewritten AI text. When both draft checks support a match, their joint score can raise the result. The checks use the same words and can make the same mistake. Turn on **Stricter flags** to mark high results uncertain when support is weak or when only the joint check lifted them to 75. The numbers stay the same. See [detection rates and human false alarms](docs/research/overview.md). These signals cannot recover a passage’s editing history.
 
-Open **Benchmark** at the bottom of AI Check for the [45,943-passage evaluation](docs/research/overview.md). With **Enhanced draft check** on, Standard flagged 59.66% of generated passages and 1.92% of human passages. Heavy rewrites and human introductions remain challenging.
+**Review possible rewriting** shows three examples of recurring sentence or paragraph openings, including in PDFs that lost paragraph breaks. This can make a low result uncertain without adding points. Under **Passage heatmap**, choose **Compare reports** or **Compare with an earlier draft** to see which terms stayed in the same order. Pasted comparisons stay out of history and exports. [How draft review works](docs/research/overview.md#comparing-drafts).
+
+Open **Benchmark** at the bottom of AI Check for the [30,667-passage development evaluation](docs/research/overview.md#desktop-passage-checks). With **Enhanced draft check** on, Standard flagged 90.14% of generated passages and 0.336% of pre-2022 human passages. These results cover abstracts, introductions and conclusions. Most mixed revisions went undetected.
 
 For papers and PDFs with at least three distinct eligible sections, the overall score now combines a **whole-paper check** (75%) with the word-weighted passage average (25%). For 1,000–20,000 checked words an enhanced comparison can raise the combined score. Each section shows its standalone score alongside the overall paper score. When only the paper is flagged, the sidebar and PDF say so. **Review paper match** filters the list to passages that overlap a sustained match or whose removal brings the score below 75, when this information is available. [How paper context works](docs/research/overview.md). Individual passage flags stay separate. Selections, short papers and papers with duplicate sections keep the passage average. See [whole-paper results, false alarms and limitations](docs/research/overview.md).
 
 With **Enhanced draft check** on, a whole-paper comparison looks for wording and sentence patterns that can survive extensive rewriting. It compares three distinct parts of the paper and can raise the overall score without changing individual section scores. Open **Score breakdown** to see the weighted score before the comparison. [See what the rewrite tests covered](docs/research/overview.md#heavily-rewritten-drafts).
 
-When this comparison raises the score, **Why the paper score rose** shows examples from the paper when available. Choose **Read in context** to see the sentence highlighted, **Show in paper** to find it in the editor, or **Test this sentence** to try a change. A sentence that affects the comparison can still be human-written.
+When this comparison raises the score, open **Why the paper score rose** and choose **Show which sentences affected the score**. This optional analysis runs after the results appear. You can cancel it without losing the score. Completed examples stay with the report. Choose **Read in context** to see a highlighted example, **Show in paper** to find it in the editor, or **Test this sentence** to try a change. A sentence that affects the comparison can still be human-written.
 
 A resemblance to a rewrite style alone no longer raises the paper score to 40. AI Check also treats compact inline LaTeX symbols such as `\(s_x\)` and `s_x` alike while scoring. Your manuscript and saved reports stay unchanged. Run **Check paper** again to get a new reading.
 
@@ -66,6 +68,10 @@ This experimental English checker runs locally on demand. Its 0–100 score meas
 ## Charts, tables and fonts
 
 Open **Tables & figures** to browse items in this paper. Removing an item from the text keeps its library copy available for reuse. Delete it from the library to remove the saved copy.
+
+Select a figure and drag a bottom corner to resize it on the page. In **Crop & resize**, drag an edge or corner to trim the picture, or drag inside to move the crop. The width and height stay linked unless you turn off **Lock proportions**.
+
+Import several pictures together to make one figure. Double-click the figure or choose **Edit panels** to change the layout and adjust each picture. **Fit** shows the full picture and **Fill** covers its box. Zoom, drag, rotate or reorder the pictures before saving. Projects keep the originals so you can edit them again, which can increase file size. Exports use the combined image. Older figures saved as a single flattened picture can only be cropped as a whole.
 
 - Choose **Insert Chart** to paste spreadsheet cells or import CSV or TSV. Put headings in the first row, labels in the first column and measurements in the other columns. Scatter plots need numeric X values. Choose a single series when columns use different units.
 - Pick a **Chart style** to change the appearance while keeping the chart type and data. Try **Hatched** with the **Mono** palette for print or **Midnight** for a dark slide. The thumbnails follow the selected type and palette. New charts start with **Minimal** and earlier charts open in **Classic**.

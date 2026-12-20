@@ -133,12 +133,23 @@ export interface AcademicTableData {
   footnote: string;
 }
 
+export type FigureCrop = {left:number;top:number;right:number;bottom:number};
+export type FigureAdjustment = FigureCrop & {width:number;height:number;locked?:boolean};
+export type FigurePanel = {
+  src:string; name:string; width:number; height:number;
+  fit:'contain'|'cover'; zoom:number; x:number; y:number; rotation:number;
+};
+export type FigureGrid = {columns:number; ratio:number; gap:number; labels:boolean; items:FigurePanel[]};
+
 export interface AcademicFigureData {
   id: string;
   src: string;
   caption: string;
   widthMode: FigureWidthMode;
   alt: string;
+  panels?: FigureGrid|null;
+  originalSrc?: string|null;
+  adjustment?: FigureAdjustment|null;
   chart?: ChartSpec;
 }
 

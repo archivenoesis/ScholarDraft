@@ -1,7 +1,7 @@
 import type { Review } from '../components/ResearchResults';
 
 export type HistoryItem = Review & { saved?: boolean; unsavedAt?: number };
-export type HistoryChange = Review | string | {save:string;saved:boolean};
+export type HistoryChange = Review | string | {save:string;saved:boolean} | {attach:string;evidence:NonNullable<Review['evidence']>};
 const hour = 60 * 60 * 1000;
 const expires = (item:HistoryItem) => item.saved ? Infinity : (item.unsavedAt ?? Date.parse(item.checkedAt)) + hour;
 const timers = new Map<string,number>();
@@ -57,7 +57,11 @@ export async function reviewHistory(project: string, change?: HistoryChange) {
       if (!change && reports.length===stored.length) return;
       if (change === 'clear') reports = [];
       else if (typeof change === 'string') reports = reports.filter(r => r.checkedAt !== change);
-      else if (change && 'save' in change) {
+      else if (change && 'attach' in change) {
+        // Do not recreate an expired/deleted report or change its bookmark.
+        const item=reports.find(r=>r.checkedAt===change.attach);
+        if(item)item.evidence=change.evidence;
+      } else if (change && 'save' in change) {
         const item=reports.find(r=>r.checkedAt===change.save);
         if(item && !!item.saved!==change.saved){
           item.saved=change.saved;

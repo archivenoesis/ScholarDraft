@@ -7,6 +7,7 @@ import { RefPaginationPlan } from '../context/PaperContext';
 import {
   PAGE_GAP_PX,
   PaginationMetrics,
+  pendingParagraphWrap,
   schedulePaginationPass,
 } from '../extensions/PaginationExtension';
 import { PaperSize, TemplateId } from '../types/paper';
@@ -21,7 +22,7 @@ interface PaperCanvasProps {
   isViewMode?: boolean;
   onPageCountChange: (pages: number) => void;
   onRefPaginationChange?: (plan: Record<number, RefPaginationPlan>) => void;
-  onDropImageFile: (file: File) => void;
+  onDropImageFile: (files: File[]) => void;
   onClearSelection: () => void;
   onClearBlockSelection?: () => void;
 }
@@ -174,6 +175,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     const contentEl = contentRef.current;
     if (!contentEl || !editor || editor.isDestroyed) return;
 
+    let laidOutHeight=0;
     const metrics: PaginationMetrics = {
       templateId,
       pageWidthPx,
@@ -183,12 +185,20 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       pageGapPx: PAGE_GAP_PX,
       onPageCountChange: handlePaginationPages,
       onRefPaginationChange: handleRefPagination,
+      onLayout:()=>{laidOutHeight=contentEl.offsetHeight;},
     };
 
     schedulePaginationPass(editor, metrics, 0);
 
     const observedSet = new Set<Element>();
-    const ro = new ResizeObserver(() => {
+    let width=0;
+    const ro = new ResizeObserver(entries => {
+      const content=entries.find(entry=>entry.target===contentEl);
+      const heightOnly=entries.length===1&&content?.contentRect.width===width;
+      if(content)width=content.contentRect.width;
+      // A wrapping line already has a scheduled layout. The resulting
+      // height change must not force a second pass while the user types.
+      if(heightOnly&&(pendingParagraphWrap(editor)||Math.round(content.contentRect.height)===laidOutHeight))return;
       schedulePaginationPass(editor, metrics, 16);
     });
 
@@ -225,6 +235,9 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
         if (t instanceof HTMLTextAreaElement && t.closest('.table-field')) return false;
         const added = Array.from(m.addedNodes);
         const removed = Array.from(m.removedNodes);
+        // ProseMirror schedules text edits itself, including a new text node
+        // at the start of a paragraph. Keep observing structural changes.
+        if(t?.closest?.('.paper-prose p')&&[...added,...removed].every(n=>n.nodeType===Node.TEXT_NODE))return false;
         const allSpacers =
           added.every(
             (n) =>
@@ -512,10 +525,10 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
 
   const handleDrop = (e: React.DragEvent) => {
     setIsDraggingFile(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file && file.type.startsWith('image/')) {
+    const files = Array.from(e.dataTransfer.files).filter(file=>file.type.startsWith('image/'));
+    if (files.length) {
       e.preventDefault();
-      onDropImageFile(file);
+      onDropImageFile(files);
     }
   };
 

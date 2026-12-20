@@ -1,15 +1,15 @@
 import {probeSummary,skippedAdvice,revisionText} from './revisionAdvice';
 import {groupComparison,localFlags,scoreReason} from './passageHighlights';
-import {paperMatchNote,scoreBand,scoreGuide,signalNote} from './scoreGuide';
-import {reasonText,thirdName,trialNote} from './paperEvidence';
-import {impactColors,impactColor,impactRuns,type Impact} from './sentenceImpact';
+import {paperMatchNote,scoreGuide,signalNote} from './scoreGuide';
+import {reasonText,thirdName,trialNote,rewriteSummary,rewriteNote} from './paperEvidence';
+import {impactColors,impactColor,impactGuide,impactRuns,impactScope,type Impact} from './sentenceImpact';
 import pdfMake from 'pdfmake/build/pdfmake';
 import fonts from 'pdfmake/build/vfs_fonts';
 import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces';
 import type {Finding, Review} from '../components/ResearchResults';
 import {getDesktopBridge} from '../utils/desktopBridge';
 import {deepVersion, displayScore, patternOf, signalFor, summarize} from './offline.mjs';
-import {styleSummary,styleNote,conflictNote} from './styleSummary';
+import {reviewedBand,styleSummary,styleNote,conflictNote} from './styleSummary';
 import {patterns} from './offline.mjs';
 import {paperShare} from './offline.mjs';
 import {reviewInContext} from './offline.mjs';
@@ -57,7 +57,7 @@ const compact={...tableLayout,paddingLeft:()=>5,paddingRight:()=>5,paddingTop:()
 const headingCells=(labels:string[]):TableCell[]=>labels.map(text=>({text,bold:true,color:ink,fillColor:light}));
 const stripe=(i:number)=>i%2?'#F3F7F8':'#FBFCFC';
 
-function scoreIndex(review:Review):Content {
+function scoreIndex(review:Review,held:boolean):Content {
   const hybrid=review.mode==='hybrid';
   const source=review.findings.some(f=>f.page||f.paragraph);
   const checked=review.findings.reduce((s,f)=>s+(f.result?.words??0),0);
@@ -74,7 +74,7 @@ function scoreIndex(review:Review):Content {
       {text:numberOf(i)+'   '+titleCase(f.kind),linkToDestination:anchor(i),bold:true,color:accent,fillColor},
       ...values.map(text=>({text,fillColor})),
       {text:r?displayScore(r.value):'—',bold:true,fillColor},
-      ...(review.paper?[{text:r?displayScore(review.paper.score):'—',color:bands[signalFor(review.paper.score)].color,fillColor}]:[]),
+      ...(review.paper?[{text:r?displayScore(review.paper.score):'—',color:bands[held?'uncertain':signalFor(review.paper.score)].color,fillColor}]:[]),
       {text:band.label,bold:true,color:band.color,fillColor:band.tint},
       {pageReference:anchor(i),alignment:'center',color:accent,fillColor},
     ]);
@@ -115,14 +115,15 @@ function distribution(review:Review):Content {
 }
 
 type Summary=ReturnType<typeof summarize>;
-function priorities(review:Review,s:Summary,strict:boolean):Content {
+function priorities(review:Review,s:Summary,strict:boolean,held:boolean):Content {
   const scored=review.findings.flatMap((f,i)=>f.result?[{i,r:f.result}]:[]);
   // Prefer a flagged passage over a numerically higher result held for review.
   const priority={higher:2,uncertain:1,lower:0};
   scored.sort((a,b)=>priority[b.r.signal]-priority[a.r.signal]||b.r.value-a.r.value);
   const {i,r}=scored[0];
   const target='passage '+numberOf(i);
-  const action=review.paper&&s.score>=75&&!s.flagged?'Paper-level flag only. No passage was flagged individually. The overall result cannot identify which text was AI-written.'
+  const paperOnly=review.paper&&s.score>=75&&!s.flagged&&!held;
+  const action=paperOnly?'Paper-level flag only. No passage was flagged individually. The overall result cannot identify which text was AI-written.'
     :r.signal==='higher'?'Start with '+target+' ('+score(r.value)+'). Compare the claims with the cited sources and your draft notes.'
     :r.signal==='uncertain'?'No passages were flagged. Review '+target+' first to see why the result is uncertain.'
     :'Every checked passage is in the lower band. A low reading can still miss generated text.';
@@ -164,6 +165,7 @@ function priorities(review:Review,s:Summary,strict:boolean):Content {
 function overview(review:Review,strict:boolean):Content[] {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
+  const overall=reviewedBand(summary?.score??0,rows,review.paper,!!review.rewrite);
   const scope=review.sectionOnly?(review.pdf?'PDF section':'Editor section'):review.pdf?'Imported PDF':review.selected?'Editor selection':'Editor paper';
   const content:Content[]=[
     {text:'AI Check report',fontSize:26,bold:true,color:charcoal,id:'overview'},
@@ -179,9 +181,12 @@ function overview(review:Review,strict:boolean):Content[] {
       ]}]]},layout:tableLayout,
     },note(count(summary.words)+' of '+count(review.words)+' words checked in '+count(rows.length)+' of '+count(review.findings.length)+' passages. '+
         'The passage average weights each passage by its checked word count.'),
-      field('Score range',scoreBand(summary.score).label),
+      field('Score range',overall.label),
+      ...(review.rewrite?[field('Review possible rewriting',rewriteSummary(review.rewrite)+' '+rewriteNote),
+        note('Opening examples · '+review.rewrite.examples.map(e=>'Passage '+numberOf(e.unit)+', paragraph '+e.paragraph+
+          (e.sentence?', sentence '+e.sentence:'')+(e.page?', p. '+e.page:'')).join('   /   '))]:[]),
       ...(style.label?[field('Overall interpretation (75+)',style.label)]:[]),
-      priorities(review,summary,strict),distribution(review),
+      priorities(review,summary,strict,overall.held),distribution(review),
       field('Share of checked words','AI-generated style '+percent(summary.directShare)+
         '   /   Paraphrased AI style '+percent(summary.rewrittenShare)+
         (summary.combinedShare?'   /   Generated or rewritten '+percent(summary.combinedShare):'')+
@@ -193,7 +198,7 @@ function overview(review:Review,strict:boolean):Content[] {
     'Coverage applies to extracted prose only. Scans and complex layouts can leave gaps.'));
   if(review.excluded&&exclusionSummary(review.excluded))content.push(note('Estimated words filtered out — '+exclusionSummary(review.excluded)+'.'));
   content.push({text:'This score measures similarity to generated writing. It cannot establish authorship, identify a model or prove misconduct.',bold:true,color:accent,fontSize:9.5,margin:[0,9,0,0]});
-  if(review.findings.length)content.push(scoreIndex(review));
+  if(review.findings.length)content.push(scoreIndex(review,overall.held));
   return content;
 }
 
@@ -296,9 +301,8 @@ function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Re
     if(r.extra)stack.push(field('Enhanced draft check',r.extra.name+'. Signal before this comparison '+displayScore(r.extra.prior)+'/100. Edited human writing can also match.'+
       (r.extra.priorConflict?' Other comparisons disagreed. Stricter review marks this passage uncertain.':'')));
     const raw=signalFor(r.value);
-    if(raw!==r.signal)stack.push(field('Score band changed',raw==='lower'?
+    if(raw!==r.signal)stack.push(field('Score band changed',r.extra?.conflict?conflictNote:raw==='lower'?
       'Lower to uncertain. The writing comparison and low score disagree.':
-      r.extra?.conflict?conflictNote:
       r.extra&&r.extra.prior<75?'Higher to uncertain. Elevated only by the enhanced check.':
       r.beforeAgreement!=null&&r.beforeAgreement<75?'Higher to uncertain. Below 75 without the joint draft check.':
       'Higher to uncertain. Stricter flags found weak support for the high score.'));
@@ -316,7 +320,7 @@ function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Re
         displayScore(r.beforeAgreement!)+'. The two draft checks set a minimum for each mode. They share wording features and can make the same mistake.'));
     }
     const match=patternOf(r);
-    stack.push(field('Score range',scoreBand(r.value).label));
+    stack.push(field('Score range',reviewedBand(r.value,[r]).label));
     const interpretation=styleSummary(r.value,[r]).label;
     if(interpretation)stack.push(field('Passage interpretation (75+)',interpretation));
     const {family}=r.comparison;
@@ -393,12 +397,13 @@ export function impactDefinition(review:Review,texts:string[],hits:Impact[][]):T
     fontSize:9,color:slate,alignment:'right'};
   const paragraphs:Content[]=[];
   for(const [i,f] of review.findings.entries()){
-    paragraphs.push({text:[clean(f.title,135),f.paragraph?'   /   ¶ '+f.paragraph:'',f.page?'   /   p. '+f.page:'',f.result?'':'   /   Skipped'].join(''),
+    paragraphs.push({text:[clean(f.title,135),f.paragraph?'   /   ¶ '+f.paragraph:'',f.page?'   /   p. '+f.page:'','   /   '+impactScope(f)].join(''),
       fontSize:11,bold:true,color:ink,margin:[0,13,0,5]});
     const spans=impactRuns(texts[i],hits[i]);
     const runs=spans.map(({text,hit})=>({
       text:text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g,'').replace(/\n/g,'\n\n').replace(/\S{60}/gu,'$&\u200b'),
       background:hit?impactColor(hit):undefined,
+      decoration:hit?.source==='paper'?'underline' as const:undefined,
     }));
     paragraphs.push({text:runs,margin:[0,0,0,4]});
   }
@@ -411,8 +416,9 @@ export function impactDefinition(review:Review,texts:string[],hits:Impact[][]):T
     footer:(page,total)=>({columns:[{text:'Page '+page+' of '+total,color:slate,fontSize:9,margin:[0,5,0,0]},legend],margin:[40,15,40,0]}),
     content:[
       {text:'Sentence highlights',fontSize:23,bold:true,color:ink},
-      {text:titleCase(review.mode)+' overall   '+score(summary.score)+'    ·    '+scoreBand(summary.score).label,fontSize:12,bold:true,color:accent,margin:[0,4,0,6]},
-      note('The local Standard comparison tests a passage with and without each sentence. Gold raises the signal. Green lowers it. Darker colors indicate larger changes. Plain text has little change or too little evidence. The colors cannot establish authorship.'),
+      {text:titleCase(review.mode)+' overall   '+score(summary.score)+'    ·    '+reviewedBand(summary.score,rows,review.paper,!!review.rewrite).label,fontSize:12,bold:true,color:accent,margin:[0,4,0,6]},
+      ...(review.rewrite?[note(rewriteSummary(review.rewrite)+' '+rewriteNote)]:[]),
+      note(impactGuide+' Each comparison omits one sentence. The colors cannot establish authorship.'),
       ...paragraphs,
     ],
   };

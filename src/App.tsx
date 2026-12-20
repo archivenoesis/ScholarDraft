@@ -8,7 +8,7 @@ import {Readiness} from './components/Readiness';
 import { DesktopUpdates, type UpdateControls } from './components/DesktopUpdates';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { CrossReference, targets } from './extensions/CrossReference';
-import { PaperAssets, isInlineEdit } from './extensions/PaperAssets';
+import { PaperAssets, afterSelectedObject, isInlineEdit } from './extensions/PaperAssets';
 import ResearchPanel, { desktopChecks } from './components/CheckEntry';
 import { resumeCheckExpiry, reviewHistory } from './research/history';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -321,6 +321,7 @@ export default function App() {
     chartMode?: boolean;
     tablePos?: number;
     initial?: Omit<AcademicFigureData, 'id'>;
+    files?: File[];
   }>({ open: false });
 
   const [tableModal, setTableModal] = useState<{
@@ -751,6 +752,9 @@ export default function App() {
         chartMode: Boolean(attrs.chart),
         initial: {
           chart: attrs.chart as AcademicFigureData['chart'],
+          panels: attrs.panels as AcademicFigureData['panels'],
+          originalSrc: attrs.originalSrc as string|null,
+          adjustment: attrs.adjustment as AcademicFigureData['adjustment'],
           src: String(attrs.src || ''),
           caption: String(attrs.caption || ''),
           widthMode: (attrs.widthMode || '100%') as FigureWidthMode,
@@ -854,23 +858,7 @@ export default function App() {
   };
 
   // Drag-and-drop image directly onto paper canvas
-  const handleDropImageFile = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setFigureModal({
-          open: true,
-          initial: {
-            src: reader.result,
-            caption: '',
-            widthMode: '100%',
-            alt: file.name.replace(/\.[^.]+$/, ''),
-          },
-        });
-      }
-    };
-    reader.readAsDataURL(file);
-  };
+  const handleDropImageFile = (files:File[]) => setFigureModal({open:true,files});
 
   const handleChartTable = useCallback((tablePos: number) => {
     setFigureModal({ open: true, chartMode: true, tablePos });
@@ -880,7 +868,7 @@ export default function App() {
   // Inserting at that selection would replace it, or another selected object.
   const insertPaperBlock = (block: { type: string; attrs: Record<string, unknown> }, afterTable?: number) => {
     if (!editor) return;
-    const { doc, selection } = editor.state;
+    const { doc } = editor.state;
     const chain = editor.chain().focus();
     if (afterTable !== undefined) {
       const table = doc.nodeAt(afterTable);
@@ -889,16 +877,12 @@ export default function App() {
         return;
       }
     }
-    if (selection instanceof NodeSelection && selection.node.isBlock) {
-      const next = doc.nodeAt(selection.to);
-      const skipAbstract = selection.node.type.name === 'paperHeader' && next?.type.name === 'abstractBlock';
-      chain.insertContentAt(selection.to + (skipAbstract ? next.nodeSize : 0), block).run();
-    } else {
-      chain.insertContent(block).run();
-    }
+    const after=afterSelectedObject(editor.state);
+    if(after!=null)chain.insertContentAt(after,block).run();
+    else chain.insertContent(block).run();
   };
 
-  function previewNumber(kind: 'academicTable' | 'academicFigure', editPos?: number) {
+  function previewNumber(kind: 'academicTable' | 'academicFigure' | 'academicEquation', editPos?: number) {
     if (!editor) return 1;
     const { doc, selection } = editor.state;
     const pos = editPos ?? (selection instanceof NodeSelection ? selection.to : selection.from);
@@ -911,8 +895,8 @@ export default function App() {
       const figure = editor.state.doc.nodeAt(figureModal.editPos);
       if (figure?.type.name !== 'academicFigure') return;
       const tr = editor.state.tr.setNodeMarkup(figureModal.editPos, undefined, {
-        ...data,
         ...(figure.attrs.src===data.src ? {adjustment:figure.attrs.adjustment,originalSrc:figure.attrs.originalSrc} : {}),
+        ...data,
         id: figure.attrs.id || `fig-${Date.now()}`,
       });
       editor.view.dispatch(tr);
@@ -972,23 +956,15 @@ export default function App() {
       });
       editor.view.dispatch(tr);
     } else if (isInline) {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
-          type: 'inlineEquation',
-          attrs: { latex },
-        })
-        .run();
+      const after=afterSelectedObject(editor.state);
+      const node={type:'inlineEquation',attrs:{latex}};
+      const chain=editor.chain().focus();
+      if(after==null)chain.insertContent(node).run();
+      else if(editor.state.doc.resolve(after).parent.inlineContent)chain.insertContentAt(after,node).run();
+      else if(editor.state.doc.nodeAt(after)?.type.name==='paragraph')chain.insertContentAt(after+1,node).run();
+      else chain.insertContentAt(after,{type:'paragraph',content:[node]}).run();
     } else {
-      editor
-        .chain()
-        .focus()
-        .insertContent({
-          type: 'academicEquation',
-          attrs: { latex },
-        })
-        .run();
+      insertPaperBlock({type:'academicEquation',attrs:{latex}});
     }
   };
 
@@ -2300,6 +2276,7 @@ export default function App() {
             isOpen={figureModal.open && !figureModal.chartMode}
             nextFigureNumber={figureModal.open ? previewNumber('academicFigure', figureModal.editPos) : 1}
             initialData={figureModal.initial}
+            files={figureModal.files}
             isEditing={typeof figureModal.editPos === 'number'}
             onClose={() => setFigureModal({ open: false })}
             onConfirm={handleConfirmFigure}
@@ -2317,7 +2294,7 @@ export default function App() {
 
           <EquationModal
             isOpen={equationModal.open} inlineOnly={!!equationModal.cell}
-            nextEquationNumber={analysis.equationCount + 1}
+            nextEquationNumber={equationModal.open?previewNumber('academicEquation',equationModal.editPos):1}
             initialLatex={equationModal.initialLatex}
             initialIsInline={equationModal.initialIsInline}
             isEditing={typeof equationModal.editPos === 'number'}

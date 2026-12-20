@@ -685,6 +685,11 @@ test('table cells retain partial marks and math through saving and export', asyn
   await header.locator('sub').waitFor();
   await key('Home');
   await key('Shift+ArrowRight');
+  // Wait for the nested editor to see the native selection before marking it.
+  await page.waitForFunction(()=>{
+    const state=document.activeElement?.editor?.state;
+    return state&&state.doc.textBetween(state.selection.from,state.selection.to)==='H';
+  });
   await key('Control+.');
   await header.locator('sup').waitFor();
   const drag=await cell.evaluate(el=>{

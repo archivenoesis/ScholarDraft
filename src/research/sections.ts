@@ -70,19 +70,54 @@ export function paragraphsOf(sections: Section[], groupShort=false): Section[] {
   });
 }
 
-// Keep literal TeX in excerpts, trial edits and editor ranges. For scoring,
-// read compact accents and scripts like the corresponding inline equations.
-// Delimiters may be half removed during editing. Never scan across prose to
-// find a closing delimiter or strip ordinary parenthetical text.
-const accent=/(?:bar|hat|tilde|vec|dot|ddot|overline)\{([a-zA-Z])\}/;
-const scripted=/([a-zA-Z](?:[_^](?:[a-zA-Z0-9]|\{[a-zA-Z0-9]+\}))+)/;
+// Read only compact variables. In particular, don't skip all prose between
+// two dollar signs or search across a newline for a missing delimiter.
+const accent=/(?:bar|hat|tilde|vec|dot|ddot|overline)[ \t]*\{[ \t]*([a-zA-Z])[ \t]*\}/;
+const script=/(?:[ \t]*[_^][ \t]*(?:[a-zA-Z0-9]|\{[ \t]*[a-zA-Z0-9]{1,12}[ \t]*\})|[₀-₉ₐ-ₜᵢ-ᵥⱼ⁰¹²³⁴-⁹ⁱⁿᵃᵇᶜᵈᵉᵏᵐᵒᵖʳˢᵗᵘᵛʷˣʸᶻ])/;
+const wrapped=/(?:\\\([ \t]*[a-zA-Z][ \t]*\\\)|\\\[[ \t]*[a-zA-Z][ \t]*\\\]|\$\$[ \t]*[a-zA-Z][ \t]*\$\$|\$[ \t]*[a-zA-Z][ \t]*\$)/;
 const inlineSymbol=new RegExp(
-  /(?<![\w\\])(?:\\\()?\\{0,2}/.source+
-  '(?:'+accent.source+'|'+scripted.source+')'+
-  /(?:\\\)?)?(?![\w\\])/.source,'g');
+  /(?<![\w\\$])/.source+'(?:'+wrapped.source+'|'+
+  /(?:(?:\\[\[(]|\${1,2})[ \t]*)?\\{0,2}/.source+
+  '(?:'+accent.source+'|([a-zA-Z])[\u0302-\u0304\u0307\u0308\u20d7]|([a-zA-Z])(?='+script.source+'))'+
+  '('+script.source+'*)'+
+  /(?:(?:[ \t]*)(?:\\[)\]]|\${1,2})|\\)?/.source+')'+/(?![\w\\$])/.source,'g');
+type OffsetChange={end:number;delta:number};
+// Pasted PDFs can contain discretionary hyphens and line-break hints in a
+// word. Leaving them in splits a token and can change passage eligibility.
+// Keep visible hyphens and all actual paragraph boundaries.
+function cleanBreaks(text:string,changes?:OffsetChange[]){
+  if(!/[\u00ad\u200b\u2060\ufeff]/.test(text))return text;
+  let delta=0;
+  return text.replace(/[\u00ad\u200b\u2060\ufeff]+/g,(raw,start:number)=>{
+    changes?.push({end:start-delta,delta:delta+raw.length});
+    delta+=raw.length;
+    return '';
+  });
+}
+function normalizeSymbols(text:string,changes?:OffsetChange[]){
+  if(!/[\\${_^\u0080-\uffff]/.test(text))return text;
+  let delta=0;
+  return text.replace(inlineSymbol,(raw,accented,combined,base,scripts:string,start:number)=>{
+    const value=scripts===undefined?raw.match(/[a-zA-Z]/)![0]:(accented||combined||base)+scripts.normalize('NFKC').replace(/[ \t{}_^]/g,'');
+    delta+=raw.length-value.length;
+    changes?.push({end:start+raw.length-delta,delta});
+    return value;
+  });
+}
 export function scoringText(text:string){
-  if(!/[{_^]/.test(text))return text;
-  return text.replace(inlineSymbol,(_,letter:string,script:string)=>letter||mathText({latex:script}));
+  return normalizeSymbols(cleanBreaks(text));
+}
+
+// The scanner works on normalized text. Translate only verified matches
+// back into the untouched editor or PDF copy for highlighting.
+export function scoringSource(original:string){
+  const breaks:OffsetChange[]=[],symbols:OffsetChange[]=[];
+  const text=normalizeSymbols(cleanBreaks(original,breaks),symbols);
+  function offset(changes:OffsetChange[],pos:number){
+    for(let i=changes.length-1;i>=0;i--)if(changes[i].end<=pos)return pos+changes[i].delta;
+    return pos;
+  }
+  return {text,offset:(pos:number)=>offset(breaks,offset(symbols,pos))};
 }
 
 // Keep offsets in the originals. Use the same input for each model and

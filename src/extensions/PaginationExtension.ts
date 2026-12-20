@@ -21,6 +21,7 @@ export interface PaginationMetrics {
   noteHeights?:number[];
   onPageCountChange?: (pages: number) => void;
   onRefPaginationChange?: (plan: Record<number, RefPaginationPlan>) => void;
+  onLayout?: () => void;
 }
 
 interface PaginationPluginState {
@@ -48,6 +49,7 @@ interface PaginationStorage {
   balanced?: Map<HTMLElement, SpanStart>;
   editedBlock?: HTMLElement;
   settleId?: number;
+  wrapStarted?: number;
   metrics: PaginationMetrics | null;
   lastPageCount: number;
   lastRefPlanSig: string;
@@ -101,6 +103,8 @@ function singleEditedBlock(view: EditorView, before: PaperNode) {
   if (!previous.content.size || !at.parent.sameMarkup(previous)) return;
   const end = before.content.findDiffEnd(doc.content);
   if (!end || end.b > at.end() || end.a > at.start() + previous.content.size) return;
+  // Pasting a passage or replacing a selection can move several pages.
+  if(end.a-start>8||end.b-start>8)return;
   const element = view.nodeDOM(at.before());
   return element instanceof HTMLElement ? element : undefined;
 }
@@ -108,6 +112,10 @@ function singleEditedBlock(view: EditorView, before: PaperNode) {
 function getStorage(editor: Editor) {
   return (editor.storage as unknown as Record<string, PaginationStorage | undefined>)
     .academicPagination;
+}
+
+export function pendingParagraphWrap(editor:Editor){
+  return getStorage(editor)?.wrapStarted!=null;
 }
 
 // The outer React renderer can have only zero-height fragments around a
@@ -496,6 +504,7 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
   // Reuse verified offsets so resize observers don't toggle the same breaks
   // back and forth. Check them against live boxes even if the lengths match.
   window.clearTimeout(storage.settleId);
+  storage.wrapStarted=undefined;
   let result = applyPagination(editor, metrics, storage, scale, storage.balanced);
   const { spans } = result;
   storage.balanced = undefined;
@@ -561,6 +570,7 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
   if (followCaret && view.hasFocus() && view.state.selection.eq(selection) && !visible()) {
     view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false));
   }
+  metrics.onLayout?.();
 }
 
 function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: PaginationStorage,
@@ -682,16 +692,25 @@ export function schedulePaginationPass(
       const block = storage.editedBlock;
       storage.editedBlock = undefined;
       if (storage.metrics && !editor.isDestroyed) {
-        if (block?.isConnected && sameFragments(block)) {
-          // A mapped break still fits. Refresh justification once typing pauses,
-          // without remeasuring the entire manuscript for each character.
-          if (block.tagName === 'P' && block.querySelector('[data-pagination-spacer]')) {
+        if (block?.isConnected) {
+          const fits=sameFragments(block);
+          const paragraph=block.tagName==='P';
+          // Reflowing a long paper can take several frames. During a burst
+          // keep the mapped page breaks and let the browser paint the new
+          // text first. Recheck on pause or after 4 s of continuous input.
+          const wrap=paragraph&&!fits&&editor.state.doc.childCount>=60&&editor.view.hasFocus();
+          const justify=paragraph&&fits&&block.querySelector('[data-pagination-spacer]');
+          if(paragraph&&(wrap||storage.wrapStarted!=null||justify)){
+            const now=performance.now();
+            if(wrap)storage.wrapStarted??=now;
+            const wait=storage.wrapStarted==null?250:Math.min(220,Math.max(0,storage.wrapStarted+4000-now));
             window.clearTimeout(storage.settleId);
-            storage.settleId = window.setTimeout(() => {
-              if (storage.metrics) schedulePaginationPass(editor, storage.metrics);
-            }, 250);
+            storage.settleId=window.setTimeout(()=>{
+              if(storage.metrics)schedulePaginationPass(editor,storage.metrics);
+            },wait);
+            return;
           }
-          return;
+          if(fits)return;
         }
         runPaginationPass(editor, storage.metrics);
       }

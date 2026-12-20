@@ -1,280 +1,177 @@
-import { assetLabel } from '../../utils/crossReferences';
-import React, { useEffect, useRef, useState } from 'react';
-import { Upload, X, Info, Image as ImageIcon } from 'lucide-react';
-import { FigureWidthMode, TemplateId } from '../../types/paper';
-import { getShortcutLabel } from '../../utils/shortcuts';
+import React,{useEffect,useRef,useState} from 'react';
+import {Crop,ImagePlus,Upload,X} from 'lucide-react';
+import {assetLabel} from '../../utils/crossReferences';
+import type {AcademicFigureData,FigureGrid,FigureWidthMode,TemplateId} from '../../types/paper';
+import {defaultColumns,defaultFraming,defaultWidth,hasCrop,isFigureGrid,loadFigure,panelLetter,readPanel,renderCrop,renderPanels} from '../../utils/figures';
+import {FigureAdjustments} from '../FigureAdjustments';
+import {FigurePanels} from '../FigurePanels';
 
+type Figure=Omit<AcademicFigureData,'id'>;
 interface FigureModalProps {
-  isOpen: boolean;
-  templateId: TemplateId;
-  nextFigureNumber: number;
-  initialData?: {
-    src: string;
-    caption: string;
-    widthMode: FigureWidthMode;
-    alt: string;
-  };
-  isEditing?: boolean;
-  onClose: () => void;
-  onConfirm: (data: {
-    src: string;
-    caption: string;
-    widthMode: FigureWidthMode;
-    alt: string;
-  }) => void;
+  isOpen:boolean;templateId:TemplateId;nextFigureNumber:number;
+  initialData?:Figure;files?:File[];isEditing?:boolean;
+  onClose:()=>void;onConfirm:(data:Figure)=>void;
+}
+type Intent='new'|'add'|'replace';
+const formats=['image/png','image/jpeg','image/svg+xml','image/webp'];
+const inputClass='w-full rounded-md border border-slate-300 p-2 text-xs outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100';
+const panelAlt=(grid:FigureGrid)=>grid.items.map((p,i)=>panelLetter(i)+' '+p.name).join(', ');
+
+export function FigureModal(props:FigureModalProps){
+  return props.isOpen?<FigureEditor {...props}/>:null;
 }
 
-export const FigureModal: React.FC<FigureModalProps> = ({
-  isOpen,
-  templateId,
-  nextFigureNumber,
-  initialData,
-  isEditing = false,
-  onClose,
-  onConfirm,
-}) => {
-  const [src, setSrc] = useState(initialData?.src || '');
-  const [caption, setCaption] = useState(initialData?.caption || '');
-  const [widthMode, setWidthMode] = useState<FigureWidthMode>(
-    initialData?.widthMode || '100%'
-  );
-  const [alt, setAlt] = useState(initialData?.alt || 'Research figure');
-  const [isDragging, setIsDragging] = useState(false);
-  const [error, setError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (isOpen) {
-      setSrc(initialData?.src || '');
-      setCaption(initialData?.caption || '');
-      setWidthMode(initialData?.widthMode || '100%');
-      setAlt(initialData?.alt || 'Research figure');
-      setError('');
-    }
-  }, [isOpen, initialData]);
-
-  if (!isOpen) return null;
-
-
-  async function importPanels(files:FileList|null){
-    if(!files?.length)return;
-    if(files.length===1)return handleFile(files[0]);
-    if(files.length>12)return setError('Select up to 12 panels.');
-    const urls=Array.from(files,file=>URL.createObjectURL(file));
-    try{
-      const images=await Promise.all(urls.map(async url=>{
-        const img=new Image();img.src=url;await img.decode();return img;
-      }));
-      const canvas=document.createElement('canvas');
-      const cols=images.length===3||images.length>4?3:2;
-      canvas.width=2400;
-      const w=canvas.width/cols,h=Math.round(w*.75);
-      canvas.height=Math.ceil(images.length/cols)*(h+80);
-      const ctx=canvas.getContext('2d')!;
-      ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
-      ctx.fillStyle='#111';ctx.font='56px "Times New Roman"';ctx.textAlign='center';
-      images.forEach((img,i)=>{
-        const x=(i%cols+.5)*w,y=Math.floor(i/cols)*(h+80);
-        const ratio=Math.min((w-32)/img.naturalWidth,h/img.naturalHeight);
-        const width=ratio*img.naturalWidth,height=ratio*img.naturalHeight;
-        ctx.drawImage(img,x-width/2,y+(h-height)/2,width,height);
-        ctx.fillText('('+String.fromCharCode(97+i)+')',x,y+h+55);
-      });
-      setSrc(canvas.toDataURL());setError('');
-      setAlt(Array.from(files,(file,i)=>'('+String.fromCharCode(97+i)+') '+file.name).join(', '));
-    }catch{setError('Could not read the selected panels. Check the images and try again.')}
-    finally{urls.forEach(url=>URL.revokeObjectURL(url))}
+function FigureEditor({initialData,files,isEditing,onClose,onConfirm,nextFigureNumber,templateId}:FigureModalProps){
+  const modal=useRef<HTMLDialogElement>(null);
+  const input=useRef<HTMLInputElement>(null);
+  const intent=useRef<Intent>('new');
+  const task=useRef(0);
+  const [image,setImage]=useState({src:initialData?.src??'',originalSrc:initialData?.originalSrc??null,adjustment:initialData?.adjustment??null});
+  const [grid,setGrid]=useState<FigureGrid|null>(()=>isFigureGrid(initialData?.panels)?initialData.panels:null);
+  const [selected,select]=useState(0);
+  const [caption,setCaption]=useState(initialData?.caption??'');
+  const [alt,setAlt]=useState(initialData?.alt??'');
+  const autoAlt=useRef(!initialData?.alt||initialData.alt==='Research figure'||!!grid&&initialData.alt===panelAlt(grid));
+  const [mode,setMode]=useState<FigureWidthMode>(initialData?.widthMode??'100%');
+  const [dragging,setDragging]=useState(false);
+  const [adjusting,setAdjusting]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const original=image.originalSrc||image.src;
+  useEffect(()=>{
+    const dialog=modal.current!;
+    dialog.showModal();
+    if(files?.length)void importFiles(files,'new');
+    return ()=>{task.current++;dialog.close()};
+  },[]);
+  function choose(action:Intent){
+    intent.current=action;
+    input.current!.multiple=action!=='replace';
+    input.current!.click();
   }
-  const handleFile = (file: File) => {
-    const valid = ['image/png', 'image/jpeg', 'image/svg+xml', 'image/webp'];
-    if (!valid.includes(file.type)) {
-      setError('Unsupported file format. Please upload PNG, JPG, SVG, or WebP.');
-      return;
-    }
-    setError('');
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setSrc(reader.result);
-        if (!alt || alt === 'Research figure') {
-          setAlt(file.name.replace(/\.[^.]+$/, ''));
+  function changeGrid(next:FigureGrid){
+    if(autoAlt.current)setAlt(panelAlt(next));
+    setGrid(next);
+  }
+  async function importFiles(batch:File[],action:Intent){
+    if(!batch.length||busy)return;
+    const existing=action==='add'?(grid?.items.length??(original?1:0)):0;
+    if(batch.length+existing>12)return setError('Choose up to 12 pictures in total.');
+    if(batch.some(file=>!formats.includes(file.type)))return setError('Choose PNG, JPG, SVG or WebP files.');
+    const id=++task.current;
+    setBusy(true);setError('');
+    try{
+      const items=await Promise.all(batch.map(readPanel));
+      if(task.current!==id)return;
+      if(action==='replace'&&grid){
+        changeGrid({...grid,items:grid.items.map((p,i)=>i===selected?items[0]:p)});
+      }else if(action==='new'&&items.length===1){
+        setGrid(null);select(0);
+        setImage({src:items[0].src,originalSrc:null,adjustment:null});
+        if(autoAlt.current)setAlt(items[0].name.replace(/\.[^.]+$/,''));
+      }else{
+        if(existing&&grid){
+          changeGrid({...grid,items:[...grid.items,...items]});
+          select(existing);
+        }else{
+          if(existing){
+            const img=await loadFigure(original);
+            if(task.current!==id)return;
+            items.unshift({src:original,name:alt||'Picture 1',width:img.naturalWidth,height:img.naturalHeight,...defaultFraming});
+          }
+          setImage({src:'',originalSrc:null,adjustment:null});
+          changeGrid({columns:defaultColumns(items.length),ratio:4/3,gap:3,labels:true,items});
+          select(0);
         }
       }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
+    }catch{if(id===task.current)setError('Could not open these pictures. Check the files and try again.')}
+    finally{if(id===task.current)setBusy(false)}
+  }
+  async function save(e:React.FormEvent){
     e.preventDefault();
-    if (!src) {
-      setError('Please upload an image file before inserting the figure.');
-      return;
+    if(busy)return;
+    if(!image.src&&!grid)return setError('Choose an image before inserting the figure.');
+    const id=++task.current;
+    setBusy(true);setError('');
+    try{
+      let result=image;
+      if(grid&&grid!==initialData?.panels){
+        const src=await renderPanels(grid);
+        result=image.adjustment?renderCrop(await loadFigure(src),src,image.adjustment):{src,originalSrc:null,adjustment:null};
+      }
+      if(task.current!==id)return;
+      onConfirm({...result,panels:grid,caption:caption.trim(),alt:alt.trim()||'Academic figure',widthMode:mode});
+      onClose();
+    }catch{
+      if(task.current===id){setBusy(false);setError('Could not prepare this figure. Try smaller pictures.')}
     }
-    onConfirm({
-      src,
-      caption: caption.trim(),
-      widthMode,
-      alt: alt.trim() || 'Academic figure',
-    });
-    onClose();
-  };
-
-  return (
-    <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[1px] p-4">
-      <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-lg overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
-          <h2 className="font-display text-sm font-semibold text-slate-900">
-            {isEditing ? 'Edit Academic Figure' : 'Import Academic Figure'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            data-tooltip="Close"
-            data-shortcut={getShortcutLabel('escape')}
-            aria-label="Close"
-            className="text-slate-400 hover:text-slate-700 p-1 rounded"
-          >
-            <X className="w-4 h-4" />
-          </button>
+  }
+  function chooseWidth(next:FigureWidthMode){
+    setMode(next);
+    if(image.adjustment)setImage({...image,adjustment:{...image.adjustment,width:defaultWidth(next)}});
+  }
+  return <dialog ref={modal} aria-label={isEditing?'Edit Academic Figure':'Import Academic Figure'} onCancel={onClose}
+    className={'no-print m-auto max-h-[94dvh] rounded-2xl bg-white text-slate-900 font-sans shadow-xl backdrop:bg-slate-950/45 '+(grid?'w-[min(970px,96vw)]':'w-[min(550px,96vw)]')}>
+    <form onSubmit={save} className="flex max-h-[94dvh] flex-col">
+      <header className="flex items-center justify-between px-5 py-3 border-b border-slate-200 gap-3">
+        <h2 className="font-display font-semibold text-sm">{isEditing?'Edit Academic Figure':'Import Academic Figure'}</h2>
+        <button type="button" onClick={onClose} aria-label="Close" className="p-1"><X size={18}/></button>
+      </header>
+      <div className="overflow-y-auto px-5 py-4 space-y-4">
+        <input ref={input} type="file" multiple aria-label="Figure files" accept={formats.join(',')} className="hidden" onChange={e=>{
+          void importFiles(Array.from(e.target.files??[]),intent.current);e.target.value='';
+        }}/>
+        <div className="flex flex-wrap items-center gap-2 justify-between text-xs">
+          <p className="text-slate-600">{grid?grid.items.length+' of 12 pictures':image.src?'Figure preview':'Choose one image or up to 12 pictures to arrange together.'}</p>
+          {(grid||image.src)&&<div className="flex gap-3 text-blue-900 font-semibold">
+            {!grid&&<button type="button" disabled={busy} className="inline-flex gap-1 items-center" onClick={()=>setAdjusting(true)}><Crop size={15}/>Crop &amp; resize</button>}
+            {(grid||/^data:image\//.test(original))&&<button type="button" disabled={busy||grid?.items.length===12}
+              className="inline-flex gap-1 items-center disabled:opacity-40" onClick={()=>choose('add')}><ImagePlus size={15}/>Add pictures</button>}
+          </div>}
         </div>
-
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <p className="text-xs text-slate-600">Select multiple images together to combine labeled panels (a), (b), … under one caption. Panels are saved as one image.</p>
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(e) => {
-              e.preventDefault();
-              setIsDragging(false);
-              void importPanels(e.dataTransfer.files);
-            }}
-            onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-md p-4 text-center cursor-pointer transition-colors ${
-              isDragging
-                ? 'border-blue-900 bg-blue-50/70'
-                : 'border-slate-300 hover:border-blue-900/60 bg-slate-50/60'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              type="file" multiple
-              accept="image/png,image/jpeg,image/svg+xml,image/webp"
-              onChange={(e) => {
-                void importPanels(e.target.files);
-                e.target.value = '';
-              }}
-              className="hidden"
-            />
-            {src ? (
-              <div className="space-y-2">
-                <img
-                  src={src}
-                  alt={alt}
-                  referrerPolicy="no-referrer"
-                  className="max-h-40 mx-auto object-contain border border-slate-200 bg-white p-1"
-                />
-                <div className="text-xs text-blue-900 font-medium">
-                  Click or drop another image to replace
-                </div>
+        {grid?<fieldset disabled={busy} className="min-w-0">
+          <FigurePanels grid={grid} selected={selected} select={select} change={changeGrid} replace={()=>choose('replace')}/>
+          {image.adjustment&&hasCrop(image.adjustment)&&<p className="mt-2 text-xs text-amber-800">The whole-figure crop will also apply to this layout. Use Crop &amp; resize on the paper to change it.</p>}
+        </fieldset>:<button type="button" disabled={busy}
+          onDragOver={e=>{e.preventDefault();setDragging(true)}} onDragLeave={()=>setDragging(false)}
+          onDrop={e=>{e.preventDefault();setDragging(false);void importFiles(Array.from(e.dataTransfer.files),'new')}}
+          onClick={()=>choose('new')} className={'w-full rounded-xl border-2 border-dashed p-4 text-center text-xs '+(dragging?'border-blue-900 bg-blue-50':'border-slate-300 hover:border-blue-800 bg-slate-50')}>
+          {image.src?<img src={image.src} alt={alt} className="max-h-48 mx-auto mb-2 object-contain" draggable={false}/>:<Upload className="size-7 mx-auto mb-2 text-slate-500"/>}
+          <span className="text-blue-900 font-medium">{image.src?'Click or drop another image to replace':'Click to upload or drag & drop a chart / diagram'}</span>
+          {!image.src&&<span className="block text-[11px] text-slate-500 mt-1">PNG, JPG, SVG or WebP</span>}
+        </button>}
+        <div className={grid?'grid sm:grid-cols-2 gap-4 border-t border-slate-200 pt-4':'space-y-3'}>
+          <div className="space-y-3">
+            <div>
+              <p className="text-xs font-medium mb-1.5">Column Layout Width</p>
+              <div className="flex gap-1.5">
+                {(['50%','100%','full'] as const).map((value,i)=><button key={value} type="button" aria-pressed={mode===value}
+                  onClick={()=>chooseWidth(value)} className="px-1 py-2 text-xs rounded-md flex-1 border border-slate-300 aria-pressed:bg-blue-950 aria-pressed:text-white">
+                  {['50% Column','100% Column','Full Page Span'][i]}
+                </button>)}
               </div>
-            ) : (
-              <div className="py-4 space-y-1.5">
-                <Upload className="w-7 h-7 mx-auto text-slate-400" />
-                <div className="text-xs font-medium text-slate-700">
-                  Click to upload or drag & drop a chart / diagram
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  Supports PNG, JPG, SVG, or WebP (stored locally)
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Width Selector */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Column Layout Width
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              {(
-                [
-                  { id: '50%', label: '50% Column' },
-                  { id: '100%', label: '100% Column' },
-                  { id: 'full', label: 'Full Page Span' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setWidthMode(opt.id)}
-                  className={`py-2 px-3 rounded border text-xs font-medium transition-colors ${
-                    widthMode === opt.id
-                      ? 'bg-blue-900 text-white border-blue-900'
-                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
             </div>
-          </div>
-
-          {/* Caption Builder */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Figure Caption (placed below image in 8pt Times New Roman)
+            <label className="block text-xs font-medium">Alt text
+              <input value={alt} onChange={e=>{autoAlt.current=false;setAlt(e.target.value)}} className={inputClass+' mt-1 font-normal'}/>
             </label>
-            <div className="border border-slate-200 rounded-md overflow-hidden focus-within:ring-2 focus-within:ring-blue-900/20 focus-within:border-blue-900">
-              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-xs text-slate-700 font-serif">
-                <span className="font-bold">{assetLabel('academicFigure', nextFigureNumber, templateId)}.</span>{' '}
-                <span className="text-slate-500">
-                  {caption || 'Caption text preview...'}
-                </span>
-              </div>
-              <textarea
-                rows={2}
-                value={caption}
-                onChange={(e) => setCaption(e.target.value)}
-                placeholder="Describe the axes, units, or key architectural insight..."
-                className="w-full px-3 py-2 text-xs outline-none resize-none"
-              />
-            </div>
           </div>
-
-          {/* Built-in Reminder */}
-          <div className="flex items-start gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded text-xs text-slate-600">
-            <Info className="w-4 h-4 text-blue-900 shrink-0 mt-0.5" />
-            <span>
-              Tip: Ensure chart axes use full words with units in parentheses,
-              e.g., <span className="font-medium text-slate-800">Time (s)</span>.
-            </span>
+          <div>
+            <label className="text-xs font-medium block">Figure Caption
+              <textarea rows={2} value={caption} onChange={e=>setCaption(e.target.value)} placeholder="Describe the axes, units, or key architectural insight..."
+                className={inputClass+' mt-1 resize-y font-normal'}/>
+            </label>
+            <p className="rounded-md px-3 py-2 text-xs font-serif bg-slate-50 break-words"><b>{assetLabel('academicFigure',nextFigureNumber,templateId)}.</b> {caption||'Caption text preview…'}</p>
           </div>
-
-          {error && (
-            <div className="text-xs text-red-600 font-medium">{error}</div>
-          )}
-
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded border border-slate-200"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-900 hover:bg-blue-800 rounded"
-            >
-              <ImageIcon className="w-3.5 h-3.5" />
-              {isEditing ? 'Update Figure' : 'Insert Figure'}
-            </button>
-          </div>
-        </form>
+        </div>
       </div>
-    </div>
-  );
-};
+      {error&&<p role="alert" className="text-xs text-red-700 px-5 pb-2">{error}</p>}
+      <footer className="flex items-center justify-end gap-3 border-t border-slate-200 px-5 py-3 text-xs">
+        {busy&&<span className="mr-auto" role="status">Preparing images…</span>}
+        <button type="button" onClick={onClose} className="px-3 py-2 rounded-md border border-slate-300">Cancel</button>
+        <button type="submit" disabled={busy} className="px-4 py-2 rounded-md font-semibold bg-blue-900 text-white disabled:opacity-50">{isEditing?'Update Figure':'Insert Figure'}</button>
+      </footer>
+    </form>
+    {adjusting&&<FigureAdjustments available={templateId==='ieee'&&mode!=='full'?310:620} mode={mode} original={original}
+      settings={image.adjustment} close={()=>setAdjusting(false)} apply={changes=>{setImage(changes);setAdjusting(false)}}/>}
+  </dialog>;
+}

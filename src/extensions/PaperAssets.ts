@@ -1,11 +1,19 @@
 import { Extension, type JSONContent } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { ReplaceStep } from '@tiptap/pm/transform';
-import { Plugin, type Transaction } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, type EditorState, type Transaction } from '@tiptap/pm/state';
 
 export const newAssetId = () => crypto.randomUUID?.() ?? 'asset-'+Date.now()+'-'+Math.random().toString(36).slice(2);
 
 const assetTypes = new Set(['academicTable','academicFigure','academicEquation','academicAlgorithm']);
+
+// Insert commands must not replace a selected object. Keep the title and
+// abstract together when the editor starts with the title block selected.
+export function afterSelectedObject({doc,selection}:EditorState){
+  if(!(selection instanceof NodeSelection))return;
+  const next=doc.nodeAt(selection.to);
+  return selection.to+(selection.node.type.name==='paperHeader'&&next?.type.name==='abstractBlock'?next.nodeSize:0);
+}
 
 export function paperAssets(doc: Node, includeAll = false) {
   const items: {node:Node; pos:number}[] = [];

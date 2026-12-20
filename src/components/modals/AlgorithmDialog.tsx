@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client';
 import type {Editor} from '@tiptap/core';
 import type {Node} from '@tiptap/pm/model';
 import {algorithmLines,type AlgorithmData} from '../../extensions/Algorithm';
-import {newAssetId} from '../../extensions/PaperAssets';
+import {afterSelectedObject,newAssetId} from '../../extensions/PaperAssets';
 import {AlgorithmPreview} from '../AlgorithmPreview';
 import {ListTree,X} from 'lucide-react';
 
@@ -19,10 +19,11 @@ export function open(editor:Editor,target?:Node){
   const root=createRoot(dialog);
   dialog.onclose=()=>{root.unmount();dialog.remove();if(!editor.isDestroyed)editor.commands.focus()};
   const {doc,selection}=editor.state;
+  const after=afterSelectedObject(editor.state);
   let number=1,pos:number|undefined;
   doc.descendants((n,p)=>{
     if(n===target)pos=p;
-    if(n.type.name==='academicAlgorithm'&&(target?pos==null:p<selection.from))number++;
+    if(n.type.name==='academicAlgorithm'&&(target?pos==null:p<(after??selection.from)))number++;
     return !n.isTextblock;
   });
   function Form(){
@@ -37,8 +38,11 @@ export function open(editor:Editor,target?:Node){
       if(target&&pos!=null){
         const tr=closeHistory(editor.state.tr);
         editor.view.dispatch(remove?tr.delete(pos,pos+target.nodeSize):tr.setNodeMarkup(pos,undefined,attrs));
-      }else if(!editor.chain().command(({tr})=>{closeHistory(tr);return true}).insertContent({type:'academicAlgorithm',attrs}).run()){
-        fail('Choose a paragraph in the paper first.');return;
+      }else{
+        const chain=editor.chain().command(({tr})=>{closeHistory(tr);return true});
+        const node={type:'academicAlgorithm',attrs};
+        const inserted=after==null?chain.insertContent(node).run():chain.insertContentAt(after,node).run();
+        if(!inserted){fail('Choose a paragraph in the paper first.');return;}
       }
       dialog.close();
     }

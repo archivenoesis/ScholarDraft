@@ -16,8 +16,8 @@ import {passageDecision,reviewBand} from '../research/offline.mjs';
 import {paperShare,scoreDocument} from '../research/offline.mjs';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
 import benchmark from '../../docs/research/passage-benchmark.json';
-import {scoreBands,signalNote,paperMatchNote} from '../research/scoreGuide';
-import {explainThirds} from '../research/paperEvidence';
+import {scoreBands,signalNote} from '../research/scoreGuide';
+import {checkRewriting,type PaperEvidence} from '../research/paperEvidence';
 import {applyEditorTrial,applyPdfTrial,staleEdit,type TrialEdit} from '../research/applyTrial';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
@@ -95,7 +95,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
   const reportCard=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     if(home&&(review||past))reportCard.current?.scrollIntoView({block:'nearest'});
-  },[home,review,past]);
+  },[home,review?.report.checkedAt,past?.checkedAt]);
   const [stale, setStale] = useState(false);
   const [hasSelection, setHasSelection] = useState(editor?bodySelected(editor):false);
   const pdfFile = useRef<HTMLInputElement>(null);
@@ -316,13 +316,9 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         setBusy('Comparing sections with the full paper…');
         await explainPaper(paper,inputs,findings,byParagraph,signal);
       }
-      let evidence:Review['evidence'];
-      if(paper?.enhancedPaper&&paperMatchNote(paper)){
-        setBusy('Checking which sentences affect the paper match…');
-        evidence=await explainThirds(sections,findings.map(f=>!!f.result),!!pdf,paper.enhancedPaper.points,signal,doc);
-      }
       if(id===scan.current&&!signal.aborted){
-        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,evidence,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
+        const rewrite=enhanced?checkRewriting(sections,findings.map(f=>f.result),doc):undefined;
+        const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,rewrite,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:'v2'};
         setReview({report,texts:sections.map(s=>s.text)});
         setPast(undefined);
@@ -351,15 +347,20 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
     clearResults();
     setApplied(true);
   };
+  const attachEvidence=(checkedAt:string,evidence:PaperEvidence)=>{
+    setReview(current=>current?.report.checkedAt===checkedAt
+      ?{...current,report:{...current.report,evidence}}:current);
+    refresh({attach:checkedAt,evidence});
+  };
   const results=<>
       {past&&<div className="space-y-2">
         <button className="font-semibold text-blue-900" onClick={()=>setPast(undefined)}>← Close report</button>
         <p>Checked {new Date(past.checkedAt).toLocaleString()}. This report may differ from the current text.</p>
-        <ResearchResults key={past.checkedAt} review={past} history={history} editor={editor} archived/>
+        <ResearchResults key={past.checkedAt} review={past} history={history} editor={editor} archived onEvidence={attachEvidence}/>
       </div>}
 
       {review&&!past&&<ResearchResults key={review.report.checkedAt} review={review.report} history={history} editor={editor}
-        texts={review.texts} model={model} applyTrial={applyTrial}/>}
+        texts={review.texts} model={model} applyTrial={applyTrial} onEvidence={attachEvidence}/>}
   </>;
   const ready=(mode==='deep'||!!model)&&(mode==='standard'||installed);
   return (
@@ -548,6 +549,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <p>Each score needs {MIN_WORDS} English words. In PDFs, check the extracted text for missing words and misplaced headings or tables.</p>
         <p>Highlights score smaller groups separately. A section can score high even if its groups score low.</p>
         <p>Stricter flags mark weak or conflicting evidence as uncertain. Scores stay the same.</p>
+        <p>With Enhanced on, repeated patterns across sentences or paragraphs can prompt a rewrite review. Compare drafts to see which words kept their order. Neither check adds points.</p>
         <p>Use “Test a paragraph” to check a draft in context. Short paragraphs share the surrounding passage score. Clarity edits are optional and may raise or lower the score.</p>
         <details>
           <summary className="cursor-pointer font-semibold">How scores are calculated</summary>

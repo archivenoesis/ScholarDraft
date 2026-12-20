@@ -176,9 +176,10 @@ test('AI Check is optional and local on all five templates', async t => {
   await panel.getByText(/No eligible sections/).waitFor();
   await panel.getByText('1 of 80 words needed').waitFor();
   await panel.getByText(/Benchmark .*30,667 passages/).click();
-  await panel.getByRole('row').filter({hasText:'Generated'}).getByText('90.04%').waitFor();
-  await panel.getByRole('row').filter({hasText:'Human'}).getByText('0.394%').waitFor();
-  await panel.getByText(/missed 1,250 generated passages/).waitFor();
+  const {generated,human}=JSON.parse(readFileSync('docs/research/passage-benchmark.json')).groups;
+  await panel.getByRole('row').filter({hasText:'Generated'}).getByText((100*generated.flagged/generated.tested).toFixed(2)+'%').waitFor();
+  await panel.getByRole('row').filter({hasText:'Human'}).getByText((100*human.flagged/human.tested).toFixed(3)+'%').waitFor();
+  await panel.getByText('missed '+(generated.tested-generated.flagged).toLocaleString('en-US')+' generated passages').waitFor();
   await panel.getByText(/most AI revisions/).waitFor();
   await open('blank');
   await panel.getByText('English v2 · On device').waitFor();

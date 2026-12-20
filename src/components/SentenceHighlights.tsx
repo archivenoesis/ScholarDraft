@@ -5,7 +5,7 @@ import type {Review} from './ResearchResults';
 import {CopyTrial} from './RevisionGuide';
 import type {ApplyTrial} from '../research/applyTrial';
 import type {Model} from '../research/offline.mjs';
-import {impactColor,impactColors,impactLabel,impactRuns,sentenceImpacts,type Impact} from '../research/sentenceImpact';
+import {impactColor,impactColors,impactExplanation,impactGuide,impactLabel,impactRuns,impactScope,sentenceImpacts,withPaperExamples,type Impact} from '../research/sentenceImpact';
 import {saveHighlightedReport} from '../research/reportPdf';
 
 type Props={
@@ -16,10 +16,13 @@ type Props={
 
 export function SentenceHighlights({review,texts,model,editor,applyAt,marking,showMarks}:Props){
   const [open,setOpen]=useState(false);
-  const [active,setActive]=useState<{index:number;hit:Impact}>();
+  const [selection,setSelection]=useState<{index:number;sentence:number}>();
   const [testing,setTesting]=useState(false);
   const [progress,setProgress]=useState(0);
-  const [rows,setRows]=useState<Impact[][]>();
+  const [comparisons,setRows]=useState<Impact[][]>();
+  const rows=React.useMemo(()=>comparisons&&withPaperExamples(review,texts,comparisons),[comparisons,review.evidence,texts]);
+  const hit=selection&&rows?.[selection.index].find(h=>h.sentence===selection.sentence);
+  const active=selection&&hit?{index:selection.index,hit}:undefined;
   const [error,setError]=useState('');
   const [saving,setSaving]=useState(false);
   const job=useRef<AbortController|null>(null);
@@ -67,7 +70,7 @@ export function SentenceHighlights({review,texts,model,editor,applyAt,marking,sh
         <div className="flex items-center justify-center gap-2 text-[11px] font-medium">
           <span>Lowers signal</span><span className="flex gap-1" aria-hidden="true">{impactColors.map(c=><span key={c} className="h-3 w-3 rounded-full" style={{background:c}}/>)}</span><span>Raises signal</span>
         </div>
-        <p className="text-[11px] leading-relaxed">Select a colored sentence to compare a short passage with and without it. Standard runs this local test in every mode. Darker shades show larger changes. Plain text changed little or lacked enough context.</p>
+        <p className="text-[11px] leading-relaxed">Select a sentence to see what changed. {impactGuide}</p>
         {progress>0&&<div role="status">Comparing sentences · passage {progress} of {texts.length}
           <progress className="block w-full mt-1 accent-teal-700" max={texts.length} value={progress}/>
         </div>}
@@ -80,12 +83,12 @@ export function SentenceHighlights({review,texts,model,editor,applyAt,marking,sh
       {rows&&<>
         <article aria-label="Highlighted manuscript" tabIndex={0} className="max-h-[26rem] overflow-y-auto overscroll-contain px-4 pb-5 pt-1 text-[13px] leading-[1.75] text-slate-950 break-words">
           {review.findings.map((f,index)=><div key={index}>
-            <h5 className="mt-4 mb-2 text-[12px] font-semibold text-slate-700">{f.title}{f.page?' · p. '+f.page:''}{f.paragraph?' · ¶ '+f.paragraph:''}{f.result?'':' · Skipped'}</h5>
+            <h5 className="mt-4 mb-2 text-[12px] font-semibold text-slate-700">{f.title}{f.page?' · p. '+f.page:''}{f.paragraph?' · ¶ '+f.paragraph:''} · {impactScope(f)}</h5>
             <p className="whitespace-pre-wrap">{impactRuns(texts[index],rows[index]).map(({text,hit},i)=>{
               if(!hit)return <React.Fragment key={i}>{text}</React.Fragment>;
-              const select=()=>{setActive({index,hit});setTesting(false);};
+              const select=()=>{setSelection({index,sentence:hit.sentence});setTesting(false);};
               return <span key={i} role="button" tabIndex={0} title={impactLabel(hit)} aria-pressed={active?.hit===hit}
-                className="cursor-pointer box-decoration-clone py-[2px] hover:underline focus-visible:outline-2 aria-pressed:underline underline-offset-2"
+                className={'cursor-pointer box-decoration-clone py-[2px] hover:outline-1 focus-visible:outline-2 aria-pressed:outline-2 underline-offset-2'+(hit.source==='paper'?' underline':'')}
                 style={{backgroundColor:impactColor(hit)}} onClick={select}
                 onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();select();}}}>{text}</span>;
             })}</p>
@@ -93,7 +96,7 @@ export function SentenceHighlights({review,texts,model,editor,applyAt,marking,sh
         </article>
         {active&&current?.result&&<div className="border-t border-slate-200 bg-slate-50 p-3 space-y-2 text-[11px] leading-relaxed">
           <p className="font-semibold">{active.hit.page?'p. '+active.hit.page+' · ':''}{impactLabel(active.hit)}</p>
-          <p>Omitting a sentence also changes length and context. The color cannot tell who wrote it.</p>
+          <p>{impactExplanation(active.hit)} The color cannot tell who wrote it.</p>
           {testing?<CopyTrial key={active.index+'-'+active.hit.sentence} text={texts[active.index]} model={model} result={current.result}
             kind={current.kind} initial={active.hit.sentence} originalFirst edits={current.revisions??[]} pdf={review.pdf}
             firstParagraph={current.paragraph??1} apply={applyAt(active.index)} close={()=>setTesting(false)}/>

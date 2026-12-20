@@ -10,19 +10,49 @@ Public web builds need no engine access. The desktop release is prepared with a 
 
 ## Interpreting results
 
+### Desktop passage checks
+
+A score below 20 is consistent with human writing. From 20 to under 40, AI assistance is unclear. From 40 to under 75, the signal is mixed. At 75 or above, the checker looks for support before flagging the passage. When the checks disagree, the results and exports keep the number and show the uncertain decision. **Compare reports** uses the same flag setting on both sides. Switching to **Stricter flags** leaves the numeric scores unchanged.
+
+The [30,667-passage development benchmark](passage-benchmark.json) uses the default desktop decisions after Enhanced Standard scoring and review. The desktop checker flagged 11,310 of 12,547 generated passages (90.14%), 1,118 of 7,705 mixed revisions (14.51%) and 35 of 10,415 pre-2022 human passages (0.336%). Uncertain results count as unflagged, including 112 of the 147 human scores at or above 75. Each group lists raw score counts in ascending range order.
+
+The new Enhanced Standard comparison checks for similar phrase patterns before and after removing abstract headings. It also looks for contradictory evidence in introductions and conclusions. Compared with the previous local build, it flagged six fewer human passages, 13 more generated passages and 11 fewer mixed revisions. The benchmark helped guide development and covers these three passage types only. Most revised passages still go undetected. Mixed revisions include edited human writing. The [older comparison](current-benchmark.json) used a broader human sample and a different engine.
+
+On separate research sets, both builds flagged 5 of 1,216 pre-2022 human sections, 120 of 226 Agents4Science abstracts and 150 of 427 FARS sections labelled as AI. Several sections can come from the same paper. Keep these results separate from the main benchmark.
+
+The overall paper result can be high even when every passage scores lower. With Enhanced draft check enabled, recurring sentence patterns in separate parts of a paper can set a minimum score of 75. The report also shows the weighted score before that step. A 75/100 signal does not mean that 75% of the paper was written by AI.
+
+### Comparing drafts
+
+**Review possible rewriting** is an experimental prompt in Enhanced checks of 1,000–20,000 words. It looks for a repeated opening structure across at least eight substantial paragraphs with unusually similar lengths and frequent linking or emphasis words. A second check works when paragraph breaks are missing or uneven. It looks for similar sentence openings, varied linking phrases and frequent clauses in all three parts of the text. It skips short or highly repetitive samples.
+
+The panel shows three examples. Choose **Show opening in paper** to locate an example in the editor. For a PDF, use the page and passage locations. Sentence numbers refer to the checked passage. If the raw score is below 40, the overall decision becomes **Uncertain**. The numeric score and passage flags stay the same. A consistent writing assignment or template can also produce these patterns.
+
+To compare two versions, use **Compare reports** under **Passage heatmap**. Both reports use the same flag setting. Older editor reports contain only excerpts. For a full comparison, check the current draft and choose **Compare with an earlier draft** to paste the original. Click **Compare drafts**, then open **Compare wording in context**. Closing the comparison clears the pasted version. It is excluded from check history and exports.
+
+The wording comparison needs 500–20,000 English words on each side. It looks for words of at least five letters that occur exactly once in each text. It counts the longest sequence of these shared words in the same order and requires support in all three parts. The counts describe shared wording. They cannot establish the direction of editing, authorship or AI use. Both versions can come from the same human writer.
+
+On the 35 provider-labelled rewrites described [below](#evaluation-of-rewritten-drafts), 28 prompted review when checked alone, up from 23. All 35 retained low numeric scores. On another 73 long rewrites from the same provider, prompts rose from 48 to 57. With paragraph breaks removed, 26 of 35 and 43 of 73 prompted review. No prompt appeared on 64 dated human papers, their 128 lightly edited copies or 806 eligible articles in a separate research check. These groups may overlap. The research controls differ in genre from the essays.
+
+With both drafts available, the comparison found ordered wording in 34 of the 35 inferred pairs and none of 1,190 mismatched combinations. The pairing process itself used word overlap, so this result may overstate performance on other drafts. Five separate pairs informed the review rule. These tests cannot measure how reliably the checker detects rewrites by people.
+
 ### Sentence highlights
 
-Use **Show sentence highlights** under the overall result of a fresh check. Select a colored sentence to compare the same passage with and without that sentence. Choose **Test highlighted sentence** to try your own wording.
+Use **Show sentence highlights** under the overall result of a fresh check. Select a colored sentence to see which comparison changed when the checker omitted it. Choose **Test highlighted sentence** to try your own wording.
 
 | Color | What happened when the sentence was included |
 | --- | --- |
-| Gold | The local Standard score rose. |
-| Mint | The local Standard score fell. |
-| Plain | The change was below 0.1 points or there was too little eligible context for a comparison. |
+| Gold | The selected comparison rose. |
+| Mint | The selected comparison fell. |
+| Plain | The change was below 0.1 points or the sentence was untested. |
 
-The three shades in each direction begin at 0.1, 2 and 10 points. Standard runs the comparison locally in every mode. It groups complete sentences within each checked passage, aiming for about 180 words. Both the original and shortened groups must be eligible. Sentences shorter than three words stay plain. A sentence can raise the score of a low-scoring passage or lower the score of a high-scoring one.
+The three shades in each direction begin at 0.1, 2 and 10 points. Each colored sentence shows one comparison, in this order of priority.
 
-Removing text also changes length and context. The colors describe sensitivity to that change. They cannot establish authorship. These local comparisons leave the overall result unchanged. The paper examples below use a broader comparison and may highlight different sentences.
+1. **Underlined paper examples** show the effect on a pattern across thirds that raised the overall score. Each example keeps the remaining sentences in their original thirds.
+2. **Technical reasoning** applies when that check raised a body passage’s score. The checker measures this signal across the full passage with and without the sentence. Both versions need at least 250 eligible words. For very long passages, the checker samples sentences at regular intervals.
+3. **Standard** compares local groups of about 180 words in every mode. Both versions must contain enough eligible prose.
+
+The numbers describe the selected comparison. Omitting a sentence also changes context and length. These tests cannot establish authorship and leave the overall result unchanged.
 
 **Export highlighted PDF** includes the reviewed text, headings and color key. It reflows extracted text and may omit or alter formulas, citations and layout from an imported PDF. The regular report and CSV keep their existing text controls. Temporary editor colors disappear when the view closes or the document changes.
 
@@ -34,13 +64,19 @@ Open **Score breakdown** to compare the weighted score with the result after thi
 
 For edited technical writing, an existing match may strengthen when both the full text and part of the paper support the same technical wording comparison. A weak or contradictory third limits the adjustment. This additional comparison is capped at 70, below the high threshold of 75. It leaves earlier high results, individual passage scores and the option to turn Enhanced off unchanged.
 
+At the passage level, **Technical reasoning** now gives partial credit as the signal approaches its high threshold. A small edit near the threshold can still change the band. The overall score may stay the same when a stronger whole-paper pattern sets the minimum.
+
 ### Locating sentence examples
 
-When this pattern raises the overall score, **Why the paper score rose** shows the initial weighted score and the updated score. The checker samples up to 12 sentences per third. For each trial it omits one sentence, keeps the other sentences in their original thirds and recalculates the strength of this pattern. The scan can take longer on large papers. The checker shows up to one example per third, choosing the largest decrease of at least 0.1 points among the sampled sentences. A third can have no example.
+When this pattern raises the overall score, **Why the paper score rose** shows the initial weighted score and the updated score. Choose **Show which sentences affected the score** to run the additional comparison. You can cancel it without losing the report. Results are saved with the same check. Run the comparison before exporting if you want the report to include the example locations. Saved PDF checks can use their extracted passages. A saved editor check with only excerpts needs a fresh scan if the comparison was skipped.
+
+The checker samples up to 12 sentences per third. For each trial it omits one sentence, keeps the other sentences in their original thirds and recalculates the strength of this pattern. It shows up to one example per third, choosing the largest decrease of at least 0.1 points among the sampled sentences. A third can have no example.
 
 Each example gives the section, paragraph, sentence number within the checked passage and an extracted page location when available. The reason describes which part of the comparison weakened when tested separately. Removing a sentence also changes the length and context. The decreases overlap and cannot be added together. They neither establish authorship nor predict the overall score after a rewrite.
 
-Trial edits rescore the current passage in the original mode. Applying an edit clears the previous results. Run a new check to recalculate the paper score, including its section boundaries and eligibility. Older reports retain their original readings. Example text is excluded from CSV exports and only appears in PDF reports when **Include headings and excerpts in PDF** is selected.
+Trial edits rescore the current passage in the original mode. Applying an edit clears the previous results. Run a new check to recalculate the paper score, including its section boundaries and eligibility. Older reports retain their original readings. Example text is excluded from CSV exports and only appears in detailed PDF reports when **Include headings and excerpts in PDF** is selected.
+
+AI Check reads compact math variables consistently across common TeX and Unicode forms. It also ignores soft hyphens and invisible break hints that can split English words in pasted text. The original text is preserved in the editor and in highlights. Changes to the words, punctuation or section boundaries can still change a score.
 
 ### Evaluation of rewritten drafts
 
@@ -119,12 +155,6 @@ Most of the improvement came from GPT-3 after training on a separate partition o
 The checker flagged 128 of 137 substantially paraphrased Phi-4 passages and 21 of 25 previously examined rewritten AI papers. Eight papers contributed to earlier training. We counted edited writing separately. These development results cannot establish performance on unfamiliar generators, rewriters or subject areas.
 
 ### Earlier evaluations
-
-The score measures signal strength from 0 to 100. Below 20 is consistent with human writing. At 20 to under 40, AI assistance is unclear. At 40 to under 75, mixed signals suggest possible assistance. A score of 75 or higher indicates a strong AI signal. These ranges cannot establish authorship or quantify AI use.
-
-The [30,667-passage development benchmark](passage-benchmark.json) uses the default desktop decisions after Enhanced Standard scoring and review. The desktop checker flagged 11,297 of 12,547 generated passages (90.04%), 1,129 of 7,705 mixed revisions (14.65%) and 41 of 10,415 pre-2022 human passages (0.394%). Uncertain results count as unflagged, including 108 of the 149 human scores at or above 75. Each group lists raw score counts in ascending range order. The results cover passages only. The [older comparison](current-benchmark.json) used a broader human sample and a different engine.
-
-The overall paper result can be high even when every passage scores lower. With Enhanced draft check enabled, recurring sentence patterns in separate parts of a paper can set a minimum score of 75. The report also shows the weighted score before that step. A 75/100 signal does not mean that 75% of the paper was written by AI.
 
 In 1.7.0, the whole-paper comparison also checks whether a longer passage retains the signal and a separate region supports it. High flags on 14 previously examined heavy rewrites went from 9 to 11. On five new condensed rewrites written after the build was fixed, the number rose from 2 to 3. One assistant wrote all five and four cover similar training tasks. The three modes share this rule. These counts cannot predict accuracy on independent sources or rewriters.
 

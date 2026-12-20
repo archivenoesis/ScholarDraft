@@ -1,13 +1,49 @@
 import type {Node} from '@tiptap/pm/model';
-import {tracePaperMatch,tokenCount,type PaperExample} from './offline.mjs';
+import {tracePaperMatch,tokenCount,rewritePattern,type PaperExample,type Measurement,type RewritePattern} from './offline.mjs';
 import {locate,sentencesOf} from './revisionAdvice';
-import {scoringText,type Section} from './sections';
+import {scoringSource,scoringText,type Section} from './sections';
 
 export type Example=Omit<PaperExample,'index'>&{
   unit:number;sentence:number;paragraph:number;page?:number;quote:string;
   start:number;end:number;ranges?:Section['ranges'];
 };
 export type PaperEvidence={tested:number;examples:Example[]};
+type Opening=RewritePattern['examples'][number]&{ranges?:Section['ranges'];page?:number;sentence?:number};
+export type RewriteEvidence=Omit<RewritePattern,'examples'>&{examples:Opening[]};
+
+// Use the original text for navigation. Store offsets only, including for
+// editor paragraphs that lie beyond the excerpt retained in history.
+export function checkRewriting(units:Section[],rows:(Measurement|null)[],doc?:Node):RewriteEvidence|undefined{
+  if(rows.length!==units.length||rows.some(r=>r&&(!r.enhanced||r.extra?.conflict||
+      r.comparison.match==='edited'||r.comparison.match==='ambiguous')))return;
+  const words=rows.reduce((sum,r)=>sum+(r?.words??0),0);
+  if(words<1000||words>20000)return;
+  const inputs=units.map((unit,i)=>scoringSource(rows[i]?unit.text:''));
+  const result=rewritePattern(inputs.map(input=>input.text));
+  if(!result)return;
+  const examples:Opening[]=[];
+  const starts=new Map<number,number[]>();
+  for(const e of result.examples){
+    const s=units[e.unit],input=inputs[e.unit];
+    const start=input.offset(e.start),end=input.offset(e.end);
+    if(scoringText(s.text.slice(start,end))!==input.text.slice(e.start,e.end))return;
+    const paragraph=(s.paragraph??1)+s.text.slice(0,start).split(/\r\n?|\n/).length-1;
+    if(result.sentences&&!starts.has(e.unit))
+      starts.set(e.unit,sentencesOf(s.text,!!s.page).map(span=>span.start));
+    const sentence=starts.get(e.unit)?.indexOf(start)??-1;
+    examples.push({...e,start,end,paragraph,sentence:sentence>=0?sentence+1:undefined,page:s.paragraphPages?.[paragraph-1]??s.page,
+      ranges:locate(s.text,s.ranges,doc,start,end-start)});
+  }
+  return {...result,examples};
+}
+
+export function rewriteSummary(r:RewriteEvidence){
+  if(r.sentences)return r.openings+' of '+r.sentences+' sentences use a similar opening across all three parts of the text. '+
+    r.linked+' sentences contain linking or emphasis phrases. The examples come from the beginning, middle and end.';
+  return r.openings+' of '+r.paragraphs+' long paragraphs use a similar opening. They average '+
+    r.average+' words, with little variation in length. '+r.linked+' contain at least two linking or emphasis phrases.';
+}
+export const rewriteNote='This pattern can occur after extensive rewriting or in human writing with a consistent format. It adds no points or AI flags.';
 export const reasonText={
   wording:'The words and short phrases in this sentence strengthened the wording match with AI drafts.',
   order:'The order and spacing of common words such as “the”, “of” and “and” strengthened the match.',
