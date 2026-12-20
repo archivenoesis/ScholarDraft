@@ -57,7 +57,9 @@ Choose **Export detailed PDF** after a check to save a searchable report. Report
 
 Experimental comparisons show similarities to generated drafts, AI-polished human writing and rewritten AI text. When both draft checks support a match, their joint score can raise the result. The checks use the same words and can make the same mistake. Turn on **Stricter flags** to mark high results uncertain when support is weak or when only the joint check lifted them to 75. The numbers stay the same. See [detection rates and human false alarms](docs/research/overview.md). These signals cannot recover a passage’s editing history.
 
-**Review possible rewriting** shows three examples of recurring sentence or paragraph openings, including in PDFs that lost paragraph breaks. This can make a low result uncertain without adding points. Under **Passage heatmap**, choose **Compare reports** or **Compare with an earlier draft** to see which terms stayed in the same order. Pasted comparisons stay out of history and exports. [How draft review works](docs/research/overview.md#comparing-drafts).
+**Review possible rewriting** can show three examples of repeated openings or phrasing within sentences. For a paper pasted as one long passage, it can also describe a pattern across the passage. This can make a low result uncertain without adding points.
+
+Under **Passage heatmap**, choose **Compare with an earlier draft** and paste the original. The comparison can find passages after sections move. For a much shorter draft, it can also show where measurements and related terms survived the rewrite. Check each example against the original claims and sources. The comparison leaves scores unchanged and keeps pasted text out of history and exports. [How draft review works](docs/research/overview.md#comparing-drafts).
 
 Open **Benchmark** at the bottom of AI Check for the [30,667-passage development evaluation](docs/research/overview.md#desktop-passage-checks). With **Enhanced draft check** on, Standard flagged 90.14% of generated passages and 0.336% of pre-2022 human passages. These results cover abstracts, introductions and conclusions. Most mixed revisions went undetected.
 

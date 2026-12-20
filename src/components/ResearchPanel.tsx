@@ -317,7 +317,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         await explainPaper(paper,inputs,findings,byParagraph,signal);
       }
       if(id===scan.current&&!signal.aborted){
-        const rewrite=enhanced?checkRewriting(sections,findings.map(f=>f.result),doc):undefined;
+        const fullPaper=index==null&&!selected&&!byParagraph;
+        const rewrite=enhanced?checkRewriting(sections,findings.map(f=>f.result),doc,fullPaper):undefined;
         const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,rewrite,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:'v2'};
         setReview({report,texts:sections.map(s=>s.text)});

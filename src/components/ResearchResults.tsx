@@ -144,7 +144,7 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Overall signal (0-100)':displayScore(summary.score),
     'Overall score range':overall.label,
     'Rewrite review (no score change)':review.rewrite?rewriteSummary(review.rewrite):'',
-    'Repeated opening examples':review.rewrite?.examples.map(e=>'Passage '+(e.unit+1)+', paragraph '+e.paragraph+
+    'Rewrite review examples':review.rewrite?.examples.map(e=>'Passage '+(e.unit+1)+', paragraph '+e.paragraph+
       (e.sentence?', sentence '+e.sentence:'')).join(' | ')??'',
     'Passage score range':result?reviewedBand(result.value,[result]).label:'',
     'Overall interpretation at 75 or higher':style.label,
@@ -426,12 +426,14 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
           </div>)}
         </div>
       </details>}
-      {review.rewrite&&summary.score<40?<p className="mt-1 text-amber-100">The score is low. Repeated {review.rewrite.sentences?'sentence':'paragraph'} openings warrant a closer look.</p>
+      {review.rewrite&&summary.score<40?<p className="mt-1 text-amber-100">The score is low. Repeated {review.rewrite.regions?'sentence patterns':review.rewrite.phrases?'phrases':review.rewrite.sentences?'sentence openings':'paragraph openings'} warrant a closer look.</p>
         :overall.held?<p className="mt-1 text-amber-100">{summary.score>=75
         ?'The score is high, but the evidence is too weak or conflicting to flag this result.'
         :'The score is low. Other writing checks disagree, so the result needs review.'}</p>
         :summary.score>=75&&!summary.flagged&&<p className="mt-1 text-amber-100">The paper scored high as a whole. No individual {unit} was flagged.</p>}
       <p className="mt-1 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked</p>
+      {!review.paper&&!selected&&!review.sectionOnly&&!paragraphs&&rows.length<3&&summary.words>=500&&
+        <p className="mt-1 text-[11px] text-blue-100">This score uses section results only. The whole-paper check needs at least three eligible sections.{!pdf&&!archived&&' If pasting removed your section headings, restore them and check again.'}</p>}
       <p className="mt-1 text-[11px] text-blue-100">{matchNote??'Scores measure similarity to AI writing. They cannot establish authorship.'}</p>
       <details className="mt-2 border-t border-white/20 pt-2 text-[11px]">
         <summary className="cursor-pointer font-semibold">Score breakdown</summary>
@@ -478,15 +480,17 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
         <h4 className="font-semibold text-violet-950">Review possible rewriting</h4>
         <p>{rewriteSummary(review.rewrite)}</p>
         <p className="text-[11px] text-slate-600">{rewriteNote}</p>
+        {(review.rewrite.phrases||review.rewrite.regions)&&<p>If you have the original draft, use <b>Compare with an earlier draft</b> to check which wording survived the edits.</p>}
         {review.rewrite.examples.map(e=>{
           const finding=findings[e.unit];
           const text=texts?.[e.unit]??finding.excerpt;
           return <div key={e.unit+'-'+e.start} className="border-t border-violet-200 pt-1.5 break-words">
             <span className="text-[11px] font-semibold">{finding.title} · ¶{e.paragraph}{e.sentence?' · Sentence '+e.sentence:''}{e.page?' · p. '+e.page:''}</span>
-            {text&&text.length>=e.end&&<p><mark className="bg-violet-200">{text.slice(e.start,e.end)}</mark>{text.slice(e.end,e.end+64).split('\n')[0]}…</p>}
+            {text&&text.length>=e.end&&<p>{review.rewrite?.phrases&&e.start>0&&<>…{text.slice(Math.max(0,e.start-52),e.start)}</>}<mark className="bg-violet-200">{text.slice(e.start,e.end)}</mark>{text.slice(e.end,e.end+64).split('\n')[0]}…</p>}
             {!pdf&&!archived&&e.ranges&&<button type="button" className="text-[11px] font-semibold text-violet-950 underline"
               aria-pressed={focus===e.ranges} onClick={()=>setFocus(focus===e.ranges?undefined:e.ranges)}>
-              {focus===e.ranges?'Clear opening highlight':'Show opening in paper'}</button>}
+              {focus===e.ranges?(review.rewrite?.phrases?'Clear phrase highlight':'Clear opening highlight'):
+                (review.rewrite?.phrases?'Show phrase in paper':'Show opening in paper')}</button>}
           </div>;
         })}
       </section>}
@@ -581,7 +585,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
           </details>}
           <p>Both reports use {strict?'stricter':'default'} flags. The scores are unchanged.</p>
         </div>}
-        {summary.words>=500&&<DraftComparison key={previous?.checkedAt} review={review} texts={texts} previous={previous}/>}
+        {summary.words>=500&&<DraftComparison key={review.checkedAt+'-'+previous?.checkedAt} review={review} texts={texts} previous={previous}/>}
       </section>
       {related.length>0&&<button type="button" aria-pressed={pattern==='context'}
         className="w-full rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs font-semibold text-amber-950 aria-pressed:bg-amber-100"

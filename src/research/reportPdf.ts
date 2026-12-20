@@ -183,8 +183,8 @@ function overview(review:Review,strict:boolean):Content[] {
         'The passage average weights each passage by its checked word count.'),
       field('Score range',overall.label),
       ...(review.rewrite?[field('Review possible rewriting',rewriteSummary(review.rewrite)+' '+rewriteNote),
-        note('Opening examples · '+review.rewrite.examples.map(e=>'Passage '+numberOf(e.unit)+', paragraph '+e.paragraph+
-          (e.sentence?', sentence '+e.sentence:'')+(e.page?', p. '+e.page:'')).join('   /   '))]:[]),
+        ...(review.rewrite.examples.length?[note((review.rewrite.phrases?'Phrase':'Opening')+' examples · '+review.rewrite.examples.map(e=>'Passage '+numberOf(e.unit)+', paragraph '+e.paragraph+
+          (e.sentence?', sentence '+e.sentence:'')+(e.page?', p. '+e.page:'')).join('   /   '))]:[])]:[]),
       ...(style.label?[field('Overall interpretation (75+)',style.label)]:[]),
       priorities(review,summary,strict,overall.held),distribution(review),
       field('Share of checked words','AI-generated style '+percent(summary.directShare)+

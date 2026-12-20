@@ -328,15 +328,17 @@ export const topics:Topic[]=[
       'Use *Stricter flags* to hold weak or conflicting findings for review. Use *Flagged only* to narrow the list.',
     ],'A score of 80 describes signal strength on a 100-point scale. It cannot tell you what fraction of a paper was written by AI. An uncertain result stays unflagged even above 75.','Passages are weighted by length. With at least three eligible sections, the whole paper also contributes. An enhanced match can raise the overall score while individual scores stay unchanged.','percentage probability false positive low high threshold overall score meaning limits'),
     question('review possible rewriting',[
-      'Run a fresh check with *Enhanced draft check* on. If *Review possible rewriting* appears, read the examples of repeated openings.',
-      'In a live paper, choose *Show opening in paper* to inspect the surrounding sentences.',
+      'Run a fresh check with *Enhanced draft check* on. If *Review possible rewriting* appears, read the examples of repeated openings or phrases within sentences.',
+      'In a live paper, choose *Show opening in paper* or *Show phrase in paper* to inspect the context.',
       'Compare with earlier drafts and check whether a repeated structure is appropriate for the material.',
     ],'The review prompt may change a low headline to Uncertain. The prompt itself adds no points.','Routine academic phrasing and human revisions can share these patterns. Consider the drafting history and context.','rewritten paraphrase rewrite review repeated sentences'),
     question('compare reports or paste an earlier draft',[
       'Run a second check with matching mode, scope, grouping and Enhanced settings. Use *Compare reports* to select a compatible earlier report.',
       'For a wording comparison, open *Compare with an earlier draft*, paste the earlier text and choose *Compare drafts*.',
-      'Review shared terms and their order across the first, middle and last thirds. Close the comparison to clear the pasted draft.',
-    ],'The wording comparison requires 500 to 20,000 words on each side. It does not change either score.','Older editor reports may contain only excerpts. Pasted baseline text stays out of history and exports. Shared wording alone cannot identify the writer.','baseline compare revisions changes history previous draft'),
+      'Open *Compare matching passages* to see words that stayed in order even when paragraphs moved.',
+      'If the new version is at least 20% shorter, look for *Compare numbers in context* or *Compare terms and numbers in context*. Check whether the examples refer to the same claims, groups and units.',
+      'Close the comparison to clear the pasted draft.',
+    ],'The comparison requires 500 to 20,000 words on each side. It does not change either score.','The number comparison needs both full texts. Older editor reports may contain only excerpts. Pasted text stays out of history and exports. Two authors may use the same sources.','baseline compare revisions changes history previous draft shortened condensed numbers'),
     question('see which sentences raised the paper score',[
       'Check the paper again. Look for *Why the paper score rose* when the comparison across thirds raised the result.',
       'Choose *Show which sentences affected the score*. Use *Cancel analysis* if you want to stop early.',

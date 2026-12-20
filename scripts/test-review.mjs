@@ -12,7 +12,9 @@ import {paragraphsOf,reviewUnits,scoringText} from '../src/research/sections.ts'
 import {revisionChecks,skippedAdvice,revisionText,probePassage,probeSummary,promptsIn,sentencesOf,replaceSpan,suggestedParagraph,trialParagraphs} from '../src/research/revisionAdvice.ts';
 import {highlightGroups,highlightClass,scoreReason,highlightTitle,groupComparison,localFlags} from '../src/research/passageHighlights.ts';
 import {checkReport} from './check-report.mjs';
-import {paperCandidates,checkRewriting} from '../src/research/paperEvidence.ts';
+import {paperCandidates,checkRewriting,rewriteSummary} from '../src/research/paperEvidence.ts';
+import {reviewedBand} from '../src/research/styleSummary.ts';
+import {compareMeasurements} from '../src/components/DraftComparison.tsx';
 import {applyPdfTrial} from '../src/research/applyTrial.ts';
 import {impactColor,impactColors,impactRuns,impactGroups,impactLabel,impactExplanation,impactScope,sentenceImpacts,withPaperExamples} from '../src/research/sentenceImpact.ts';
 
@@ -43,6 +45,98 @@ function foldedFixture(){
     .replaceAll('was dry','was still dry')
     .replaceAll('We often saw','However, we often saw')).join(' ');
 }
+
+function revisedFixture(){
+  return foldedFixture().replaceAll('There was','Nearby there was').replaceAll('was still dry','was still dry and it was late');
+}
+
+test('only a complete low-scoring body gets a three-region review without sentence examples',()=>{
+  const label=i=>'field'+String.fromCharCode(97+Math.floor(i/26),97+i%26);
+  const text=Array.from({length:120},(_,i)=>
+    'We used the '+label(2*i)+' to compare the '+label(2*i+1)+' of '+(20+i)+' subjects.').join(' ');
+  const unit={text,kind:'body',ranges:[]};
+  // Exercise the real pattern check with a controlled score at the review boundary.
+  const row={enhanced:true,words:tokenCount(text),comparison:{match:null},value:39.99,signal:'lower'};
+  const check=(patch={},full=true,kind='body')=>checkRewriting([{...unit,kind}],[{...row,...patch}],undefined,full);
+  const result=check();
+  assert.deepEqual(result,{regions:3,examples:[]});
+  assert.match(rewriteSummary(result),/beginning, middle and end/);
+  assert.doesNotMatch(rewriteSummary(result),/undefined|NaN|examples/);
+  assert.equal(reviewedBand(row.value,[row],undefined,!!result).headline,'Uncertain');
+  assert.equal(check({},false),undefined);
+  assert.equal(check({},true,'introduction'),undefined);
+  assert.equal(checkRewriting([unit,unit],[row,row],undefined,true),undefined);
+  for(const patch of [{value:40},{value:75},{words:999},{words:20001},{enhanced:false},
+    {extra:{conflict:true}},{comparison:{match:'edited'}},{comparison:{match:'ambiguous'}}])
+    assert.equal(check(patch),undefined);
+});
+
+test('split and merged comparisons distinguish mixed units and highlight original percentages',()=>{
+  const sites='orchard upland coastal woodland estuary garden vineyard terrace'.split(' ');
+  const copy=(short,units)=>sites.map((site,i)=>(short?'shortened '.repeat(75):'earlier '.repeat(145))+
+    'The '+site+' survey recorded '+(131+i)+'.72'+units[i%units.length]+' at the station.');
+  for(const merge of [false,true]){
+    const layout=parts=>merge?[parts.join('\r\n')]:parts;
+    const before=units=>layout(copy(false,units)),after=units=>layout(copy(true,units));
+    const left=before(['%','','%','%']),right=after([' percent','',' %',' per cent']);
+    const result=compareMeasurements(left,right);
+    assert.equal(result.supported,8);
+    assert.equal(result.examples.length,3);
+    const read=(parts,points)=>points.map(p=>parts[p.unit].slice(p.start,p.end));
+    for(const example of result.examples){
+      const original=read(left,example.left),shorter=read(right,example.right);
+      assert.deepEqual(shorter.map(s=>s.replace(/\s+(?:per\s*cent|%)$/,'%')),original);
+    }
+    const equivalent=compareMeasurements(before([' per cent']),after(['%']));
+    assert.equal(equivalent.supported,8);
+    for(const example of equivalent.examples)
+      assert.ok(read(before([' per cent']),example.left).some(s=>s.endsWith(' per cent')));
+    const mixed=compareMeasurements(before(['%']),after([' percentage points',' percent',' percent',' percent']));
+    assert.equal(mixed.supported,6);
+    for(const suffix of [' percent',' %',' per cent',' percentage points',' percentage-point',' percentage\u2011point']){
+      assert.equal(compareMeasurements(before(['']),after([suffix])),undefined);
+      assert.equal(compareMeasurements(before([suffix]),after([''])),undefined);
+    }
+    assert.equal(compareMeasurements(before(['%','']),after(['% points',' percent'])),undefined);
+    assert.equal(compareMeasurements(before(['%']),after(['%','% points'])),undefined);
+    assert.equal(compareMeasurements(before(['']),after([' percentage points','','',''])).supported,6);
+  }
+});
+
+test('recurring phrases inside revised sentences preserve source locations and review safeguards',()=>{
+  const text=revisedFixture().replaceAll('near ','near $\\bar{d}$ ').replace(/\. /g,'.\n');
+  const unit={text,ranges:[],page:1,paragraphPages:text.split('\n').map((_,i)=>1+Math.floor(i/12))};
+  const row={enhanced:true,words:tokenCount(text),comparison:{match:null}};
+  const result=checkRewriting([unit],[row]);
+  assert.ok(result.phrases>0&&!result.openings);
+  assert.equal(result.examples.length,3);
+  const sentences=sentencesOf(text,true);
+  for(const e of result.examples){
+    assert.equal(text.slice(e.start,e.end),'there was');
+    const s=sentences[e.sentence-1];
+    assert.ok(s.start<e.start&&s.start+s.text.length>=e.end);
+    assert.equal(e.page,unit.paragraphPages[e.paragraph-1]);
+  }
+  for(const variant of [{...row,enhanced:false},{...row,extra:{conflict:true}},
+    {...row,comparison:{match:'edited'}},{...row,comparison:{match:'ambiguous'}}])
+    assert.equal(checkRewriting([unit],[variant]),undefined);
+  assert.equal(rewritePattern([text,text,text]),undefined);
+  assert.equal(rewritePattern([text.replaceAll('there was','nearby')]),undefined);
+});
+
+test('rewritten clauses with auxiliary verbs keep the full phrase and its sentence position',()=>{
+  const text=revisedFixture().replaceAll('there was a','they did see a');
+  const row={enhanced:true,words:tokenCount(text),comparison:{match:null}};
+  const result=checkRewriting([{text,ranges:[]}],[row]);
+  assert.ok(result?.phrases&&!result.openings);
+  assert.equal(result.examples.length,3);
+  const sentences=sentencesOf(text,false);
+  for(const {start,end,sentence} of result.examples){
+    assert.equal(text.slice(start,end),'they did');
+    const span=sentences[sentence-1];
+    assert.ok(span.start<=start&&end<=span.start+span.text.length);
+  }
+});
 
 test('a merged PDF can prompt review with accurate sentence and page positions',()=>{
   const merged=foldedFixture();
@@ -839,7 +933,10 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await panel.getByText(/shared terms appear in the same order/).waitFor();
   await panel.getByText('Compare wording in context').click();
   const comparison=panel.getByRole('region',{name:'Draft comparison'});
-  assert.equal(await comparison.locator('mark').count(),6);
+  assert.equal(await comparison.locator('details[open] mark').count(),6);
+  await comparison.getByText('Compare matching passages').click();
+  assert.equal(await comparison.getByText(/terms in the same order/).count(),3);
+  assert.ok(await comparison.locator('details[open] mark').count()>=30);
   assert.equal(await status.locator('strong').first().innerText(),numeric);
   const [reviewDownload]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
   const reviewCsv=readFileSync(await reviewDownload.path(),'utf8');
@@ -862,6 +959,20 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await button('Close draft comparison').click();
   await button('Compare with an earlier draft').click();
   assert.equal(await pasted.inputValue(),'');
+  // PDF copies can split every distinctive term with an invisible break.
+  // Match clean words but show highlights at the original offsets.
+  await pasted.fill([...paragraphs].reverse().join('\n').replaceAll('field','fi\u00adel\u200bd'));
+  await button('Compare drafts').click();
+  await comparison.getByText('Compare matching passages').click();
+  assert.equal(await comparison.getByText('Compare wording in context').count(),0);
+  assert.ok(await comparison.locator('details[open] mark').count()>=24);
+  const firstMatch=comparison.locator('details[open] > div').first().locator('p');
+  const baselineTerms=await firstMatch.nth(1).locator('mark').allTextContents();
+  const currentTerms=await firstMatch.nth(2).locator('mark').allTextContents();
+  assert.ok(baselineTerms.some(t=>t.includes('\u00ad')));
+  assert.deepEqual(baselineTerms.map(t=>scoringText(t)),currentTerms);
+  assert.equal(await status.locator('strong').first().innerText(),numeric);
+  await button('Close draft comparison').click();
   // Paragraph boundaries can disappear in a PDF. The sentence review must
   // still jump to the original opening, even after a compact math variable.
   await editor.evaluate((el,t)=>el.editor.commands.setContent('<p>'+t+'</p>'),
@@ -874,6 +985,91 @@ test('PDF and paragraph review stay local, separate from the editor and out of C
   await reviewCue.getByText('Clear opening highlight').click();
   const [foldedDownload]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
   assert.match(readFileSync(await foldedDownload.path(),'utf8'),/paragraph 1, sentence \d+/);
+  await editor.evaluate((el,t)=>el.editor.commands.setContent('<p>'+t+'</p>'),revisedFixture());
+  await button('Check paper').click();
+  await reviewCue.getByText(/similar subject and verb pattern/).waitFor();
+  await reviewCue.getByText('Show phrase in paper').nth(1).click();
+  await editor.locator('.research-edit').filter({hasText:'there was'}).waitFor();
+  await reviewCue.getByText('Clear phrase highlight').click();
+  const phraseReport=await checkReport(page,'Standard');
+  assert.match(phraseReport,/Phrase examples/);
+  assert.doesNotMatch(phraseReport,/fieldaa|Nearby there was/);
+  // Only measurement details survive this cut. No ordered wording or
+  // passage match should be needed, and no baseline goes into the report.
+  const sites='northern eastern southern western central coastal inland upland lowland hillside'.split(' ');
+  const reading=i=>'The '+sites[i]+' station recorded '+(131+i)+'.72 millimetres of rain.';
+  const condensed=paragraphs.map((line,i)=>line+' '+reading(i));
+  const longerDraft=sites.map((_,i)=>sample.repeat(2)+reading(i)).join('\n');
+  await editor.evaluate((el,lines)=>el.editor.commands.setContent(lines.map(t=>'<p>'+t+'</p>').join('')),condensed);
+  await button('Check paper').click();
+  await button('Compare with an earlier draft').click();
+  const scoreBefore=await status.locator('strong').first().innerText();
+  await pasted.fill('Privatebaseline '+longerDraft.replaceAll('station','sta\u00adtion'));
+  await button('Compare drafts').click();
+  await comparison.getByText('Compare numbers in context').click();
+  assert.equal(await comparison.locator('details[open] mark').count(),12);
+  for(const example of await comparison.locator('details[open] > div').all()){
+    const values=await example.locator('mark').allTextContents();
+    assert.deepEqual(values.slice(0,2).map(scoringText).sort(),values.slice(2).sort());
+    assert.ok(values.some(v=>/^\d+\.72$/.test(v)));
+  }
+  assert.equal(await status.locator('strong').first().innerText(),scoreBefore);
+  const [scoresOnly]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
+  assert.doesNotMatch(readFileSync(await scoresOnly.path(),'utf8'),/Privatebaseline|Compare numbers in context/);
+  // The original draft has the same digits but incompatible units. The
+  // first numeric comparison must not bypass the percentage safeguards.
+  for(const suffix of [' percent',' per cent',' %',' percentage points']){
+    await pasted.fill(longerDraft.replaceAll('.72','.72'+suffix));
+    await button('Compare drafts').click();
+    await comparison.getByText(/No consistent match/).waitFor();
+    assert.equal(await comparison.locator('mark').count(),0);
+  }
+  await pasted.fill(longerDraft.replace(/\d+\.72/g,'100'));
+  await button('Compare drafts').click();
+  await comparison.getByText(/No consistent match/).waitFor();
+  assert.equal(await comparison.locator('mark').count(),0);
+  await button('Close draft comparison').click();
+  // These labels occur twice each. Only four separated readings survive.
+  // Check the fallback's mixed examples, offsets and pasted-text privacy.
+  const methods=['fell to','came to','was now','was over'];
+  const observations=sites.slice(0,4);
+  const makeDraft=long=>sites.map((site,i)=>{
+    const names=Array.from({length:6},(_,k)=>'field'+String.fromCharCode(97+i,97+k));
+    const labels=(long?names:names.reverse()).map(t=>'At '+t+' we saw the level at '+t+'. ').join('');
+    const filling=(long?'We measured the flow of water near the bridge on the way to the house. '.repeat(12):
+      'They saw a river pass by a small town. '.repeat(6));
+    const detail=i%3?'':'The '+observations[i/3]+' reading '+methods[i/3]+' '+(31+i)+'.72'+(long?'%':' per cent')+' along the '+site+' valley.';
+    return labels+filling+detail;
+  });
+  const shorter=makeDraft(false),earlier=makeDraft(true).join('\n');
+  await editor.evaluate((el,lines)=>el.editor.commands.setContent(lines.map(t=>'<p>'+t+'</p>').join('')),shorter);
+  await button('Check paper').click();
+  await button('Compare with an earlier draft').click();
+  assert.match(await status.innerText(),/whole-paper check needs at least three eligible sections/);
+  const unchangedScore=await status.locator('strong').first().innerText();
+  await pasted.fill('Privatefieldmarker '+earlier.replaceAll('field','fi\u00adeld'));
+  await button('Compare drafts').click();
+  await comparison.getByText('Compare terms and numbers in context').click();
+  assert.equal(await comparison.locator('details[open] mark').count(),8);
+  assert.equal(await comparison.getByText(/· Wording$/).count(),2);
+  assert.equal(await comparison.getByText(/· Number and wording/).count(),1);
+  const draftMarks=await comparison.locator('details[open] mark').allTextContents();
+  assert.ok(draftMarks.some(t=>t.includes('\u00ad')));
+  assert.ok(draftMarks.some(t=>/^\d+\.72 per cent$/.test(t)));
+  assert.ok(draftMarks.some(t=>/^\d+\.72%$/.test(t)));
+  for(const example of await comparison.locator('details[open] > div').all()){
+    const values=await example.locator('mark').allTextContents();
+    assert.deepEqual(values.slice(0,values.length/2).map(scoringText).sort(),
+      values.slice(values.length/2).map(t=>t.replace(' per cent','%')).sort());
+  }
+  assert.equal(await status.locator('strong').first().innerText(),unchangedScore);
+  const [fieldScores]=await Promise.all([page.waitForEvent('download'),button('Export scores (.csv)').click()]);
+  assert.doesNotMatch(readFileSync(await fieldScores.path(),'utf8'),/Privatefieldmarker|Compare terms and numbers/);
+  await pasted.fill(earlier.replaceAll('%',''));
+  assert.equal(await comparison.locator('mark').count(),0);
+  await button('Compare drafts').click();
+  await comparison.getByText(/No consistent match/).waitFor();
+  await button('Close draft comparison').click();
   // Editing clears the report and makes the scan settings available again.
   await editor.evaluate(el=>el.editor.commands.insertContentAt(1,'Yesterday, '));
   await panel.getByLabel('Enhanced draft check').uncheck();

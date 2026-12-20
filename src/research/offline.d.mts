@@ -6,16 +6,22 @@ export type Mode='standard'|'deep'|'hybrid';
 export interface Model {readonly format:'scholardraft-ensemble-v1'|'scholardraft-ensemble-v2'}
 export type PaperContext={withoutSection?:number;spanMatch?:boolean};
 export type RewritePattern={
-  openings:number;linked:number;
+  openings?:number;phrases?:number;linked:number;
   sentences?:number;paragraphs?:number;average?:number;variation?:number;
   examples:{unit:number;paragraph:number;start:number;end:number}[];
 };
 type Anchor={unit:number;position:number;start:number;end:number};
-/** Additional review observations. Neither function changes model scores or flags. */
+/** Additional review observations. These never change model scores or flags. */
 export function rewritePattern(texts:string[]):RewritePattern|undefined;
+export function singleBodyStructure(text:string):{regions:3;words:number}|undefined;
 export function draftOverlap(before:string[],after:string[]):{
-  ordered:number;shared:number;examples:{left:Anchor;right:Anchor}[];
+  ordered:number;shared:number;aligned?:number;examples:{left:Anchor;right:Anchor}[];
 }|undefined;
+export function draftPassages(before:string[],after:string[]):{left:Anchor;right:Anchor}[][]|undefined;
+export function draftDetails(before:string[],after:string[]):{
+  supported:number;examples:{left:Anchor[];right:Anchor[]}[];
+}|undefined;
+export function draftTerms(before:string[],after:string[]):ReturnType<typeof draftDetails>;
 export type PaperExample={index:number;third:number;without:number;reason:'wording'|'order'|'transition'|'combined'};
 export function tracePaperMatch(text:string,points:number,spans:{start:number;end:number}[],signal:AbortSignal):Promise<{tested:number;examples:PaperExample[]}|undefined>;
 type Part={kind:Kind;text:string};
