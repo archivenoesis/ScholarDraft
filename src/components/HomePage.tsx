@@ -5,6 +5,7 @@ import type { SavedPaperEntry } from '../utils/localLibrary';
 import { TEMPLATE_METADATA } from '../utils/academicHelpers';
 
 import ResearchPanel, { desktopChecks, DesktopNotice } from './CheckEntry';
+import { FaqButton } from './Faq';
 
 interface HomePageProps {
   desktopVersion: string | null;
@@ -53,6 +54,7 @@ export function HomePage(props: HomePageProps) {
           <img src={logo} alt="" width={36} height={36} />
           <span className="font-display text-lg font-bold tracking-tight">ScholarDraft</span>
           <span className="border-l border-slate-200 pl-3 text-sm text-slate-500">{checker?'AI Check':'Home'}</span>
+          <FaqButton className="ml-auto"/>
           {props.onCheckForUpdates && !checker && <div className="ml-auto flex items-center gap-3">
             {props.desktopVersion && <span className="text-xs text-slate-500">v{props.desktopVersion}</span>}
             <button type="button" onClick={props.onCheckForUpdates}

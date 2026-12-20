@@ -106,7 +106,15 @@ export function RichCell(props:Props) {
             ? schema.nodes.hardBreak.create() : schema.text(n.text!,marks));
           return new Slice(Fragment.fromArray(nodes),0,0);
         },
-        handleKeyDown(_,event) {
+        handleKeyDown(view,event) {
+          // ProseMirror 1.44 restores the old selection if the caret jumps to
+          // zero just after focus. Explicit navigation can do that on purpose.
+          // Clear only that internal timestamp so the browser still handles
+          // wrapped lines, Shift selections and platform-specific shortcuts.
+          if (event.key==='Home' || event.key.startsWith('Arrow')) {
+            const input=(view as typeof view & {input?:{lastFocus?:number}}).input;
+            if (typeof input?.lastFocus==='number') input.lastFocus=0;
+          }
           if ((event.ctrlKey||event.metaKey) && !event.altKey && ['KeyZ','KeyY'].includes(event.code)) {
             if (event.shiftKey || event.code==='KeyY') paper.commands.redo();
             else paper.commands.undo();

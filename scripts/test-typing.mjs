@@ -62,10 +62,16 @@ test('editing inside node fields, typing bursts and returning to a paper', async
   console.log(results);
   await prose.evaluate((el) => {
     el.editor.commands.focus('end');
-    window.writes = 0;
+    // Measure in the page. A busy test runner can wake up after the save
+    // even when it requested a shorter wait.
+    window.writeDelays = [];
+    let lastInput = performance.now();
+    el.addEventListener('beforeinput', () => { lastInput = performance.now(); }, true);
     const original = Storage.prototype.setItem;
     Storage.prototype.setItem = function (key, val) {
-      if (key === 'scholardraft_active_doc_v4') window.writes++;
+      if (key === 'scholardraft_active_doc_v4') {
+        window.writeDelays.push(Math.round(performance.now() - lastInput));
+      }
       return original.call(this, key, val);
     };
   });
@@ -73,7 +79,7 @@ test('editing inside node fields, typing bursts and returning to a paper', async
   const burst = 'Quick brown fox jumps over the lazy dog. ';
   const start = Date.now();
   await page.keyboard.type(burst);
-  const writes = await page.evaluate(() => window.writes);
+  const writes = await page.evaluate(() => window.writeDelays.length);
   console.log(
     'Typing',
     burst.length,
@@ -86,13 +92,14 @@ test('editing inside node fields, typing bursts and returning to a paper', async
   await other.bringToFront();
   await page.bringToFront();
   await page.keyboard.type('Back!');
-  await page.waitForTimeout(4100);
-  assert.equal(await page.evaluate(() => window.writes), 0, 'wait for five seconds of inactivity');
   await page.waitForFunction(
     (text) => localStorage.getItem('scholardraft_active_doc_v4')?.includes(text),
     burst + 'Back!',
     { timeout: 12000 },
   );
+  const delays = await page.evaluate(() => window.writeDelays);
+  assert.ok(delays.length && delays.every(ms => ms >= 5000),
+    'expected five seconds of inactivity before each draft write, got ' + delays.join(', ') + ' ms');
   assert.deepEqual(results, Array(4).fill(['Alpha123 Omega', 8]));
   const saved = await page.evaluate(
     () => JSON.parse(localStorage.getItem('scholardraft_active_doc_v4')).editorJson.content,

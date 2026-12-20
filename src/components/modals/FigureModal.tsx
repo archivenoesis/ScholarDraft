@@ -1,8 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {Crop,ImagePlus,Upload,X} from 'lucide-react';
+import {Crop,ImagePlus,Move,Upload,X} from 'lucide-react';
 import {assetLabel} from '../../utils/crossReferences';
 import type {AcademicFigureData,FigureGrid,FigureWidthMode,TemplateId} from '../../types/paper';
-import {defaultColumns,defaultFraming,defaultWidth,hasCrop,isFigureGrid,loadFigure,panelLetter,readPanel,renderCrop,renderPanels} from '../../utils/figures';
+import {defaultColumns,defaultFraming,defaultWidth,freeLayout,hasCrop,isFigureGrid,loadFigure,panelLetter,readPanel,renderCrop,renderPanels} from '../../utils/figures';
 import {FigureAdjustments} from '../FigureAdjustments';
 import {FigurePanels} from '../FigurePanels';
 
@@ -15,7 +15,7 @@ interface FigureModalProps {
 type Intent='new'|'add'|'replace';
 const formats=['image/png','image/jpeg','image/svg+xml','image/webp'];
 const inputClass='w-full rounded-md border border-slate-300 p-2 text-xs outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-100';
-const panelAlt=(grid:FigureGrid)=>grid.items.map((p,i)=>panelLetter(i)+' '+p.name).join(', ');
+const panelAlt=(grid:FigureGrid)=>grid.items.length===1?grid.items[0].name:grid.items.map((p,i)=>panelLetter(i)+' '+p.name).join(', ');
 
 export function FigureModal(props:FigureModalProps){
   return props.isOpen?<FigureEditor {...props}/>:null;
@@ -53,6 +53,17 @@ function FigureEditor({initialData,files,isEditing,onClose,onConfirm,nextFigureN
     if(autoAlt.current)setAlt(panelAlt(next));
     setGrid(next);
   }
+  async function placeSingle(){
+    const id=++task.current;
+    setBusy(true);setError('');
+    try{
+      const img=await loadFigure(original);
+      if(task.current!==id)return;
+      const item={src:original,name:alt||'Picture 1',width:img.naturalWidth,height:img.naturalHeight,...defaultFraming};
+      changeGrid(freeLayout({columns:1,ratio:4/3,gap:3,labels:false,items:[item]}));
+    }catch{if(task.current===id)setError('Could not open this picture. Try a local image file.')}
+    finally{if(task.current===id)setBusy(false)}
+  }
   async function importFiles(batch:File[],action:Intent){
     if(!batch.length||busy)return;
     const existing=action==='add'?(grid?.items.length??(original?1:0)):0;
@@ -64,14 +75,15 @@ function FigureEditor({initialData,files,isEditing,onClose,onConfirm,nextFigureN
       const items=await Promise.all(batch.map(readPanel));
       if(task.current!==id)return;
       if(action==='replace'&&grid){
-        changeGrid({...grid,items:grid.items.map((p,i)=>i===selected?items[0]:p)});
+        changeGrid({...grid,items:grid.items.map((p,i)=>i===selected?{...items[0],...(p.placement?{placement:p.placement}:{})}:p)});
       }else if(action==='new'&&items.length===1){
         setGrid(null);select(0);
         setImage({src:items[0].src,originalSrc:null,adjustment:null});
         if(autoAlt.current)setAlt(items[0].name.replace(/\.[^.]+$/,''));
       }else{
         if(existing&&grid){
-          changeGrid({...grid,items:[...grid.items,...items]});
+          const next={...grid,columns:existing===1?defaultColumns(existing+items.length):grid.columns,items:[...grid.items,...items]};
+          changeGrid(grid.canvas?.active?freeLayout(next):next);
           select(existing);
         }else{
           if(existing){
@@ -123,14 +135,21 @@ function FigureEditor({initialData,files,isEditing,onClose,onConfirm,nextFigureN
         }}/>
         <div className="flex flex-wrap items-center gap-2 justify-between text-xs">
           <p className="text-slate-600">{grid?grid.items.length+' of 12 pictures':image.src?'Figure preview':'Choose one image or up to 12 pictures to arrange together.'}</p>
-          {(grid||image.src)&&<div className="flex gap-3 text-blue-900 font-semibold">
+          {(grid||image.src)&&<div className="flex flex-wrap gap-3 text-blue-900 font-semibold">
+            {grid?.items.length===1&&<button type="button" disabled={busy}
+              title="Use the source picture without panel layout or cropping" onClick={()=>{
+                setImage({src:grid.items[0].src,originalSrc:null,adjustment:null});
+                setGrid(null);select(0);
+              }}>Restore single image</button>}
+            {!grid&&/^data:image\/(png|jpeg|webp|svg\+xml)[;,]/i.test(original)&&
+              <button type="button" disabled={busy} className="inline-flex gap-1 items-center" onClick={placeSingle}><Move size={15}/>Free placement</button>}
             {!grid&&<button type="button" disabled={busy} className="inline-flex gap-1 items-center" onClick={()=>setAdjusting(true)}><Crop size={15}/>Crop &amp; resize</button>}
             {(grid||/^data:image\//.test(original))&&<button type="button" disabled={busy||grid?.items.length===12}
               className="inline-flex gap-1 items-center disabled:opacity-40" onClick={()=>choose('add')}><ImagePlus size={15}/>Add pictures</button>}
           </div>}
         </div>
         {grid?<fieldset disabled={busy} className="min-w-0">
-          <FigurePanels grid={grid} selected={selected} select={select} change={changeGrid} replace={()=>choose('replace')}/>
+          <FigurePanels grid={grid} selected={selected} select={select} change={changeGrid} replace={()=>choose('replace')} crop={image.adjustment}/>
           {image.adjustment&&hasCrop(image.adjustment)&&<p className="mt-2 text-xs text-amber-800">The whole-figure crop will also apply to this layout. Use Crop &amp; resize on the paper to change it.</p>}
         </fieldset>:<button type="button" disabled={busy}
           onDragOver={e=>{e.preventDefault();setDragging(true)}} onDragLeave={()=>setDragging(false)}

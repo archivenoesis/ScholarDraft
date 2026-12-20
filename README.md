@@ -23,6 +23,12 @@ Open **References → Check citations & references**. Select a finding to jump t
 
 Run `npm run test:references` to test the checker with simulated registry responses and Chrome.
 
+## In-app guide and picture layout
+
+Open **FAQ** on Home or choose **File → FAQ** in the editor. Search across topics or browse the numbered instructions. Desktop-only topics are marked in the guide.
+
+Choose **+ Insert → Figure** and load one or more pictures. **Free placement** lets you drag pictures independently on one canvas. Drag a blue corner to resize, use **Zoom** to crop, and use **Later** to bring a picture forward. Choose **Grid** to return to cells. The entire figure stays in the text flow with its caption. Select it on the paper to move it between paragraphs. Keep the project file to edit individual pictures after export.
+
 ## AI Check on desktop
 
 Open **Writing checks** in the bottom bar for live English wording suggestions, abstract length and keyword counts. Right-click an underlined word or a warning in the left sidebar to reveal **Dismiss** for that rule. Use **Go to text** or **Next match** to find it in the paper. Choose **Restore dismissed** to bring rules back, or turn off **Live checks**. Settings apply to the current project on this device. Suggestions never block export.

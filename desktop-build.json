@@ -1,7 +1,7 @@
 {
-  "tag": "v1.9.1",
+  "tag": "v1.9.2",
   "engine": "684b1d1b3c276a2de4106a49e7f8ebc600ff495ae9810a115400b811ca565c07",
   "standard": "f8bdfc39710f2d6243408cd18bd5973ed9a0b583b1556868a8bfacf63fc17f94",
-  "bytes": 12989887,
-  "sha256": "8159a3ebe9948828e45a097340e108ebd09df8ddf3bd7b80dd661abab260e05d"
+  "bytes": 13009756,
+  "sha256": "f26f580b19fc5be10640b9dfb37167a4eef569d19972d9d17b7ca41de28f417e"
 }

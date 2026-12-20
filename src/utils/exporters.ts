@@ -1,4 +1,5 @@
 import { pageSettings, pageParts, positions, type PageLine } from '../extensions/PageHeaderFooter';
+import { defaultWidth, maxHeight } from './figures';
 import katex from 'katex';
 import {Math as WordMath, MathFraction, MathRadical, MathRun, MathSubScript, MathSuperScript, MathSubSuperScript, type MathComponent} from 'docx';
 import { cellNodes } from './cellContent';
@@ -260,6 +261,11 @@ export async function buildDocxBlob(
   const margins=pageSettings(editorJson.attrs);
   const headerParagraphs: Paragraph[] = [];
   const bodyChildren: Array<Paragraph | Table> = [];
+  const fullSpan=new Set<Paragraph|Table>();
+  const width=docState.paperSize==='letter'?12240:11906;
+  const height=docState.paperSize==='letter'?15840:16838;
+  const inset=isIEEE?936:1440;
+  const lineWidth=width-2*inset;
 
   let figureCounter = 0;
   let tableCounter = 0;
@@ -821,14 +827,20 @@ export async function buildDocxBlob(
       );
     } else if (type === 'academicFigure') {
       figureCounter += 1;
+      const start=bodyChildren.length;
+      const span=isIEEE&&attrs.widthMode==='full';
       const src = String(attrs.src || '');
       const caption = String(attrs.caption || '');
       const pngData = await dataUrlToPngBytes(src, attrs.chart || attrs.panels ? 2040 : 720);
       if (pngData) {
         // Keep the high-resolution source, but size the drawing to the Word column.
         const frame=attrs.adjustment as {width:number;height:number;locked?:boolean} | undefined;
-        const desired=frame?(isIEEE?280:440)*frame.width/100:Math.min(pngData.width,isIEEE?280:440)*(attrs.widthMode==='50%'?.5:1);
-        const width=Math.max(1,Math.round(frame&&!frame.locked?desired:Math.min(desired,415*pngData.width/pngData.height)));
+        const available=(isIEEE&&!span?(lineWidth-360)/2:lineWidth)/15-12;
+        const mode=attrs.widthMode==='50%'||attrs.widthMode==='full'?attrs.widthMode:'100%';
+        const desired=attrs.panels||span
+          ?available*(frame?.width??defaultWidth(mode))/100
+          :frame?(isIEEE?280:440)*frame.width/100:Math.min(pngData.width,isIEEE?280:440)*(attrs.widthMode==='50%'?.5:1);
+        const width=Math.max(1,Math.round(frame&&!frame.locked?desired:Math.min(desired,maxHeight*pngData.width/pngData.height)));
         bodyChildren.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -869,6 +881,7 @@ export async function buildDocxBlob(
           ],
         })
       );
+      if(span)bodyChildren.slice(start).forEach(child=>fullSpan.add(child));
     } else if (type === 'academicTable') {
       tableCounter += 1;
       const tbl = attrs as unknown as AcademicTableData;
@@ -1167,10 +1180,6 @@ export async function buildDocxBlob(
     }
   }
 
-  const width=docState.paperSize==='letter'?12240:11906;
-  const height=docState.paperSize==='letter'?15840:16838;
-  const inset=isIEEE?936:1440;
-  const lineWidth=width-2*inset;
   function marginLine(line:PageLine){
     return new Paragraph({
       tabStops:[
@@ -1191,6 +1200,13 @@ export async function buildDocxBlob(
     footers:{default:new Footer({children:[marginLine(margins.footer)]})},
   }:{};
   const pageFormat=margins?{size:{width,height}}:{};
+  // Keep a spanning figure and its caption together between two-column runs.
+  const runs:{span:boolean;children:(Paragraph|Table)[]}[]=[];
+  if(isIEEE)for(const child of bodyChildren){
+    const span=fullSpan.has(child);
+    if(runs.at(-1)?.span!==span)runs.push({span,children:[]});
+    runs.at(-1)!.children.push(child);
+  }
   const sections = isIEEE
     ? [
         {
@@ -1204,17 +1220,17 @@ export async function buildDocxBlob(
           },
           children: headerParagraphs,
         },
-        {
+        ...runs.map(({span,children})=>({
           properties: {
             type: SectionType.CONTINUOUS,
-            ...(margins?{page:{...pageFormat,margin:{top:1080,bottom:1080,left:936,right:936}}}:{}),
+            page:{...pageFormat,margin:{top:1080,bottom:1080,left:936,right:936}},
             column: {
-              count: 2,
+              count: span?1:2,
               space: 360,
             },
           },
-          children: bodyChildren,
-        },
+          children,
+        })),
       ]
     : [
         {

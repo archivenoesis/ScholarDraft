@@ -678,20 +678,41 @@ test('table cells retain partial marks and math through saving and export', asyn
   const cell=editor.locator('td .rich-cell').first();
   const key=k=>page.keyboard.press(k);
   const header=editor.locator('th .rich-cell').first();
+  const waitForSelection=text=>page.waitForFunction(text=>{
+    const state=document.activeElement?.editor?.state;
+    return state&&getSelection().toString()===text&&state.doc.textBetween(state.selection.from,state.selection.to)===text;
+  },text);
+  const waitForCaret=pos=>page.waitForFunction(pos=>{
+    const view=document.activeElement?.editor?.view;
+    const dom=getSelection();
+    return view?.state.selection.empty&&view.state.selection.from===pos&&dom.isCollapsed&&
+      view.dom.contains(dom.focusNode)&&view.posAtDOM(dom.focusNode,dom.focusOffset)===pos;
+  },pos);
+  // Keep Date.now inside the 200 ms focus window even on slow machines.
+  // Browser events and timers still run normally.
+  await page.clock.setFixedTime(Date.now());
+  await editor.locator('th .rich-cell').nth(1).click();
+  await page.evaluate(()=>document.activeElement.editor.commands.setTextSelection(1));
+  await waitForCaret(1);
+  await key('ArrowLeft');
+  await waitForCaret(0);
   await header.click();
   await key('End');
-  await key('Shift+ArrowLeft');
-  await key('Control+,');
-  await header.locator('sub').waitFor();
+  await waitForCaret(6);
   await key('Home');
+  await waitForCaret(0);
+  await key('End');
+  await key('Shift+ArrowLeft');
+  await waitForSelection('r');
+  await key('Control+,');
+  assert.equal(await header.locator('sub').textContent(),'r');
+  await key('Home');
+  await waitForCaret(0);
   await key('Shift+ArrowRight');
-  // Wait for the nested editor to see the native selection before marking it.
-  await page.waitForFunction(()=>{
-    const state=document.activeElement?.editor?.state;
-    return state&&state.doc.textBetween(state.selection.from,state.selection.to)==='H';
-  });
+  await waitForSelection('H');
   await key('Control+.');
-  await header.locator('sup').waitFor();
+  assert.equal(await header.locator('sup').textContent(),'H');
+  await page.clock.setSystemTime(Date.now());
   const drag=await cell.evaluate(el=>{
     const r=document.createRange();
     r.setStart(el.firstChild,6);

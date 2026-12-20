@@ -1,4 +1,4 @@
-import type {FigureAdjustment,FigureCrop,FigureGrid,FigurePanel,FigureWidthMode} from '../types/paper';
+import type {FigureAdjustment,FigureCrop,FigureGrid,FigurePanel,FigureWidthMode,PicturePlacement} from '../types/paper';
 
 export const clamp=(value:number,min:number,max:number)=>Math.min(max,Math.max(min,value));
 export const fullCrop:FigureCrop={left:0,top:0,right:0,bottom:0};
@@ -86,33 +86,113 @@ export function gridLayout(grid:FigureGrid){
   const cellWidth=1000,cellHeight=cellWidth/grid.ratio;
   const gap=grid.gap*10,label=grid.labels?90:0;
   const rows=Math.ceil(grid.items.length/grid.columns);
+  if(grid.canvas?.active)return {cellWidth,cellHeight,gap,label,width:grid.canvas.width,height:grid.canvas.height};
   return {cellWidth,cellHeight,gap,label,
     width:grid.columns*(cellWidth+gap)-gap,height:rows*(cellHeight+gap+label)-gap};
 }
-export function panelBox(grid:FigureGrid,index:number){
+function gridCell(grid:FigureGrid,index:number):PicturePlacement{
   const {cellWidth:w,cellHeight:h,gap,label}=gridLayout(grid);
+  const row=Math.floor(index/grid.columns);
+  const missing=grid.columns-Math.min(grid.columns,grid.items.length-row*grid.columns);
+  return {w,h,x:(index%grid.columns+missing/2)*(w+gap),y:row*(h+label+gap)};
+}
+
+export function panelBox(grid:FigureGrid,index:number){
   const item=grid.items[index];
+  const {x,y,w,h}=grid.canvas?.active&&item.placement?item.placement:gridCell(grid,index);
   const turn=item.rotation%180!==0;
   const fit=item.fit==='cover'?Math.max:Math.min;
   const scale=fit(w/(turn?item.height:item.width),h/(turn?item.width:item.height))*item.zoom/100;
   const width=item.width*scale,height=item.height*scale;
   const slackX=w-(turn?height:width),slackY=h-(turn?width:height);
-  const row=Math.floor(index/grid.columns);
-  const missing=grid.columns-Math.min(grid.columns,grid.items.length-row*grid.columns);
-  return {w,h,width,height,slackX,slackY,
-    x:(index%grid.columns+missing/2)*(w+gap),y:row*(h+label+gap),
+  return {x,y,w,h,width,height,slackX,slackY,
     cx:w/2+slackX*(item.x/100-.5),cy:h/2+slackY*(item.y/100-.5)};
 }
+
+// Free pictures keep their own rectangles, including while the grid is active.
+// The canvas stays the same size when pictures are added, removed or reordered.
+type Canvas=NonNullable<FigureGrid['canvas']>;
+export type Corner='nw'|'ne'|'sw'|'se';
+// Keep enough room for the panel letter at the bottom of the canvas.
+function contain(rect:PicturePlacement,canvas:Canvas,labels:boolean):PicturePlacement{
+  const height=canvas.height-(labels?90:0);
+  const scale=Math.min(1,canvas.width/rect.w,height/rect.h);
+  const w=rect.w*scale,h=rect.h*scale;
+  return {w,h,x:clamp(rect.x,0,canvas.width-w),y:clamp(rect.y,0,height-h)};
+}
+
+export function movePicture(grid:FigureGrid,rect:PicturePlacement,dx:number,dy:number,corner?:Corner):PicturePlacement{
+  const {width,height,label}=gridLayout(grid);
+  const {x,y,w,h}=rect;
+  if(!corner)return contain({x:x+dx,y:y+dy,w,h},grid.canvas!,grid.labels);
+  const left=corner.includes('w'),top=corner.includes('n');
+  // Fix the opposite corner. Project the drag onto the original diagonal.
+  const factor=1+((left?-dx:dx)*w+(top?-dy:dy)*h)/(w*w+h*h);
+  const limit=Math.min((left?x+w:width-x)/w,(top?y+h:height-label-y)/h);
+  const scale=clamp(factor,Math.min(1,60/Math.max(w,h)),limit);
+  return {x:left?x+w*(1-scale):x,y:top?y+h*(1-scale):y,w:w*scale,h:h*scale};
+}
+
+export function freeLayout(grid:FigureGrid):FigureGrid{
+  const base={...grid,canvas:undefined};
+  const {width,height}=gridLayout(base);
+  const canvas={...(grid.canvas??{width,height}),active:true};
+  const items=grid.items.map((item,i)=>{
+    let rect=item.placement;
+    if(!rect){
+      const b=panelBox(base,i);
+      // Drop the empty margins around a fitted image. Keep intentional crops.
+      const fitted=item.fit==='contain'&&item.zoom===100;
+      const w=fitted?b.w-b.slackX:b.w,h=fitted?b.h-b.slackY:b.h;
+      const scale=Math.min(canvas.width/width,canvas.height/height)*(grid.items.length===1?.75:1);
+      rect={w:w*scale,h:h*scale,
+        x:(b.x+(fitted?b.cx:b.w/2))*canvas.width/width-w*scale/2,
+        y:(b.y+(fitted?b.cy:b.h/2))*canvas.height/height-h*scale/2};
+    }
+    return {...item,placement:contain(rect,canvas,grid.labels)};
+  });
+  return {...grid,canvas,items};
+}
+
+export function changeCanvasRatio(grid:FigureGrid,ratio:number):FigureGrid{
+  const {width,height}=gridLayout(grid);
+  const canvas={active:true,width,height:width/ratio};
+  const scale=Math.min(1,canvas.height/height);
+  const items=grid.items.map(item=>{
+    const {x,y,w,h}=item.placement!;
+    return {...item,placement:{x:x*scale+(width-width*scale)/2,y:y*scale+(canvas.height-height*scale)/2,w:w*scale,h:h*scale}};
+  });
+  return freeLayout({...grid,canvas,items});
+}
+
+export function sizePicture(grid:FigureGrid,rect:PicturePlacement,width:number,height=rect.h*width/rect.w){
+  const {x,y,w,h}=rect;
+  const {canvas,labels}=grid;
+  if(!canvas?.active)return rect;
+  const scale=Math.min(1,canvas.width/width,(canvas.height-(labels?90:0))/height);
+  width*=scale;height*=scale;
+  return contain({x:x+(w-width)/2,y:y+(h-height)/2,w:width,h:height},canvas,labels);
+}
+
 export function isFigureGrid(value:unknown):value is FigureGrid{
   const grid=value as FigureGrid;
   const valid=(n:number,min:number,max:number)=>Number.isFinite(n)&&n>=min&&n<=max;
+  const canvas=grid?.canvas;
+  function validPlacement(rect?:PicturePlacement){
+    if(rect===undefined)return !canvas?.active;
+    if(!canvas||!rect)return false;
+    const height=canvas.height-(grid.labels&&canvas.active?90:0);
+    return valid(rect.w,.000001,canvas.width+.001)&&valid(rect.h,.000001,height+.001)&&
+      valid(rect.x,-.001,canvas.width-rect.w+.001)&&valid(rect.y,-.001,height-rect.h+.001);
+  }
   return !!grid&&Array.isArray(grid.items)&&grid.items.length>=1&&grid.items.length<=12&&
+    (canvas===undefined||!!canvas&&typeof canvas.active==='boolean'&&valid(canvas.width,1000,4300)&&valid(canvas.height,500,26200))&&
     Number.isInteger(grid.columns)&&valid(grid.columns,1,Math.min(4,grid.items.length))&&
     valid(grid.ratio,.5,2)&&valid(grid.gap,0,10)&&typeof grid.labels==='boolean'&&
     grid.items.every(p=>p&&typeof p.src==='string'&&/^data:image\/(png|jpeg|webp|svg\+xml)[;,]/i.test(p.src)&&
       typeof p.name==='string'&&valid(p.width,1,1e6)&&valid(p.height,1,1e6)&&
       ['contain','cover'].includes(p.fit)&&[0,90,180,270].includes(p.rotation)&&
-      valid(p.zoom,100,400)&&valid(p.x,0,100)&&valid(p.y,0,100));
+      valid(p.zoom,100,400)&&valid(p.x,0,100)&&valid(p.y,0,100)&&validPlacement(p.placement));
 }
 
 export async function renderPanels(grid:FigureGrid){

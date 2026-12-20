@@ -188,7 +188,7 @@ const AcademicFigureComponent: React.FC<NodeViewProps> = ({
             <img ref={image} src={src} alt={alt} referrerPolicy="no-referrer"
               onLoad={e=>setAspect(e.currentTarget.naturalWidth/e.currentTarget.naturalHeight)}
               style={fixed?{height:frame.height,objectFit:'fill'}:undefined}
-              className="block w-full h-auto object-contain max-h-[110mm] border border-slate-200/70 bg-white"/>
+              className={'block w-full h-auto object-contain max-h-[110mm] bg-white '+(panels&&node.attrs.panels.canvas?.active?'':'border border-slate-200/70')}/>
             {isSelected&&!!aspect&&[-1,1].map(side=><button key={side} type="button" contentEditable={false}
               className="no-print absolute bottom-0 size-5 translate-y-1/2 grid place-items-center touch-none"
               style={side===1?{right:-10,cursor:'nwse-resize'}:{left:-10,cursor:'nesw-resize'}}

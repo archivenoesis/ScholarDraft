@@ -17,6 +17,7 @@ import {
   FilePlus2, Files, CopyPlus, SaveAll,
   MonitorDown,
   RefreshCw,
+  CircleHelp,
 } from 'lucide-react';
 import { FilenameMeta, PaperSize, TemplateId } from '../types/paper';
 import {
@@ -25,6 +26,7 @@ import {
 } from '../utils/academicHelpers';
 import { isDesktopApp } from '../utils/desktopBridge';
 import { getShortcutLabel } from '../utils/shortcuts';
+import { FaqButton, FaqDialog } from './Faq';
 
 interface TopBarProps {
   templateId: TemplateId;
@@ -99,6 +101,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [showFilenameMenu, setShowFilenameMenu] = useState(false);
   const [showTemplateMenu, setShowTemplateMenu] = useState(false);
   const [showFileMenu, setShowFileMenu] = useState(false);
+  const [showFaq, setShowFaq] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [savedTemplateFlash, setSavedTemplateFlash] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
@@ -147,6 +150,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     { label: 'Save & Exit', Icon: House, run: onSaveAndExit, divider: true, shortcut: getShortcutLabel('saveAndExit') },
     ...(isDesktopApp() && onCheckForUpdates ? [{ label: 'Check for Updates', Icon: RefreshCw, run: onCheckForUpdates, shortcut: desktopVersion || '' }] : []),
     { label: 'Desktop App & Releases', Icon: MonitorDown, run: onOpenDownloadsOverview },
+    { label: 'FAQ', Icon: CircleHelp, run: () => setShowFaq(true) },
   ];
 
   return (
@@ -596,6 +600,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="hidden sm:inline">View Paper</span>
         </button>
 
+        {showFaq&&<FaqDialog close={()=>setShowFaq(false)}/>}
+        {!showFileMenu&&<FaqButton className="hidden xl:inline-flex"/>}
         <button
           type="button"
           onClick={onToggleSidebar}

@@ -135,5 +135,153 @@ test('drag crops, resize on paper, frame individual pictures, reopen and export'
   await button('Select picture 2',imported).waitFor();
   assert.equal(await imported.getByLabel('Alt text').inputValue(),'Map of the two sample sites');
   await button('Cancel',imported).click();
+
+  // Use a real project save and open, with only the file picker stubbed.
+  await page.evaluate(()=>{
+    window.showSaveFilePicker=async ({suggestedName})=>window.file={
+      name:suggestedName,createWritable:async()=>({write:data=>window.saved=data,close:()=>{}}),
+      getFile:()=>new File([window.saved],suggestedName),
+    };
+    window.showOpenFilePicker=async()=>[window.file];
+  });
+  await editor.evaluate(e=>e.editor.commands.setContent('<p>Before</p><p>After</p>'));
+  await editor.evaluate(e=>e.editor.commands.setTextSelection(7));
+  await load([wide]);
+  await button('Free placement',imported).click();
+  const layout=page.getByRole('group',{name:'Panel layout'});
+  await layout.waitFor();
+  await layout.evaluate(el=>el.style.zoom='0.8');
+  const initial=await slot.boundingBox();
+  await drag(slot,24,32);
+  const moved=await slot.boundingBox();
+  assert.ok(Math.abs(moved.x-initial.x-24)<2&&Math.abs(moved.y-initial.y-32)<2);
+  await drag(button('Resize picture se'),-60,-20);
+  const resized=await slot.boundingBox();
+  assert.ok(resized.width<moved.width-45&&Math.abs(resized.width/resized.height-3)<.02);
+  await slot.press('ArrowLeft');
+  assert.ok((await slot.boundingBox()).x<resized.x);
+  await imported.getByLabel('Figure Caption').fill('A free arrangement');
+  await button('Insert Figure').click();
+  await first.waitFor();
+  const single=await attrs();
+  assert.equal(single.panels.canvas.active,true);
+  assert.equal(single.panels.labels,false);
+  assert.equal(await first.evaluate(img=>getComputedStyle(img).borderTopWidth),'0px');
+  await first.dblclick();
+  await edit.getByLabel('Picture size',{exact:true}).fill('36');
+  await button('Rotate picture',edit).click();
+  const rotated=await slot.boundingBox();
+  assert.ok(Math.abs(rotated.height/rotated.width-3)<.02);
+  await button('Restore single image',edit).click();
+  await button('Crop & resize',edit).waitFor();
+  await button('Cancel',edit).click();
+  assert.equal((await attrs()).panels.canvas.active,true);
+  await first.dblclick();
+  await button('Grid',edit).click();
+  await button('Update Figure').click();
+  await edit.waitFor({state:'hidden'});
+  assert.equal((await attrs()).panels.canvas.active,false);
+  await editor.evaluate(e=>e.editor.commands.undo());
+  assert.equal((await attrs()).panels.canvas.active,true);
+  await first.dblclick();
+  const [add]=await Promise.all([page.waitForEvent('filechooser'),button('Add pictures',edit).click()]);
+  await add.setFiles(tall);
+  const second=button('Select picture 2');
+  await second.waitFor();
+  await edit.getByLabel('Panel labels').check();
+  await edit.getByLabel('Canvas shape').selectOption('1');
+  await drag(second,2000,2000);
+  await button('Grid',edit).click();
+  await button('Free placement',edit).click();
+  const canvas=await layout.boundingBox(),corner=await second.boundingBox();
+  assert.ok(Math.abs(canvas.x+canvas.width-corner.x-corner.width)<1);
+  assert.ok(canvas.y+canvas.height>corner.y+corner.height+10);
+  await edit.getByLabel('Choose picture').selectOption('0');
+  await button('Full Page Span',edit).click();
+  if(process.env.FIGURE_SHOTS)await edit.screenshot({path:'output/free-layout.png'});
+  await button('Update Figure').click();
+  await edit.waitFor({state:'hidden'});
+  const free=await attrs();
+  assert.equal(free.panels.items.length,2);
+  assert.equal(free.caption,'A free arrangement');
+  await button('Save').click();
+  await page.waitForFunction(()=>!!window.saved);
+  await editor.evaluate(e=>e.editor.commands.setContent('<p>Temporary document</p>'));
+  await page.keyboard.press('Control+o');
+  await page.waitForFunction(()=>document.querySelector('.paper-prose')?.editor.getJSON().content.some(n=>n.type==='academicFigure'&&n.attrs.panels?.canvas?.active));
+  assert.deepEqual((await attrs()).panels,free.panels);
+  await first.dblclick();
+  await button('Resize picture sw').waitFor();
+  await button('Cancel',edit).click();
+  await page.emulateMedia({media:'print'});
+  assert.equal(await first.getAttribute('src')===free.src,true);
+  const {getDocument,OPS}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const pdf=getDocument({data:new Uint8Array(await page.pdf({format:'A4'})),verbosity:0,useSystemFonts:true});
+  let pdfSamples;
+  try{
+    const sheet=await (await pdf.promise).getPage(1);
+    assert.match((await sheet.getTextContent()).items.map(item=>item.str).join(' '),/A free arrangement/);
+    const ops=await sheet.getOperatorList();
+    const draw=ops.fnArray.indexOf(OPS.paintImageXObject);
+    assert.ok(draw>=0,'Printed page has a figure');
+    const [id]=ops.argsArray[draw];
+    const objects=id.startsWith('g_')?sheet.commonObjs:sheet.objs;
+    const {data:pixels,width:w,height:h}=await new Promise(resolve=>objects.get(id,resolve));
+    assert.equal(w,h);
+    const channels=pixels.length/(w*h);
+    pdfSamples=[[1,1],[95,80],[95,99]].map(([x,y])=>{
+      const offset=(Math.floor(y*h/100)*w+Math.floor(x*w/100))*channels;
+      return Array.from(pixels.subarray(offset,offset+3));
+    });
+  }finally{await pdf.destroy()}
+  await page.emulateMedia({media:'screen'});
+  const exported=await editor.evaluate(async el=>{
+    const {buildDocxBlob}=await import('/src/utils/exporters.ts');
+    const {blob}=await buildDocxBlob({editorJson:el.editor.getJSON(),templateId:'ieee',references:[],citationStyle:'ieee',filenameMeta:{customTitle:'Study'}});
+    return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob)});
+  });
+  const files=unzipSync(Buffer.from(exported,'base64'));
+  const doc=new TextDecoder().decode(files['word/document.xml']);
+  assert.match(doc,/A free arrangement/);
+  assert.match(doc,/w:cols [^>]*w:num="1"/);
+  assert.match(doc,/w:cols [^>]*w:num="2"/);
+  const png=files[Object.keys(files).find(path=>path.startsWith('word/media/')&&path.endsWith('.png'))];
+  const samples=await page.evaluate(async sources=>Promise.all(sources.map(async src=>{
+    const img=new Image();img.src=src;await img.decode();
+    const ctx=document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img,0,0,100,100);
+    return [[1,1],[95,80],[95,99]].map(([x,y])=>Array.from(ctx.getImageData(x,y,1,1).data));
+  })),[free.src,'data:image/png;base64,'+Buffer.from(png).toString('base64')]);
+  assert.deepEqual(samples[0],[[255,255,255,255],[161,132,190,255],[255,255,255,255]]);
+  assert.deepEqual(samples[1],samples[0]);
+  // Chromium can use lossy image compression for PDF.
+  for(const [i,rgb] of pdfSamples.entries()){
+    assert.ok(rgb.every((c,j)=>Math.abs(c-samples[0][i][j])<12),'PDF color at sample '+i+' was '+rgb);
+  }
   assert.deepEqual(errors,[]);
+});
+
+test('free layout keeps corners and labels inside the canvas and rejects malformed placements',async()=>{
+  const {isFigureGrid,freeLayout,defaultFraming,movePicture,gridLayout}=await import('../src/utils/figures.ts');
+  const picture={...defaultFraming,name:'Example',src:'data:image/png;base64,AA==',width:640,height:480};
+  const original={items:[picture,picture,picture],labels:true,columns:2,gap:3,ratio:4/3};
+  const grid=freeLayout(original);
+  assert.ok(isFigureGrid(JSON.parse(JSON.stringify(grid))));
+  assert.ok(isFigureGrid(original));
+  assert.equal(picture.placement,undefined);
+  const {width,height,label}=gridLayout(grid);
+  const rect={x:400,y:300,w:600,h:450};
+  for(const corner of ['nw','ne','sw','se']){
+    for(const drag of [-10000,10000]){
+      const left=corner.includes('w'),top=corner.includes('n');
+      const p=movePicture(grid,rect,left?-drag:drag,top?-drag:drag,corner);
+      assert.ok(p.x>=-1e-6&&p.y>=-1e-6&&p.x+p.w<=width+1e-6&&p.y+p.h+label<=height+1e-6);
+      assert.ok(Math.abs(p.w/p.h-4/3)<1e-6);
+      assert.ok(Math.abs(left?p.x+p.w-1000:p.x-400)<1e-6);
+      assert.ok(Math.abs(top?p.y+p.h-750:p.y-300)<1e-6);
+    }
+  }
+  for(const placement of [undefined,{...rect,x:-100},{...rect,w:0},{...rect,y:height},{...rect,h:NaN}]){
+    assert.equal(isFigureGrid({...grid,items:[grid.items[0],{...picture,placement},grid.items[2]]}),false);
+  }
 });
