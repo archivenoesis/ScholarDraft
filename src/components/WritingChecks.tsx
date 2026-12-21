@@ -4,7 +4,7 @@ import { BookOpenCheck, Settings2, X } from 'lucide-react';
 import type { Editor } from '@tiptap/core';
 import type { TemplateId } from '../types/paper';
 import { checkWriting, defaults, type Limits, type Warning } from '../utils/writingChecks';
-import { markWriting } from '../extensions/WritingMarks';
+import { markWriting, writingRuleAt } from '../extensions/WritingMarks';
 
 const names={ieee:'IEEE conference',apa:'APA 7',imrad:'IMRaD',slr:'Systematic review',blank:'Blank paper'};
 type Preferences={enabled:boolean; muted:string[]; limits:Limits};
@@ -50,10 +50,9 @@ export function WritingChecks({editor,template,project,workspace,compact,rightOp
   useEffect(()=>{
     const dom=editor.view.dom;
     function pick(event:MouseEvent){
-      const mark=event.target instanceof Element && event.target.closest<HTMLElement>('[data-writing-rule]');
-      if(!mark)return;
+      const id=writingRuleAt(event);
+      if(!id)return;
       event.preventDefault();
-      const id=mark.dataset.writingRule;
       showPanel();
       setSettings(false);
       setSelected(id);

@@ -87,5 +87,141 @@ test('typing latency and manuscript tools on production builds',async t=>{
      await button('Close').click();
    }
  }
+ if (!process.env.PERF_TEMPLATE || process.env.PERF_TEMPLATE === 'ieee') {
+   // Replace the earlier paper with many identical siblings. ProseMirror
+   // can reuse different DOM nodes when it moves the next column break.
+   await prose.evaluate(el=>{
+     const p=()=>({type:'paragraph',content:[{type:'text',text:'We compared the collected data with results from previous studies. '.repeat(5)}]});
+     const content=Array.from({length:900},p);
+     content[450]={type:'heading',attrs:{level:2},content:[{type:'text',text:'Results'}]};
+     el.editor.commands.setContent({type:'doc',content});
+     el.editor.commands.focus(1);
+   });
+   const settle=async()=>{
+     await page.waitForTimeout(500);
+     await page.waitForFunction(()=>{
+       const s=document.querySelector('.paper-prose').editor.storage.academicPagination;
+       return s.rafId==null && s.timerId==null && s.settleId==null;
+     });
+   };
+   const checkPages=async()=>{
+     const layout=await prose.evaluate(el=>{
+       const {metrics}=el.editor.storage.academicPagination;
+       const scale=el.closest('.paper-sheet').getBoundingClientRect().width/metrics.pageWidthPx;
+       const top=el.getBoundingClientRect().top;
+       const stride=metrics.pageHeightPx+metrics.pageGapPx;
+       const breaks=[...el.querySelectorAll('.pagination-page-break')];
+       const drift=breaks.map((entry,i)=>Math.abs((entry.getBoundingClientRect().bottom-top)/scale-(i+1)*stride));
+       return {pages:document.querySelectorAll('[data-page-card]').length,breaks:breaks.length,
+         drift:Math.max(...drift),containedSplits:el.querySelectorAll('[data-flow-height] [data-pagination-spacer]').length};
+     });
+     assert.ok(layout.pages>40);
+     assert.equal(layout.breaks,layout.pages-1);
+     assert.equal(layout.containedSplits,0);
+     assert.ok(layout.drift<1,'Page drift '+layout.drift+'px');
+     return layout.pages;
+   };
+   await settle();
+   await checkPages();
+   await page.evaluate(()=>{window.passes=0});
+   await page.keyboard.type('quick brown fox jumps over the lazy dog. ');
+   await settle();
+   const pages=await checkPages();
+   assert.equal(await page.evaluate(()=>window.passes),0,'Text wrapping should reuse measured blocks');
+   await page.keyboard.press('Enter');
+   await settle();
+   await checkPages();
+   assert.equal(await prose.evaluate(el=>el.editor.state.doc.childCount),901);
+   // IEEE gives the new paragraph an indent. The first Backspace clears
+   // the indent and the second one joins the two paragraphs.
+   await page.keyboard.press('Backspace');
+   assert.equal(await prose.evaluate(el=>el.editor.state.selection.$head.parent.attrs.firstLineIndent),0);
+   await page.keyboard.press('Backspace');
+   await settle();
+   assert.equal(await prose.evaluate(el=>el.editor.state.doc.childCount),900);
+   assert.equal(await checkPages(),pages);
+   await prose.evaluate(el=>{
+     const {editor}=el;
+     editor.commands.focus(editor.view.posAtDOM(el.querySelector('h2'),0));
+   });
+   await settle();
+   await page.evaluate(()=>{window.passes=0});
+   await page.keyboard.type('New ');
+   await settle();
+   assert.equal(await page.evaluate(()=>window.passes),0,'No full reflow per heading key');
+   assert.equal(await prose.locator('h2').textContent(),'New Results');
+   await checkPages();
+   // Check that dense writing feedback follows the viewport and remains interactive.
+   const point=await prose.evaluate(el=>{
+     const highlights=CSS.highlights?.get('writing-suggestion');
+     const viewport=el.closest('main').getBoundingClientRect();
+     for(const range of highlights??[]){
+       const box=range.getBoundingClientRect();
+       if(box.width && box.top>viewport.top+10 && box.bottom<viewport.bottom-10){
+         return {x:box.left+box.width/2,y:box.top+box.height/2,text:range.toString(),count:highlights.size};
+       }
+     }
+   });
+   assert.ok(point,'Visible suggestions after scrolling to a heading');
+   assert.equal(point.text,'We');
+   assert.ok(point.count<900,'Only nearby suggestions should need painted ranges');
+   await page.mouse.click(point.x,point.y,{button:'right'});
+   await button('Dismiss First person').click({timeout:5000});
+   await page.waitForFunction(()=>!CSS.highlights.has('writing-suggestion'));
+   await button('Close writing checks').click();
+   await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+   await settle();
+   assert.equal(await checkPages(),pages);
+
+   // Type on each side of a split, including immediately before the
+   // trailing space. Chromium can silently replace that space with a key.
+   for(const [kind,offset] of [['col',-20],['page',7],['col',-1],['page',-1]]){
+     const target=await prose.evaluate((el,{kind,offset})=>{
+       const {view}=el.editor;
+       const widgets=el.querySelectorAll('p > .continuation-space + .pagination-'+kind+'-break');
+       const widget=widgets[Math.floor(widgets.length/2)];
+       if(!widget)return;
+       const p=widget.parentElement;
+       const start=view.posAtDOM(p,0);
+       const cut=view.posAtDOM(p,[...p.childNodes].indexOf(widget));
+       const pos=cut+offset;
+       const text=view.state.doc.nodeAt(start-1).textContent;
+       el.editor.commands.focus(pos);
+       return {start,text,pos,space:text[cut-start-1]};
+     },{kind,offset});
+     assert.ok(target,'Expected a justified line at a '+kind+' break');
+     assert.equal(target.space,' ');
+     await settle();
+     await prose.evaluate(el=>{
+       window.passes=0;
+       window.sized=0;
+       window.sizes=new MutationObserver(changes=>window.sized+=changes.length);
+       window.sizes.observe(el,{subtree:true,attributeFilter:['data-edit-height']});
+     });
+     const text=offset===-1?'q':'quick brown fox jumps over the lazy dog. ';
+     const start=Date.now();
+     await page.keyboard.type(text);
+     const elapsed=Date.now()-start;
+     await settle();
+     const {sized,passes,head,contents}=await prose.evaluate((el,start)=>{
+       window.sizes.disconnect();
+       const {doc,selection}=el.editor.state;
+       return {sized:window.sized,passes:window.passes,head:selection.head,contents:doc.nodeAt(start-1).textContent};
+     },target.start);
+     const index=target.pos-target.start;
+     assert.equal(contents,target.text.slice(0,index)+text+target.text.slice(index));
+     assert.equal(head,target.pos+text.length,'Caret after typing at a '+kind+' break');
+     if(offset!==-1){
+       console.log(kind+' split paragraph',elapsed,'ms burst');
+       assert.ok(sized,'Expected a measured typing fragment');
+       assert.equal(passes,0,'Expected to reuse the rest of the paper');
+     }
+     assert.equal(await prose.locator('[data-edit-height],.flow-edit,.flow-ink').count(),0);
+     const editedPages=await checkPages();
+     await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+     await settle();
+     assert.equal(await checkPages(),editedPages);
+   }
+ }
  assert.deepEqual(errors,[]);
 });

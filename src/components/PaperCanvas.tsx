@@ -46,7 +46,17 @@ function placeMarginCaret(editor: Editor, x: number, y: number, page: DOMRect, v
   const middle = page.left + page.width / 2;
   const columns = getComputedStyle(root).columnCount === '2';
   const range = doc.createRange();
-  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const visibleTop = Math.max(page.top, viewport.top);
+  const visibleBottom = Math.min(page.bottom, viewport.bottom);
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      if (node instanceof HTMLElement && node.matches('p,h1,h2,h3,h4,li,pre')) {
+        const bounds = node.getBoundingClientRect();
+        if (bounds.bottom < visibleTop || bounds.top > visibleBottom) return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
   let best: { rect: DOMRect; field: HTMLElement | null; dy: number; dx: number } | undefined;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     // An empty paragraph (including a new blank paper) has only a trailing BR.
@@ -190,11 +200,10 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
 
     schedulePaginationPass(editor, metrics, 0);
 
-    const observedSet = new Set<Element>();
     let width=0;
     const ro = new ResizeObserver(entries => {
       const content=entries.find(entry=>entry.target===contentEl);
-      const heightOnly=entries.length===1&&content?.contentRect.width===width;
+      const heightOnly=entries.length===1 && content && (!width || content.contentRect.width===width);
       if(content)width=content.contentRect.width;
       // A wrapping line already has a scheduled layout. The resulting
       // height change must not force a second pass while the user types.
@@ -202,20 +211,9 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       schedulePaginationPass(editor, metrics, 16);
     });
 
-    const syncObservedNodes = () => {
-      if (!observedSet.has(contentEl)) {
-        ro.observe(contentEl);
-        observedSet.add(contentEl);
-      }
-      const nodeViews = contentEl.querySelectorAll('[data-node-view-wrapper]');
-      nodeViews.forEach((el) => {
-        if (!observedSet.has(el)) {
-          ro.observe(el);
-          observedSet.add(el);
-        }
-      });
-    };
-    syncObservedNodes();
+    const wrapper = '[data-node-view-wrapper]';
+    ro.observe(contentEl);
+    contentEl.querySelectorAll(wrapper).forEach(el => ro.observe(el));
 
     const handleMediaLoad = (e: Event) => {
       const target = e.target as HTMLElement | null;
@@ -226,60 +224,36 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     contentEl.addEventListener('load', handleMediaLoad, true);
     contentEl.addEventListener('error', handleMediaLoad, true);
 
-    const mo = new MutationObserver((mutations) => {
-      const hasRealMutation = mutations.some((m) => {
-        const t = m.target as HTMLElement | null;
-        if (t?.getAttribute?.('data-pagination-spacer') === 'true') return false;
-        // Updating textarea.defaultValue replaces a text node on every key.
-        // The editor transaction and resize observer track the visible grid.
-        if (t instanceof HTMLTextAreaElement && t.closest('.table-field')) return false;
-        const added = Array.from(m.addedNodes);
-        const removed = Array.from(m.removedNodes);
-        // ProseMirror schedules text edits itself, including a new text node
-        // at the start of a paragraph. Keep observing structural changes.
-        if(t?.closest?.('.paper-prose p')&&[...added,...removed].every(n=>n.nodeType===Node.TEXT_NODE))return false;
-        const allSpacers =
-          added.every(
-            (n) =>
-              n instanceof HTMLElement &&
-              n.getAttribute('data-pagination-spacer') === 'true'
-          ) &&
-          removed.every(
-            (n) =>
-              n instanceof HTMLElement &&
-              n.getAttribute('data-pagination-spacer') === 'true'
-          );
-        return !allSpacers;
-      });
-      if (hasRealMutation) {
-        syncObservedNodes();
-        schedulePaginationPass(editor, metrics, 24);
+    // ProseMirror already schedules document edits. Its own decorations
+    // (including continuation lines) must not trigger a second measurement.
+    // Watch React's independently rendered fields, and only visit changed
+    // subtrees so removed figures and tables aren't retained by the observer.
+    const observeWrapper = (el: Element) => {
+      if (contentEl.contains(el)) ro.observe(el);
+      else ro.unobserve(el);
+    };
+    const mo = new MutationObserver(mutations => {
+      let changed = false;
+      for (const {target, addedNodes, removedNodes} of mutations) {
+        if (!(target instanceof Element) || target instanceof HTMLTextAreaElement ||
+            target.hasAttribute('data-pagination-spacer')) continue;
+        const inField = target.closest(wrapper);
+        for (const node of [...addedNodes, ...removedNodes]) {
+          if (!(node instanceof Element) || node.hasAttribute('data-pagination-spacer')) continue;
+          if (inField && !target.closest('.rich-cell')) changed = true;
+          if (node.matches(wrapper)) observeWrapper(node);
+          if (node.childElementCount) node.querySelectorAll(wrapper).forEach(observeWrapper);
+        }
       }
+      if (changed) schedulePaginationPass(editor, metrics, 24);
     });
     mo.observe(contentEl, { childList: true, subtree: true });
 
-    let cancelled = false;
     const onFontLoad = () => schedulePaginationPass(editor, metrics);
     document.fonts?.addEventListener('loadingdone', onFontLoad);
-    if (document.fonts && typeof document.fonts.ready?.then === 'function') {
-      void document.fonts.ready.then(() => {
-        if (!cancelled) {
-          schedulePaginationPass(editor, metrics, 16);
-        }
-      });
-    }
-
-    const postMountTimer = window.setTimeout(() => {
-      if (!cancelled) {
-        syncObservedNodes();
-        schedulePaginationPass(editor, metrics, 0);
-      }
-    }, 120);
 
     return () => {
-      cancelled = true;
       document.fonts?.removeEventListener('loadingdone', onFontLoad);
-      window.clearTimeout(postMountTimer);
       contentEl.removeEventListener('load', handleMediaLoad, true);
       contentEl.removeEventListener('error', handleMediaLoad, true);
       mo.disconnect();
@@ -566,6 +540,79 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     if(!target.closest('[data-node-view-wrapper]'))onClearBlockSelection?.();
   };
 
+  // Editing changes statistics and file state frequently. Reuse the page
+  // backgrounds until a visible page setting changes.
+  const pageCards = React.useMemo(() => Array.from({ length: pageCount }, (_, i) => {
+      const topPx = i * pageStridePx;
+      return (
+        <div
+          key={i}
+          data-page-card="true"
+          aria-hidden="true"
+          className="paper-page-card"
+          style={{
+            top: `${topPx}px`,
+            height: `${pageHeightPx}px`,
+          }}
+        >
+          {!isViewMode && (
+            <div className="paper-margin-guide pointer-events-none absolute inset-0">
+              <div
+                className="absolute border-r border-b border-slate-300/75 w-3 h-3"
+                style={{
+                  top: marginTop,
+                  left: marginH,
+                  transform: 'translate(-100%, -100%)',
+                }}
+              />
+              <div
+                className="absolute border-l border-b border-slate-300/75 w-3 h-3"
+                style={{
+                  top: marginTop,
+                  right: marginH,
+                  transform: 'translate(100%, -100%)',
+                }}
+              />
+              <div
+                className="absolute border-r border-t border-slate-300/75 w-3 h-3"
+                style={{
+                  bottom: marginBottom,
+                  left: marginH,
+                  transform: 'translate(-100%, 100%)',
+                }}
+              />
+              <div
+                className="absolute border-l border-t border-slate-300/75 w-3 h-3"
+                style={{
+                  bottom: marginBottom,
+                  right: marginH,
+                  transform: 'translate(100%, 100%)',
+                }}
+              />
+            </div>
+          )}
+
+          {settings&&(!settings.skipFirst||i>0)&&areas.map(area=>(
+            <div key={area} data-page-area={area} className="absolute grid items-center text-[10pt] text-slate-800"
+              style={{left:marginH,right:marginH,fontFamily:marginFont,
+                ...(area==='header'?{top:0,height:marginTop}:{bottom:0,height:marginBottom})}}>
+              {positions.map(pos=><span key={pos} style={{gridArea:'1/1',textAlign:pos,whiteSpace:'pre'}}>
+                {pageText(settings[area][pos],i+1,pageCount)}
+              </span>)}
+            </div>
+          ))}
+          {!isViewMode && templateId !== 'apa' && !settings && (
+            <div className="paper-page-guide pointer-events-none absolute top-2.5 right-4 text-[10px] font-mono-tabular text-slate-400">
+              {paperSize.toUpperCase()} · Page {i + 1}
+            </div>
+          )}
+        </div>
+      );
+    }), [
+    pageCount, pageStridePx, pageHeightPx, isViewMode, templateId, paperSize,
+    marginTop, marginBottom, marginH, marginFont, settings,
+  ]);
+
   return (
     <main
       ref={mainRef}
@@ -613,73 +660,7 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
         >
           {settings&&<style media="print">{pagePrintStyle(settings,marginFont)}</style>}
           {/* Distinct Separated Page Cards */}
-          {Array.from({ length: pageCount }, (_, i) => {
-            const topPx = i * pageStridePx;
-            return (
-              <div
-                key={i}
-                data-page-card="true"
-                aria-hidden="true"
-                className="paper-page-card"
-                style={{
-                  top: `${topPx}px`,
-                  height: `${pageHeightPx}px`,
-                }}
-              >
-                {!isViewMode && (
-                  <div className="paper-margin-guide pointer-events-none absolute inset-0">
-                    <div
-                      className="absolute border-r border-b border-slate-300/75 w-3 h-3"
-                      style={{
-                        top: marginTop,
-                        left: marginH,
-                        transform: 'translate(-100%, -100%)',
-                      }}
-                    />
-                    <div
-                      className="absolute border-l border-b border-slate-300/75 w-3 h-3"
-                      style={{
-                        top: marginTop,
-                        right: marginH,
-                        transform: 'translate(100%, -100%)',
-                      }}
-                    />
-                    <div
-                      className="absolute border-r border-t border-slate-300/75 w-3 h-3"
-                      style={{
-                        bottom: marginBottom,
-                        left: marginH,
-                        transform: 'translate(-100%, 100%)',
-                      }}
-                    />
-                    <div
-                      className="absolute border-l border-t border-slate-300/75 w-3 h-3"
-                      style={{
-                        bottom: marginBottom,
-                        right: marginH,
-                        transform: 'translate(100%, 100%)',
-                      }}
-                    />
-                  </div>
-                )}
-
-                {settings&&(!settings.skipFirst||i>0)&&areas.map(area=>(
-                  <div key={area} data-page-area={area} className="absolute grid items-center text-[10pt] text-slate-800"
-                    style={{left:marginH,right:marginH,fontFamily:marginFont,
-                      ...(area==='header'?{top:0,height:marginTop}:{bottom:0,height:marginBottom})}}>
-                    {positions.map(pos=><span key={pos} style={{gridArea:'1/1',textAlign:pos,whiteSpace:'pre'}}>
-                      {pageText(settings[area][pos],i+1,pageCount)}
-                    </span>)}
-                  </div>
-                ))}
-                {!isViewMode && templateId !== 'apa' && !settings && (
-                  <div className="paper-page-guide pointer-events-none absolute top-2.5 right-4 text-[10px] font-mono-tabular text-slate-400">
-                    {paperSize.toUpperCase()} · Page {i + 1}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+          {pageCards}
 
           {/* TipTap WYSIWYG Document Content */}
           <div ref={contentRef} className="relative z-10">

@@ -485,6 +485,11 @@
     white-space: normal;
     word-spacing: var(--continuation-spacing);
   }
+  /* Let the final space hang at the edge without collapsing it or wrapping
+     it onto a line of its own in the editable surface. */
+  .paper-prose:not([data-measuring]) .continuation-space {
+    white-space: pre-wrap;
+  }
   .paper-prose [data-table-part] {
     break-inside: avoid;
   }
@@ -912,16 +917,43 @@
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
   }
-}
-
-@media screen {
-  .paper-prose:not([data-measuring]) > p.measured-paragraph {
-    content-visibility: auto;
-    contain-intrinsic-block-size: auto var(--paragraph-height);
+  .paper-prose ::highlight(writing-suggestion),
+  .paper-prose::highlight(writing-suggestion) {
+    text-decoration: underline wavy #c47b0c;
   }
 }
 
 @media screen {
+  /* Keep the active paragraph local to its column. Offscreen paragraphs
+     retain real text so scrolling never has to reveal and reflow them. */
+  .paper-template-ieee .paper-prose:not([data-measuring]) [data-flow-height]:not(:has([data-pagination-spacer])) {
+    contain: layout size;
+    contain-intrinsic-block-size: attr(data-flow-height px);
+  }
+
+  /* Only a complete, unbroken run beside a spacer may become a block.
+     The outer box reserves its height while the inner text wraps freely. */
+  .paper-template-ieee .paper-prose:not([data-measuring]) > p {
+    &[data-edit-height] {
+      --edit-height: attr(data-edit-height px);
+    }
+    & > .flow-edit:is(:first-child:has(+ [data-pagination-spacer]), [data-pagination-spacer] + :last-child) {
+      display: block;
+      text-indent: 0;
+      &:first-child {
+        text-indent: inherit;
+        text-align-last: justify;
+      }
+      & > .flow-ink:only-child {
+        display: block;
+      }
+      [data-edit-height] > & {
+        contain: layout size;
+        contain-intrinsic-block-size: var(--edit-height);
+      }
+    }
+  }
+
   /* Single-column papers do not need Chromium's multi-column layout. */
   :is(.paper-template-blank,.paper-template-imrad,.paper-template-apa,.paper-template-slr) .paper-prose:not([data-measuring]) {
     column-count: auto;

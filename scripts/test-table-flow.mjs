@@ -135,5 +135,35 @@ test('long tables continue across pages with one editable grid and repeatable he
     assert.equal(await prose.locator('[data-table-part]').count(),1);
     assert.equal(await page.locator('[data-page-card]').count(),1);
   }
+  await t.test('an edit before several full-width tables settles in a single pagination cycle',async()=>{
+    await page.getByLabel('Paper Zoom Percentage').fill('85');
+    await page.getByLabel('Paper Zoom Percentage').press('Enter');
+    const sample='We compared the collected data with results from previous studies. ';
+    await prose.evaluate((el,text)=>{
+      const content=Array.from({length:145},(_,i)=>i%50===4
+        ? {type:'academicTable',attrs:{id:'wide-'+i,title:'Study Results',span:'full',
+            rows:Array.from({length:i<50?12:4},(_,j)=>['A'+j,'B'+j,'C'+j])}}
+        : {type:'paragraph',content:[{type:'text',text:text.repeat(5)}]});
+      el.editor.commands.setContent({type:'doc',content});
+    },sample);
+    await settle();
+    await prose.evaluate((el,text)=>el.editor.commands.insertContentAt(1,text),sample);
+    await settle();
+    const positions=()=>prose.evaluate(el=>{
+      const top=el.getBoundingClientRect().top;
+      return [...el.querySelectorAll(':scope > p, [data-table-part]')].map(block=>{
+        const rect=block.getBoundingClientRect();
+        return [rect.left,rect.top-top,rect.height];
+      });
+    });
+    const edited=await positions();
+    assert.equal(await prose.locator('[data-table-layout]').count(),3);
+    await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+    await settle();
+    const fresh=await positions();
+    assert.equal(edited.length,fresh.length);
+    edited.forEach((rect,i)=>assert.ok(rect.every((value,j)=>Math.abs(value-fresh[i][j])<0.5),
+      'Block '+i+' moved on a fresh layout'));
+  });
   assert.deepEqual(errors,[]);
 });
