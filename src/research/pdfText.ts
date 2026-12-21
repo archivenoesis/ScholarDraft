@@ -3,7 +3,7 @@ import {tokenCount} from './offline.mjs';
 
 export type PdfLine = {text:string;x:number;y:number;size:number;end?:number};
 export type PdfExclusions = Record<'tables'|'figures'|'equations'|'keywords'|'subheadings',number> & {algorithms?:number};
-export type PdfInput = {name:string;pages:number;empty:number;sections:Section[];words:number;excluded:PdfExclusions};
+export type PdfInput = {name:string;pages:number;empty:number;sections:Section[];words:number;excluded:PdfExclusions;sourceReport?:boolean};
 type Item = {str:string;transform:number[];width:number;height:number;hasEOL:boolean};
 
 // Preserve the document's content order (often already column by column).
@@ -63,7 +63,49 @@ function columnOrder(lines:PdfLine[]){
   return ordered;
 }
 
-const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|theoretical framework|experimental design|(?:related work|related literature|literature review)(?: and research gaps?)?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendi(?:x|ces)(?: [a-z0-9])?(?:[.:—–-]\s*.+)?|supplementary material)\s*[:.]?$/i;
+const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|(?:theoretical|conceptual) framework|experimental design|(?:related work|(?:review of )?related literature|literature review)(?: and (?:research gaps?|(?:conceptual|theoretical) framework))?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendi(?:x|ces)(?: [a-z0-9])?(?:[.:—–-]\s*.+)?|supplementary material)\s*[:.]?$/i;
+
+// A scan includes another document inside a report. Identify the wrapper by
+// its layout and branding, independent of the file's name or reported result.
+// undefined denotes an ordinary paper, null an incomplete or unfamiliar scan.
+export function scanManuscript(pages:PdfLine[][]):PdfLine[][]|null|undefined {
+  const top=pages[0]?.slice(0,32);
+  if(!top||!/^Version \d{4}-\d\d-\d\d\b/.test(top[0]?.text??''))return;
+  const report=top.findIndex(l=>l.text==='AI Report');
+  const probability=top.findIndex(l=>l.text==='AI Probability');
+  const plagiarism=top.findIndex(l=>l.text==='Plagiarism');
+  if(report<0||report>3||probability<=report||plagiarism<=probability||
+    !top.some(l=>/\bgptzero\.me\b/i.test(l.text)))return;
+  // The title can wrap. The date closes the last line, including in reports
+  // of pasted text. The FAQ starts on a fresh page with a repeated header.
+  const title=top.findIndex((l,i)=>i>plagiarism&&l.size>=top[report].size*.9&&
+    /-\s*\d{1,2}\/\d{1,2}\/\d{4}$/.test(l.text));
+  const faq=pages.findIndex((page,i)=>i>0&&page[0]?.text===top[0].text&&
+    page.slice(1,6).some(l=>l.text==='FAQs')&&page.slice(1,7).some(l=>l.text==='What is GPTZero?'));
+  if(title<0||faq<1)return null;
+  const body=pages.slice(0,faq).map((p,i)=>p.slice(i?0:title+1));
+  const last=body.slice().reverse().find(page=>page.length>0);
+  if(!last)return null;
+  if(last.at(-1)?.text==='High Human Impact High AI Impact')last.pop();
+  else if(last.at(-1)?.text==='High AI Impact'&&last.at(-2)?.text==='High Human Impact')last.splice(-2);
+  // Rejoin isolated heading markers, including across page breaks. Leave
+  // the title on its own page so paragraph navigation still points there.
+  let previous:PdfLine[]|undefined;
+  for(const page of body){
+    for(let i=0;i<page.length;i++){
+      const before=i?page:previous;
+      const marker=before?.[i?i-1:before.length-1]?.text;
+      const line=page[i];
+      if(!before||!marker||!(/^[IVXLCDM]+\.$/.test(marker)&&heading.test(line.text)||
+        /^[A-Z]\.$/.test(marker)&&subsection.test(marker+' '+line.text)))continue;
+      page[i]={...line,text:marker+' '+line.text};
+      if(i)page.splice(--i,1);
+      else before.pop();
+    }
+    if(page.length)previous=page;
+  }
+  return body;
+}
 
 const table=/^table\s+(?:[ivxlcdm]+|\d+)(?:$|[.:—–-](?:\s|$))/i;
 const figure=/^fig(?:ure)?\.?\s*\d+[a-z]?(?:$|[.:—–-](?:\s|$))/i;
@@ -92,7 +134,7 @@ function bodySize(pages:PdfLine[][]){
 
 // A caption alone isn't permission to discard the next paragraph. Look
 // for smaller type, repeated cells, or numeric rows next to the label.
-function excludedLines(lines:PdfLine[],body:number){
+function excludedLines(lines:PdfLine[],body:number,sourceReport:boolean){
   const omit=new Map<number,keyof PdfExclusions>();
   const small=(l:PdfLine)=>l.size<body*.95;
   const grid=(i:number)=>{
@@ -125,7 +167,7 @@ function excludedLines(lines:PdfLine[],body:number){
       for(let j=i+1;j<lines.length;j++){
         const prev=lines[j-1],next=lines[j],gap=prev.y-next.y;
         if(heading.test(next.text)||subsection.test(next.text)||figure.test(next.text)||table.test(next.text)||marker.test(next.text)||
-          gap<0||gap>1.55*size||Math.abs(next.size-size)>.08*size||next.x>prev.x+.8*size)break;
+          gap<0||gap>(sourceReport?2:1.55)*size||Math.abs(next.size-size)>.08*size||next.x>prev.x+.8*size)break;
         if((label==='keywords'||!small(line))&&sentenceEnd.test(prev.text))break;
         if(label==='keywords'){
           // A comma elsewhere in the keyword list cannot establish that
@@ -161,7 +203,7 @@ export const emptyExclusions=():PdfExclusions=>({tables:0,figures:0,equations:0,
 export function exclusionSummary(excluded:PdfExclusions){
   return Object.entries(excluded).filter(([,n])=>n).map(([name,n])=>n.toLocaleString()+' in '+name).join(', ');
 }
-export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
+export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions(),sourceReport=false) {
   const sections:Section[]=[];
   const body=bodySize(pages);
   const edges=new Map<string,number>();
@@ -176,7 +218,7 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
   let started=false;
   outer: for(const [index,lines] of pages.entries()){
     previous=undefined;
-    const omit=excludedLines(lines,body);
+    const omit=excludedLines(lines,body,sourceReport);
     for(const [i,line] of lines.entries()){
       let text=line.text;
       if((i===0||i===lines.length-1)&&(edges.get(text)??0)>=2)continue;
@@ -187,7 +229,10 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
           sections.push(current);
         }
         const continuation=i>0&&omit.get(i-1)===label;
-        if(!continuation)current.paragraphPages!.push(index+1);
+        if(!continuation){
+          (current.blockParagraphs??=[])[current.paragraphPages!.length]=true;
+          current.paragraphPages!.push(index+1);
+        }
         current.text+=(continuation?' ':current.text?'\n':'')+text;
         previous=undefined;
         continue;
@@ -219,7 +264,7 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions()) {
       }
       const gap=previous?previous.y-line.y:0;
       const paragraph=!current.text||list||omit.get(i-1)==='tables'||omit.get(i-1)==='equations'||(!previous||gap<0 ? sentenceEnd.test(current.text) :
-        gap>1.52*previous.size||(line.x-previous.x>.85*previous.size&&sentenceEnd.test(previous.text)));
+        gap>(sourceReport?2:1.52)*previous.size||(line.x-previous.x>.85*previous.size&&sentenceEnd.test(previous.text)));
       if(paragraph)current.paragraphPages!.push(index+1);
       if(!paragraph&&/[a-z]-$/.test(current.text)&&/^[a-z]/.test(text)){
         current.text=current.text.slice(0,-1)+text;

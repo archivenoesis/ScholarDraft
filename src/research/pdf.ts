@@ -3,18 +3,24 @@ import {readManuscript} from '../utils/pdfImport';
 import {makePaper} from '../utils/pdfLayout';
 import {scoringText,sectionsOf} from './sections';
 import {PdfProblem} from '../utils/pdfReader';
-import {emptyExclusions,linesOf,pdfSections,type PdfInput,type PdfLine} from './pdfText';
+import {emptyExclusions,linesOf,pdfSections,scanManuscript,type PdfInput,type PdfLine} from './pdfText';
 import {tokenCount} from './offline.mjs';
 
 export async function readPdf(file:File,signal:AbortSignal,progress:(s:string)=>void):Promise<PdfInput>{
   const pages:PdfLine[][]=[];
+  let manuscript:PdfLine[][]|undefined;
   const draft=await readManuscript(file,signal,progress,{
     onPage:items=>pages.push(linesOf(items)),
     // Structured manuscripts need the same column, table and equation recovery
     // as imports. Keep the fast line reader for unstructured text.
-    useLayout:()=>pages.some(lines=>lines.some(({text})=>
-      /^(?:(?:[IVXLCDM]+|\d+)\.\s+[A-Z]|(?:Table|Algorithm)\s+(?:[IVXLCDM]+|\d+)\b)/i.test(text)||
-      (text.length<120&&/[=∑∫≈≤≥∝√±≠]/.test(text))))
+    useLayout:()=>{
+      const scan=scanManuscript(pages);
+      if(scan===null)throw new PdfProblem('Could not separate the paper from this scan report. Choose the original PDF.');
+      manuscript=scan;
+      return !scan&&pages.some(lines=>lines.some(({text})=>
+        /^(?:(?:[IVXLCDM]+|\d+)\.\s+[A-Z]|(?:Table|Algorithm)\s+(?:[IVXLCDM]+|\d+)\b)/i.test(text)||
+        (text.length<120&&/[=∑∫≈≤≥∝√±≠]/.test(text))));
+    }
   });
   signal.throwIfAborted();
   const excluded=emptyExclusions();
@@ -36,13 +42,14 @@ export async function readPdf(file:File,signal:AbortSignal,progress:(s:string)=>
       return pageNumbers[page];
     });
     sections=sectionsOf(blocks,paper.templateId).map((section,pos)=>({
-      ...section,pos,page:locations[section.pos],paragraphPages:section.ranges.map(r=>locations[r.block?r.from:r.from-1]),ranges:[]
+      ...section,pos,page:locations[section.pos],paragraphPages:section.ranges.map(r=>locations[r.block?r.from:r.from-1]),
+      blockParagraphs:section.ranges.map(r=>!!r.block),ranges:[]
     }));
   }
-  if(!sections.length)sections=pdfSections(pages,excluded);
+  if(!sections.length)sections=pdfSections(manuscript??pages,excluded,!!manuscript);
   const words=sections.reduce((n,s)=>n+tokenCount(scoringText(s.text)),0);
-  if(!sections.length||!pages.some(p=>p.some(l=>/\p{L}/u.test(l.text)))){
+  if(!sections.length||!(manuscript??pages).some(p=>p.some(l=>/\p{L}/u.test(l.text)))){
     throw new PdfProblem('No selectable prose found. Run OCR on scanned pages, then import the searchable PDF.');
   }
-  return {name:file.name,sections,words,excluded,pages:pages.length,empty:pages.filter(p=>!p.length).length};
+  return {name:file.name,sections,words,excluded,sourceReport:!!manuscript,pages:pages.length,empty:pages.filter(p=>!p.length).length};
 }

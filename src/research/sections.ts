@@ -10,6 +10,7 @@ export interface Section {
   text: string;
   page?: number;
   paragraphPages?: number[];
+  blockParagraphs?: boolean[];
   paragraph?: number;
   endParagraph?: number;
   ranges: {from:number;to:number;block?:boolean;list?:number;subsection?:string}[];

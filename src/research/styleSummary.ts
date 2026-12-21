@@ -6,10 +6,12 @@ export const styleNote='Style percentages count words in matching passages. A pa
 
 // Keep the measured number visible. A high passage average can come entirely
 // from scores held for review. A separate whole-paper match still counts.
-export function reviewedBand(score:number,rows:Measurement[],paper?:DocumentScore,rewriteReview=false){
+export function reviewedBand(score:number,rows:Measurement[],paper?:DocumentScore,rewriteReview=false,technicalReview=false){
   const band=scoreBand(score);
   if(rewriteReview&&band.min<40)
     return {held:true,headline:'Uncertain',label:'Uncertain · Review possible rewriting'};
+  if(technicalReview&&band.min<40)
+    return {held:true,headline:'Uncertain',label:'Uncertain · Review technical passages'};
   const paperHigh=paper&&paper.score>=75&&(paper.whole>=75||(paper.enhancedPaper?.points??0)>=75);
   const unsupportedHigh=band.min===75&&!paperHigh&&!rows.some(r=>r.signal==='higher'&&r.value>=75&&!r.extra?.conflict);
   const disputedLow=!paper&&band.min<40&&rows.every(r=>r.signal==='uncertain'||r.extra?.conflict);

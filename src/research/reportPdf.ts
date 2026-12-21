@@ -17,6 +17,7 @@ import {comparisonVersion} from './offline.mjs';
 import {version as networkVersion} from './deep-manifest.json';
 import {MIN_WORDS} from './offline.mjs';
 import {exclusionSummary} from './pdfText';
+import {technicalNote,technicalSummary} from './paperEvidence';
 
 pdfMake.addVirtualFileSystem(fonts);
 pdfMake.setUrlAccessPolicy(() => false);
@@ -130,6 +131,7 @@ function priorities(review:Review,s:Summary,strict:boolean,held:boolean):Content
   const related=review.findings.flatMap((row,index)=>reviewInContext(row,review.paper)?[index]:[]);
   const notes:Content[]=[{text:action,bold:true,color:ink,linkToDestination:anchor(s.flagged?i:related[0]??i)}];
   const local=review.findings.reduce((n,f)=>n+localFlags(f.highlights,strict).length,0);
+  if(review.findings.some(f=>f.technical))notes.push(field('Technical passages to review',technicalNote+' See passage details.'));
   if(local)notes.push(note(local+' shorter '+(local===1?'passage':'passages')+' flagged separately. See the passage details. These checks do not change the overall score.'));
   if(related.length){
     notes.push({text:['Review the paper match in ',...related.map((index,j)=>({
@@ -165,7 +167,7 @@ function priorities(review:Review,s:Summary,strict:boolean,held:boolean):Content
 function overview(review:Review,strict:boolean):Content[] {
   const rows=review.findings.flatMap(f=>f.result?[f.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
-  const overall=reviewedBand(summary?.score??0,rows,review.paper,!!review.rewrite);
+  const overall=reviewedBand(summary?.score??0,rows,review.paper,!!review.rewrite,review.findings.some(f=>f.technical));
   const scope=review.sectionOnly?(review.pdf?'PDF section':'Editor section'):review.pdf?'Imported PDF':review.selected?'Editor selection':'Editor paper';
   const content:Content[]=[
     {text:'AI Check report',fontSize:26,bold:true,color:charcoal,id:'overview'},
@@ -283,6 +285,7 @@ function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Re
     const groups=groupComparison(r,f.highlights??[],strict);
     if(groups)stack.push(note(groups));
     const flags=localFlags(f.highlights,strict);
+    if(f.technical)stack.push(field('Technical review',technicalSummary(f.technical)+'. '+technicalNote));
     if(flags.length)stack.push(field('Separate flags',flags.map(({index,reading})=>'Highlight '+(index+1)+' · '+displayScore(reading.value)).join('   /   ')));
     if(f.probe)stack.push(field('Sentence check',probeSummary(r,f.probe)+' Length and context also change in this test.'));
   }
@@ -416,7 +419,7 @@ export function impactDefinition(review:Review,texts:string[],hits:Impact[][]):T
     footer:(page,total)=>({columns:[{text:'Page '+page+' of '+total,color:slate,fontSize:9,margin:[0,5,0,0]},legend],margin:[40,15,40,0]}),
     content:[
       {text:'Sentence highlights',fontSize:23,bold:true,color:ink},
-      {text:titleCase(review.mode)+' overall   '+score(summary.score)+'    ·    '+reviewedBand(summary.score,rows,review.paper,!!review.rewrite).label,fontSize:12,bold:true,color:accent,margin:[0,4,0,6]},
+      {text:titleCase(review.mode)+' overall   '+score(summary.score)+'    ·    '+reviewedBand(summary.score,rows,review.paper,!!review.rewrite,review.findings.some(f=>f.technical)).label,fontSize:12,bold:true,color:accent,margin:[0,4,0,6]},
       ...(review.rewrite?[note(rewriteSummary(review.rewrite)+' '+rewriteNote)]:[]),
       note(impactGuide+' Each comparison omits one sentence. The colors cannot establish authorship.'),
       ...paragraphs,

@@ -1,5 +1,5 @@
 import type {Node} from '@tiptap/pm/model';
-import {tracePaperMatch,tokenCount,rewritePattern,singleBodyStructure,type PaperExample,type Measurement,type RewritePattern} from './offline.mjs';
+import {tracePaperMatch,tokenCount,rewritePattern,singleBodyStructure,technicalContext,displayScore,type PaperExample,type Measurement,type RewritePattern} from './offline.mjs';
 import {locate,sentencesOf} from './revisionAdvice';
 import {scoringSource,scoringText,type Section} from './sections';
 
@@ -8,6 +8,49 @@ export type Example=Omit<PaperExample,'index'>&{
   start:number;end:number;ranges?:Section['ranges'];
 };
 export type PaperEvidence={tested:number;examples:Example[]};
+export type TechnicalEvidence={
+  start:number;end:number;words:number;points:number;
+  first:number;last:number;page?:number;ranges?:Section['ranges'];
+};
+
+// The original reading retains tables and equations. Mask known blocks in
+// the second pass without changing positions in the normalized text.
+export async function checkTechnical(unit:Section,row:Measurement,signal:AbortSignal,doc?:Node):Promise<TechnicalEvidence|undefined>{
+  if(unit.kind!=='body'||unit.paragraph!=null||!row.enhanced||row.words<350||row.words>20000||
+    row.extra?.conflict||row.comparison.match==='edited'||row.comparison.match==='ambiguous')return;
+  const source=scoringSource(unit.text);
+  const blocks=unit.blockParagraphs??unit.ranges.map(r=>!!r.block);
+  const input=source.text.split('\n').map((line,i)=>blocks[i]?' '.repeat(line.length):line).join('\n');
+  const match=await technicalContext(input,signal);
+  if(!match)return;
+  const start=source.offset(match.start),end=source.offset(match.end);
+  if(scoringText(unit.text.slice(start,end))!==source.text.slice(match.start,match.end))return;
+  const first=unit.text.slice(0,start).split('\n').length;
+  const last=first+unit.text.slice(start,end).split('\n').length-1;
+  const page=unit.paragraphPages?.[first-1]??unit.page;
+  const evidence={start,end,first,last,page,words:match.words,points:match.points};
+  if(!doc)return evidence;
+  // Only offer navigation when every prose span maps to the original.
+  const lines=unit.text.split('\n');
+  if(lines.length!==unit.ranges.length)return evidence;
+  const ranges:Section['ranges']=[];
+  let pos=0;
+  for(const [i,line] of lines.entries()){
+    const left=Math.max(0,start-pos),right=Math.min(line.length,end-pos);
+    pos+=line.length+1;
+    if(left>=right||blocks[i])continue;
+    const range=locate(line,[unit.ranges[i]],doc,left,right-left);
+    if(!range)return evidence;
+    ranges.push(...range);
+  }
+  return ranges.length?{...evidence,ranges}:evidence;
+}
+
+export function technicalSummary(t:TechnicalEvidence){
+  const location=(t.page?'Page '+t.page+' · ':'')+(t.first===t.last?'Paragraph '+t.first:'Paragraphs '+t.first+'–'+t.last);
+  return location+' · '+t.words+' words compared · Lower of two readings '+displayScore(t.points)+'/100';
+}
+export const technicalNote='Two overlapping samples scored at least 75 on the technical writing comparison after filtering recognized tables and formulas. Human technical writing can match too. This check adds no points or flags.';
 type RewriteExample=RewritePattern['examples'][number]&{ranges?:Section['ranges'];page?:number;sentence?:number};
 export type RewriteEvidence=Omit<RewritePattern,'examples'|'linked'>&{
   linked?:number;regions?:3;examples:RewriteExample[];

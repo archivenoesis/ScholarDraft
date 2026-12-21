@@ -7,12 +7,12 @@ import {once} from 'node:events';
 import express from 'express';
 import Papa from 'papaparse';
 import {chromium} from 'playwright-core';
-import {emptyExclusions,pdfSections,linesOf} from '../src/research/pdfText.ts';
+import {emptyExclusions,pdfSections,linesOf,scanManuscript} from '../src/research/pdfText.ts';
 import {paragraphsOf,reviewUnits,scoringText} from '../src/research/sections.ts';
 import {revisionChecks,skippedAdvice,revisionText,probePassage,probeSummary,promptsIn,sentencesOf,replaceSpan,suggestedParagraph,trialParagraphs} from '../src/research/revisionAdvice.ts';
 import {highlightGroups,highlightClass,scoreReason,highlightTitle,groupComparison,localFlags} from '../src/research/passageHighlights.ts';
 import {checkReport} from './check-report.mjs';
-import {paperCandidates,checkRewriting,rewriteSummary} from '../src/research/paperEvidence.ts';
+import {paperCandidates,checkRewriting,rewriteSummary,checkTechnical,technicalSummary} from '../src/research/paperEvidence.ts';
 import {reviewedBand} from '../src/research/styleSummary.ts';
 import {compareMeasurements} from '../src/components/DraftComparison.tsx';
 import {applyPdfTrial} from '../src/research/applyTrial.ts';
@@ -448,6 +448,55 @@ test('group short prose once, inside the section and without crossing editor gap
   assert.deepEqual(grouped.map(r=>r.pos),[5,31]);
   assert.equal(paragraphsOf([{...section(short,short),ranges:[{from:2,to:3,block:true}]}],true).length,1);
   assert.equal(paragraphsOf(sections,false).length,10);
+});
+
+test('scan wrapper is isolated from the paper regardless of verdict or title wrapping',()=>{
+  const line=(text,y,size=10)=>({text,x:40,y,size});
+  const version=line('Version 2026-01-01-base',812);
+  const footer=[version,line('FAQs',774,14),line('What is GPTZero?',730),line('Report help text.',708)];
+  const first=[version,line('AI Report',770,14),line('AI Generated',700,24),line('AI Probability',640,14),
+    line('100%',600,24),line('Plagiarism',640,14),line('See gptzero.me for details.',558,9),
+    line('A long report title',505,14),line('- 12/20/2026',485,14),
+    line('Author and affiliation',460),line('Abstract—We selected the',415),line('first site.',399),
+    line('Keywords—water,',377),line('soil.',361),
+    line('I.',320),line('INTRODUCTION',304),line('Our introduction.',270),line('II.',50)];
+  const second=[line('REVIEW OF RELATED LITERATURE',780),line('We compared the sites.',748),line('III. METHODS',716),
+    line('A.',684),line('Experimental design',668),line('Each site was measured.',636),line('IV. CONCLUSION',604),
+    line('The two sites differed.',572),line('High Human Impact High AI Impact',540)];
+  const pages=[first,second,[],footer,[line('More help.',780)]];
+  const original=structuredClone(pages);
+  const scan=scanManuscript(pages);
+  assert.deepEqual(pages,original);
+  const rows=pdfSections(scan,undefined,true);
+  assert.deepEqual(rows.map(s=>[s.kind,s.page,s.text]),[
+    ['abstract',1,'We selected the first site.'],['introduction',1,'Our introduction.'],
+    ['body',2,'We compared the sites.'],['body',2,'Each site was measured.'],['conclusion',2,'The two sites differed.']
+  ]);
+  first[2].text='Human Generated';
+  first[4].text='0%';
+  assert.deepEqual(scanManuscript(pages),scan);
+  assert.equal(scanManuscript([first,second]),null);
+  assert.equal(scanManuscript([first.filter(l=>l.size!==14||l.y>510),second,footer]),null);
+  assert.equal(scanManuscript([second,footer]),undefined);
+  assert.equal(scanManuscript([[version,line('Research on AI Probability',760),line('GPTZero',730)]]),undefined);
+});
+
+test('technical review is advisory, honours exclusions and only holds low summaries',async()=>{
+  const section={kind:'body',pos:0,ranges:[],text:sample.repeat(5)};
+  const row={words:540,comparison:{match:null},enhanced:true};
+  const controller=new AbortController();
+  controller.abort();
+  const check=(patch,unit=section)=>checkTechnical(unit,{...row,...patch},controller.signal);
+  for(const patch of [{enhanced:false},{words:349},{words:20001},{extra:{conflict:true}},
+    {comparison:{match:'ambiguous'}},{comparison:{match:'edited'}}])assert.equal(await check(patch),undefined);
+  assert.equal(await check({},{...section,kind:'abstract'}),undefined);
+  assert.equal(await check({},{...section,paragraph:1}),undefined);
+  await assert.rejects(check({}),{name:'AbortError'});
+  assert.equal(reviewedBand(39,[row],undefined,false,true).headline,'Uncertain');
+  assert.equal(reviewedBand(39,[row]).headline,'Low AI signal');
+  for(const score of [40,75])assert.deepEqual(reviewedBand(score,[row],undefined,false,true),reviewedBand(score,[row]));
+  const note=technicalSummary({page:2,first:3,last:4,words:409,points:81.52});
+  assert.match(note,/Page 2 .*Paragraphs 3–4 .*409 words .*81.5\/100/);
 });
 
 test('PDF research gap and theory sections are scored separately from the introduction',()=>{

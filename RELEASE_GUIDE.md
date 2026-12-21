@@ -47,6 +47,10 @@ if ($LASTEXITCODE) { throw 'Tag already exists or was not created' }
 git push origin $tag
 ```
 
+### Keeping private build inputs outside the public checkout
+
+You can build the renderer in a private working directory with identical editor sources, lockfile and checksums. Run the engine installation, desktop build and desktop tests there. In the public checkout, run `npm run check:public`, set `SCHOLARDRAFT_DESKTOP_BUILD` to that private working directory, then run `node scripts/desktop-bundle.mjs prepare` and `node scripts/desktop-bundle.mjs verify`. Keep the variable set for staging. The archive and renderer stay in that directory. The public checkout records only their checksums. The staging command still verifies the packed renderer against the committed manifest before upload.
+
 ## Confirm publication and clean up
 
 Follow [Actions](https://github.com/archivenoesis/ScholarDraft/actions). Each native job verifies the staged application against the app tag and digest, builds installers and publishes its own platform files. The first completed job creates the public version. Other platforms keep their previous feeds until their builds finish. The overview picks the newest complete download set per platform.

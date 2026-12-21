@@ -17,7 +17,7 @@ import {paperShare,scoreDocument} from '../research/offline.mjs';
 import {exclusionSummary,type PdfInput} from '../research/pdfText';
 import benchmark from '../../docs/research/passage-benchmark.json';
 import {scoreBands,signalNote} from '../research/scoreGuide';
-import {checkRewriting,type PaperEvidence} from '../research/paperEvidence';
+import {checkRewriting,checkTechnical,type PaperEvidence} from '../research/paperEvidence';
 import {applyEditorTrial,applyPdfTrial,staleEdit,type TrialEdit} from '../research/applyTrial';
 
 import { deepStore, deepURL, downloadDeep, startDeep, verifyDeep } from '../research/deep';
@@ -277,18 +277,31 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         }
         const status=(byParagraph?'Passage ':'Section ')+(i+1)+' of '+sections.length;
         setBusy(status);
+        // Let the progress and Cancel controls appear before a large section
+        // or the first Standard comparison initializes its local weights.
+        if(!engine&&(i===0||wordCount>=2000)){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          signal.throwIfAborted();
+        }
         const neural=await engine?.analyze(input,(n,total)=>setBusy(status+' · passage '+n+' of '+total));
         signal.throwIfAborted();
         const result=measure(input,section.kind,mode==='deep'?undefined:model,neural,enhanced);
         // Local readings are display-only. Never include them in paper scoring.
         const highlights:Highlight[]=[];
         const groups=result?highlightGroups(text,section.ranges,doc):[];
+        // Yield per time slice. One browser timer per short highlight adds
+        // hundreds of milliseconds on longer papers. Keep neural progress
+        // per passage since an individual inference can take longer.
+        let nextYield=0;
         for(const [j,group] of groups.entries()){
-          await new Promise(resolve=>setTimeout(resolve,0));
+          if(engine||j===0||performance.now()>=nextYield){
+            setBusy(status+' · highlight '+(j+1)+' of '+groups.length);
+            await new Promise(resolve=>setTimeout(resolve,0));
+            nextYield=performance.now()+16;
+          }
           signal.throwIfAborted();
           const part=scoringText(text.slice(group.start,group.end).trim());
           if(!eligibleProse(part))continue;
-          setBusy(status+' · highlight '+(j+1)+' of '+groups.length);
           const localNeural=await engine?.analyze(part,()=>{});
           signal.throwIfAborted();
           const local=measure(part,section.kind,mode==='deep'?undefined:model,localNeural,enhanced);
@@ -306,7 +319,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         const probe=result&&result.value>=75&&mode==='standard'&&wordCount<=1200&&(allLow||!revisions.length)
           ?await probePassage(text,part=>measure(part,section.kind,model,undefined,enhanced)?.value,signal,section.ranges,doc,!!pdf)
           :undefined;
-        findings.push({...section,result,highlights,revisions,probe,excerpt:pdf?text:text.slice(0,320)});
+        const technical=result&&!selected&&!byParagraph?await checkTechnical(sections[i],result,signal,doc):undefined;
+        findings.push({...section,result,highlights,revisions,probe,technical,excerpt:pdf?text:text.slice(0,320)});
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       signal.throwIfAborted();
@@ -398,6 +412,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
             }}>Undo last edit</button>
           </div>}
           <p>{pdf.pages} {pdf.pages===1?'page':'pages'} · {pdf.words.toLocaleString()} words extracted</p>
+          {pdf.sourceReport&&<p className="text-blue-900">GPTZero report detected. AI Check reads the enclosed text and skips the report’s rating and FAQ. Page numbers refer to the report.</p>}
           {exclusionSummary(pdf.excluded)&&<p>Estimated words filtered out · {exclusionSummary(pdf.excluded)}. Check the preview for omissions.</p>}
           {pdf.empty>0&&<p className="text-amber-900">{pdf.empty} pages without text. Run OCR to include scanned pages.</p>}
           <details>
@@ -550,7 +565,7 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         <p>Each score needs {MIN_WORDS} English words. In PDFs, check the extracted text for missing words and misplaced headings or tables.</p>
         <p>Highlights score smaller groups separately. A section can score high even if its groups score low.</p>
         <p>Stricter flags mark weak or conflicting evidence as uncertain. Scores stay the same.</p>
-        <p>With Enhanced on, repeated patterns across sentences or paragraphs can prompt a rewrite review. Compare drafts to see which words kept their order. Neither check adds points.</p>
+        <p>Enhanced checks can prompt a rewrite review. In Sections mode, AI Check also looks for persistent technical writing patterns within longer body sections. These reviews add no points.</p>
         <p>Use “Test a paragraph” to check a draft in context. Short paragraphs share the surrounding passage score. Clarity edits are optional and may raise or lower the score.</p>
         <details>
           <summary className="cursor-pointer font-semibold">How scores are calculated</summary>

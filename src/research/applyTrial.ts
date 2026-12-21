@@ -27,7 +27,10 @@ export function applyPdfTrial(pdf:PdfInput,target:Target,text:string,edit:TrialE
   const first=section.text.slice(0,start).split('\n').length-1;
   pages?.splice(first+1,edit.original.split('\n').length-1,
     ...edit.replacement.split('\n').slice(1).map(()=>pages[first]??section.page??1));
-  const sections=pdf.sections.map(s=>s===section?{...s,text:next,paragraphPages:pages}:s);
+  const blocks=section.blockParagraphs?.slice();
+  blocks?.splice(first+1,edit.original.split('\n').length-1,
+    ...edit.replacement.split('\n').slice(1).map(()=>!!blocks[first]));
+  const sections=pdf.sections.map(s=>s===section?{...s,text:next,paragraphPages:pages,blockParagraphs:blocks}:s);
   return {...pdf,sections,words:sections.reduce((n,s)=>n+tokenCount(scoringText(s.text)),0)};
 }
 

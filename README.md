@@ -59,6 +59,10 @@ Experimental comparisons show similarities to generated drafts, AI-polished huma
 
 **Review possible rewriting** can show three examples of repeated openings or phrasing within sentences. For a paper pasted as one long passage, it can also describe a pattern across the passage. This can make a low result uncertain without adding points.
 
+**Technical passages to review** appears in **Sections** mode with **Enhanced draft check** on. For body sections of 350–20,000 words, it looks for a technical writing pattern that persists when the sample shifts. Open **Read source passage** to see the original wording. This review can mark a low overall result **Uncertain**. It leaves scores and flags unchanged. Human technical writing can also match.
+
+**GPTZero report PDFs** with a recognized report header and FAQ can be checked from Home. AI Check skips the external assessment and FAQ, then checks the enclosed text locally. Page numbers refer to the report. Check **Preview extracted text** before relying on section boundaries. Use the original paper when possible.
+
 Under **Passage heatmap**, choose **Compare with an earlier draft** and paste the original. The comparison can find passages after sections move. For a much shorter draft, it can also show where measurements and related terms survived the rewrite. Check each example against the original claims and sources. The comparison leaves scores unchanged and keeps pasted text out of history and exports. [How draft review works](docs/research/overview.md#comparing-drafts).
 
 Open **Benchmark** at the bottom of AI Check for the [30,667-passage development evaluation](docs/research/overview.md#desktop-passage-checks). With **Enhanced draft check** on, Standard flagged 90.14% of generated passages and 0.336% of pre-2022 human passages. These results cover abstracts, introductions and conclusions. Most mixed revisions went undetected.

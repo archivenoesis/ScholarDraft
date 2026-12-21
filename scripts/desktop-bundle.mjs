@@ -17,10 +17,13 @@ assert.match(tag,/^v\d+\.\d+\.\d+$/);
 assert.equal(process.env.RELEASE_TAG || tag,tag);
 const repo='archivenoesis/ScholarDraft';
 assert.equal(process.env.GITHUB_REPOSITORY || repo,repo);
-const dir='dist-desktop', pin='desktop-build.json';
+// A maintainer can keep the entire desktop build outside the public
+// checkout. Always use the manifests from this checkout for verification.
+const outputRoot=process.env.SCHOLARDRAFT_DESKTOP_BUILD||'.';
+const dir=mode==='restore'?'dist-desktop':join(outputRoot,'dist-desktop'), pin='desktop-build.json';
 const file='desktop-renderer-'+tag+'.zip';
 const stage='staging-desktop-'+tag;
-const archive=join('build',file);
+const archive=join(outputRoot,'build',file);
 const allowed=name=>/^(?:index\.html|(?:ai-check-notices|chart-and-font-licenses)\.txt|assets\/aistudio\/image_[a-f0-9]+\.png|assets\/[\w.-]+\.(?:js|css|svg|png|jpg|woff2?|ttf))$/.test(name);
 const git=(...args)=>execFileSync('git',args,{encoding:'utf8',windowsHide:true}).trim();
 function packed(){
@@ -58,7 +61,7 @@ function unpack(bytes,root){
 if(mode==='prepare'){
   const bytes=packed();
   const {engine,standard}=json('engine.json');
-  mkdirSync('build',{recursive:true});
+  mkdirSync(dirname(archive),{recursive:true});
   writeFileSync(archive,bytes);
   writeFileSync(pin,JSON.stringify({tag,engine:engine.sha256,standard:standard.sha256,bytes:bytes.length,sha256:hash(bytes)},null,2)+'\n');
   verify(read(archive));

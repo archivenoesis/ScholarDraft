@@ -26,6 +26,7 @@ import {impactColor,impactLabel,withPaperExamples,type Impact} from '../research
 import type {TrialEdit} from '../research/applyTrial';
 import {explainThirds,reasonText,thirdName,trialNote,rewriteSummary,rewriteNote,type PaperEvidence,type RewriteEvidence} from '../research/paperEvidence';
 import {DraftComparison} from './DraftComparison';
+import {technicalSummary,technicalNote,type TechnicalEvidence} from '../research/paperEvidence';
 import type {Model} from '../research/offline.mjs';
 
 function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measurement|null;highlights?:Highlight[]}[],focus?:Section['ranges'],strict=false,phrase=false,impacts?:Impact[][]) {
@@ -59,7 +60,7 @@ function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measur
   if(marks.getState(editor.state)===next)return;
   editor.view.dispatch(tr.setMeta(marks,next).setMeta('addToHistory',false));
 }
-export type Finding = Omit<Section,'text'> & PaperContext & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string; highlights?:Highlight[]; revisions?:Revision[];probe?:Probe};
+export type Finding = Omit<Section,'text'> & PaperContext & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string; highlights?:Highlight[]; revisions?:Revision[];probe?:Probe;technical?:TechnicalEvidence};
 
 function Excerpt({excerpt,result,highlights,strict}:Pick<Finding,'excerpt'|'result'|'highlights'>&{strict:boolean}){
   if(!excerpt||!result)return excerpt;
@@ -114,8 +115,8 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
   const {mode,selected,findings,standardVersion}=review;
   const measurements=findings.flatMap(f=>f.result?[f.result]:[]);
   const style=styleSummary(summary.score,measurements,review.paper);
-  const overall=reviewedBand(summary.score,measurements,review.paper,!!review.rewrite);
-  const rows=findings.map(({kind,result,paragraph,endParagraph,page,withoutSection,spanMatch},index)=>({
+  const overall=reviewedBand(summary.score,measurements,review.paper,!!review.rewrite,findings.some(f=>f.technical));
+  const rows=findings.map(({kind,result,paragraph,endParagraph,page,withoutSection,spanMatch,technical},index)=>({
     Scope:review.sectionOnly?'Section':review.pdf?'PDF':selected?'Selection':'Paper',
     Unit:endParagraph?'Paragraph group':review.paragraphs?'Paragraph':'Section',
     Paragraph:paragraph??'',
@@ -178,6 +179,7 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     Band:result?.signal??'skipped',
     'Checked words':result?.words??0,
     'Separately flagged highlights':localFlags(findings[index].highlights,strict).length,
+    'Technical review (no score change)':technical?technicalSummary(technical):'',
     'Section signal (0-100)':result?displayScore(result.value):'',
     'Standard (0-100)':result?.standard==null?'':displayScore(result.standard),
     'Deep (0-100)':result?.deep==null?'':displayScore(result.deep),
@@ -355,7 +357,8 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
   const rows=findings.flatMap(x=>x.result?[x.result]:[]);
   const summary=rows.length?summarize(rows,review.words,review.paper):null;
   const style=styleSummary(summary?.score??0,rows,review.paper);
-  const overall=reviewedBand(summary?.score??0,rows,review.paper,!!review.rewrite);
+  const technicalReview=findings.some(f=>f.technical);
+  const overall=reviewedBand(summary?.score??0,rows,review.paper,!!review.rewrite,technicalReview);
   const exportReport=async()=>{
     setExportError('');
     setExporting(true);
@@ -377,7 +380,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
   }));
   useEffect(()=>{
     if(!editor||archived||pdf||(!mark&&!focus&&!impacts))return;
-    const phrase=focus&&(review.evidence?.examples.some(e=>e.ranges===focus)||review.rewrite?.examples.some(e=>e.ranges===focus)||findings.some(f=>f.probe?.ranges===focus||f.revisions?.some(h=>h.ranges===focus)));
+    const phrase=focus&&(review.evidence?.examples.some(e=>e.ranges===focus)||review.rewrite?.examples.some(e=>e.ranges===focus)||findings.some(f=>f.technical?.ranges===focus||f.probe?.ranges===focus||f.revisions?.some(h=>h.ranges===focus)));
     const marked=mark?findings:findings.filter(f=>f.ranges===focus||f.highlights?.some(h=>h.ranges===focus));
     markSections(editor,marked,focus,strict,!!phrase,impacts&&texts?withPaperExamples(review,texts,impacts):impacts);
     if(focus && (phrase||findings.some(f=>f.highlights?.some(h=>h.ranges===focus))))
@@ -427,6 +430,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
         </div>
       </details>}
       {review.rewrite&&summary.score<40?<p className="mt-1 text-amber-100">The score is low. Repeated {review.rewrite.regions?'sentence patterns':review.rewrite.phrases?'phrases':review.rewrite.sentences?'sentence openings':'paragraph openings'} warrant a closer look.</p>
+        :technicalReview&&summary.score<40?<p className="mt-1 text-amber-100">The overall score is low. A stronger pattern within the text warrants a closer look.</p>
         :overall.held?<p className="mt-1 text-amber-100">{summary.score>=75
         ?'The score is high, but the evidence is too weak or conflicting to flag this result.'
         :'The score is low. Other writing checks disagree, so the result needs review.'}</p>
@@ -476,6 +480,27 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
       </>:<p className="mt-2">No eligible {unit}s. Each needs at least 80 words of English prose.</p>}
     </div>
     {summary&&<>
+      {technicalReview&&<section aria-label="Technical review" className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 space-y-2 text-xs leading-relaxed text-slate-800">
+        <h4 className="font-semibold text-indigo-950">Technical passages to review</h4>
+        <p>{technicalNote}</p>
+        <div className="max-h-72 overflow-auto">
+          {findings.map(({title,technical:t,excerpt},i)=>{
+            if(!t)return null;
+            const text=texts?.[i]??excerpt;
+            return <div key={i} className="border-t border-indigo-200 py-2 space-y-1 break-words">
+              <p className="font-semibold">{title}</p>
+              <p className="text-[11px]">{technicalSummary(t)}</p>
+              {text&&text.length>=t.end&&<details>
+                <summary className="cursor-pointer font-semibold text-indigo-950">Read source passage</summary>
+                <p className="mt-1 whitespace-pre-wrap">{text.slice(t.start,t.end)}</p>
+              </details>}
+              {!pdf&&!archived&&t.ranges&&<button type="button" className="font-semibold text-indigo-950 underline"
+                aria-pressed={focus===t.ranges} onClick={()=>setFocus(focus===t.ranges?undefined:t.ranges)}>
+                {focus===t.ranges?'Clear technical highlight':'Show technical passage in paper'}</button>}
+            </div>;
+          })}
+        </div>
+      </section>}
       {review.rewrite&&<section aria-label="Rewrite review" className="rounded-xl border border-violet-200 bg-violet-50/60 p-3 space-y-2 text-xs leading-relaxed text-slate-800">
         <h4 className="font-semibold text-violet-950">Review possible rewriting</h4>
         <p>{rewriteSummary(review.rewrite)}</p>

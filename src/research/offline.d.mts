@@ -51,6 +51,10 @@ export function skippedReason(text:string):string;
 export function eligibleProse(text:string):{tokens:string[]}|null;
 /** Isolated technical comparison for an eligible body passage. */
 export function technicalPassage(text:string):number|undefined;
+/** Secondary technical comparison. Offsets refer to the supplied text. */
+export function technicalContext(text:string,signal:AbortSignal):Promise<{
+  start:number;end:number;words:number;points:number;
+}|undefined>;
 export function groupableWords(text:string):number;
 export function displayScore(value:number):string;
 export function signalFor(value:number):Signal;
