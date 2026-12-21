@@ -43,6 +43,9 @@ import {
   InlineEquationNode,
 } from './extensions/AcademicEquationNode';
 import {Algorithm, openAlgorithm} from './extensions/Algorithm';
+import { MoveBlock } from './extensions/MoveBlock';
+import { fillEmptyEquation, type EquationRange } from './extensions/equationInput';
+import { ToolRow } from './components/ToolRow';
 import { CitationNode } from './extensions/CitationNode';
 import { ReferencesBlockNode } from './extensions/ReferencesBlockNode';
 import { flushPagination, PaginationExtension } from './extensions/PaginationExtension';
@@ -337,12 +340,12 @@ export default function App() {
     initialLatex?: string;
     initialIsInline?: boolean;
     cell?: CellEditor;
+    fence?: EquationRange;
   }>({ open: false });
 
   // ProseMirror commits every edit immediately. Batch only the React snapshot
   // used by statistics, file fingerprints and background persistence.
   const snapshotTimer = useRef<number | null>(null);
-  const burstStart = useRef(0);
   React.useLayoutEffect(() => {
     setPendingEdits(false);
     return () => {
@@ -402,17 +405,14 @@ export default function App() {
       if (transaction.before.childCount !== ed.state.doc.childCount || !isInlineEdit(transaction)) {
         rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
       }
-      const now = performance.now();
-      if (snapshotTimer.current === null) {
-        burstStart.current = now;
-        if (savedFingerprint) setPendingEdits(true);
-      } else window.clearTimeout(snapshotTimer.current);
+      if (snapshotTimer.current !== null) window.clearTimeout(snapshotTimer.current);
+      else if (savedFingerprint) setPendingEdits(true);
       snapshotTimer.current = window.setTimeout(() => {
         snapshotTimer.current = null;
         if (ed.isDestroyed || activeIdRef.current !== activePaperId || !hasActivePaperRef.current) return;
         setEditorJson(ed.getJSON());
         setPendingEdits(false);
-      }, Math.min(500, Math.max(0, 3500 - (now - burstStart.current))));
+      }, 500);
     },
     onSelectionUpdate: ({ editor: ed }) => {
       const sel = ed.state.selection;
@@ -438,6 +438,8 @@ export default function App() {
           setSelectedBlockId(`eq-${from}`);
         } else if (node.type.name === 'inlineEquation') {
           setSelectedBlockId(`inline-eq-${from}`);
+        } else if (['academicAlgorithm', 'manualBreak', 'horizontalRule'].includes(node.type.name)) {
+          setSelectedBlockId(`insert-${from}`);
         } else if (node.type.name === 'paperHeader') {
           setSelectedBlockId('paper-header');
         } else if (node.type.name === 'abstractBlock') {
@@ -559,14 +561,14 @@ export default function App() {
   );
 
   // Reset on the live edit event, independent of React's statistics snapshots.
-  // Keep a recovery checkpoint even when typing never pauses for five seconds.
+  // Serialize the library and recovery copy only after five quiet seconds.
+  // Manual saves, switching projects and closing still read the live document.
   useEffect(() => {
     if (!hasActivePaper || !editor || editor.isDestroyed) return;
     let timer: number | undefined;
-    let firstEdit: number | undefined;
     const persist = () => {
-      firstEdit = undefined;
       if (editor.isDestroyed || !hasActivePaperRef.current || activeIdRef.current !== activePaperId) return;
+      if (editor.view.composing) return schedule();
       const now = new Date().toISOString();
       const liveJson = editor.getJSON();
       const state: PaperDocumentState = {
@@ -589,10 +591,8 @@ export default function App() {
       });
     };
     const schedule = () => {
-      const now = performance.now();
-      firstEdit ??= now;
       window.clearTimeout(timer);
-      timer = window.setTimeout(persist, Math.min(5000, Math.max(0, firstEdit + 60000 - now)));
+      timer = window.setTimeout(persist, 5000);
     };
     schedule();
     editor.on('update', schedule);
@@ -929,18 +929,26 @@ export default function App() {
     const root=editor.view.dom;
     const active=(event:Event)=>setCellEditor((event as CustomEvent).detail);
     const equation=(event:Event)=>setEquationModal({open:true,initialIsInline:true,...(event as CustomEvent).detail});
+    const emptyEquation=(event:Event)=>setEquationModal({open:true,fence:(event as CustomEvent<EquationRange>).detail});
     root.addEventListener('cell-editor',active);
     root.addEventListener('cell-equation',equation);
+    root.addEventListener('empty-equation',emptyEquation);
     return ()=>{
       root.removeEventListener('cell-editor',active);
       root.removeEventListener('cell-equation',equation);
+      root.removeEventListener('empty-equation',emptyEquation);
     };
   },[editor]);
 
   // Insert or Update Equation
   const handleConfirmEquation = (latex: string, isInline: boolean) => {
     if (!editor) return;
-    const {cell,editPos}=equationModal;
+    const {cell,editPos,fence}=equationModal;
+    if (fence) {
+      fillEmptyEquation(editor.view, fence, latex);
+      editor.view.focus();
+      return;
+    }
     if(cell){
       if(cell.isDestroyed)return;
       if(editPos!==undefined){
@@ -1050,13 +1058,19 @@ export default function App() {
   latestDraft.current=readCurrentDoc;
   useEffect(()=>{
     if(!editor||!hasActivePaper||!activePaperId)return;
+    // A version may come due mid-sentence. Wait for the same pause that
+    // publishes the editor snapshot instead of reading the whole draft then.
+    let timer = window.setTimeout(capture, 2000);
     function capture(){
-      if(editor?.isDestroyed||openingPaper.current||activeIdRef.current!==activePaperId||!hasActivePaperRef.current)return;
+      if(!editor || editor.isDestroyed || activeIdRef.current!==activePaperId || !hasActivePaperRef.current)return;
+      if (openingPaper.current || snapshotTimer.current !== null || editor.view.composing) {
+        timer = window.setTimeout(capture, 1000);
+        return;
+      }
       void versions(activePaperId,{paper:latestDraft.current(),name:''}).catch(()=>console.warn('Automatic version unavailable'));
+      timer = window.setTimeout(capture, 300000);
     }
-    const first=window.setTimeout(capture,2000);
-    const interval=window.setInterval(capture,300000);
-    return ()=>{clearTimeout(first);clearInterval(interval)};
+    return () => window.clearTimeout(timer);
   },[activePaperId,hasActivePaper,editor]);
 
   const handleExportPdf = useCallback(async () => {
@@ -1719,6 +1733,8 @@ export default function App() {
       const inlineMath = matchesShortcut(e, 'insertInlineEquation');
       if (inlineMath || matchesShortcut(e, 'insertEquation')) {
         e.preventDefault();
+        e.stopPropagation();
+        if (e.repeat) return;
         setEquationModal({ open: true, initialIsInline: inlineMath || !!cellEditor, cell:cellEditor??undefined });
         return;
       }
@@ -2234,7 +2250,17 @@ export default function App() {
             )}
           </div>
 
-          <div className="block-tools-dock no-print" />
+          <div className="block-tools-dock no-print">
+            {!isViewMode && editor && selectedBlockId?.startsWith('insert-') && (
+              <ToolRow label="selection tools">
+                <MoveBlock editor={editor} getPos={() => {
+                  const {selection} = editor.state;
+                  return selection instanceof NodeSelection && selectedBlockId === `insert-${selection.from}`
+                    ? selection.from : undefined;
+                }}/>
+              </ToolRow>
+            )}
+          </div>
           {/* Bottom Status Bar */}
           {!isViewMode && (
             <StatusBar
@@ -2293,7 +2319,7 @@ export default function App() {
           />
 
           <EquationModal
-            isOpen={equationModal.open} inlineOnly={!!equationModal.cell}
+            isOpen={equationModal.open} inlineOnly={!!equationModal.cell} displayOnly={!!equationModal.fence}
             nextEquationNumber={equationModal.open?previewNumber('academicEquation',equationModal.editPos):1}
             initialLatex={equationModal.initialLatex}
             initialIsInline={equationModal.initialIsInline}

@@ -29,7 +29,7 @@ try{
  await btn('Insert').click();
  await btn('Insert Algorithm').waitFor();
  assert.deepEqual(await page.locator('.insert-pop kbd').allTextContents(),
-   ['T','F','G','E','A'].map(key=>'Alt+Shift+'+key));
+   ['Alt+Shift+T','Alt+Shift+F','Alt+Shift+G','Ctrl+=','Alt+Shift+A']);
  await btn('Insert Algorithm').click();
  const dialog=page.getByRole('dialog');
  await dialog.getByLabel('Caption').fill('Select maximum');

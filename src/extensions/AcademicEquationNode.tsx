@@ -1,4 +1,7 @@
 import {useAssetNumber} from './CrossReference';
+import { BlockTools } from '../components/BlockTools';
+import { MoveBlock } from './MoveBlock';
+import { equationInput } from './equationInput';
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeViewWrapper, NodeViewProps, ReactNodeViewRenderer } from '@tiptap/react';
 import katex from 'katex';
@@ -16,7 +19,7 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
 }) => {
   const { selectedBlockId, isViewMode, setSelectedBlockId, onEditEquation } =
     usePaperEditorContext();
-  const latex = String(node.attrs.latex || 'E = mc^2');
+  const latex = String(node.attrs.latex ?? '');
 
   const pos = typeof getPos === 'function' ? getPos() : 0;
   const blockKey = `eq-${typeof pos === 'number' ? pos : ''}`;
@@ -33,7 +36,7 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
         strict: false,
       });
     } catch {
-      return latex;
+      return null;
     }
   }, [latex]);
 
@@ -47,9 +50,16 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
       const width = column.clientWidth;
       const natural = math.offsetWidth;
       if (width > 1 && natural) {
-        // Allow for subpixel rounding across nested KaTeX spans.
-        const zoom = natural > width ? String(0.98 * width / natural) : '';
-        if (math.style.zoom !== zoom) math.style.zoom = zoom;
+        // Chromium rounds offsetWidth again after applying zoom. Refitting
+        // for each fraction of a pixel can alternate two sizes forever,
+        // triggering pagination on every frame. Keep the existing fit while
+        // it is within one pixel of the target and still fits the column.
+        const current = Number(math.style.zoom) || 1;
+        const overflow = natural * current > width;
+        const zoom = natural > width ? 0.98 * width / natural : 1;
+        if (!overflow && Math.abs(zoom - current) * natural <= 1) return;
+        if (zoom === 1 && current < 1 && natural >= width - 1) return;
+        math.style.zoom = zoom < 1 ? String(zoom) : '';
       }
     };
     fit();
@@ -75,16 +85,14 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
 
   return (
     <NodeViewWrapper
-      className="my-2.5 break-inside-avoid relative group"
+      className="my-1.5 break-inside-avoid relative group"
       onMouseDownCapture={() => {
         if (!isViewMode) setSelectedBlockId(blockKey);
       }}
     >
       {isSelected && (
-        <div
-          className="no-print absolute -top-8 right-0 z-20 flex items-center gap-1 bg-slate-900 text-white px-2 py-0.5 rounded shadow text-[11px] font-sans"
-          onMouseDown={(e) => e.stopPropagation()}
-        >
+        <BlockTools>
+          <MoveBlock editor={editor} getPos={getPos}/>
           <button
             type="button"
             onClick={handleOpenEdit}
@@ -106,14 +114,14 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
           >
             <Trash2 className="w-3 h-3" />
           </button>
-        </div>
+        </BlockTools>
       )}
 
       <div
         onDoubleClick={() => {
           if (!isViewMode) handleOpenEdit();
         }}
-        className={`flex items-center justify-between gap-2 py-1 px-2 rounded transition-colors ${
+        className={`flex items-center justify-between gap-2 px-2 rounded transition-colors ${
           isViewMode
             ? ''
             : isSelected
@@ -127,8 +135,8 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
           <div
             ref={formula}
             className="katex-display-block w-max mx-auto text-[9.5pt]"
-            dangerouslySetInnerHTML={{ __html: renderedHtml }}
-          />
+            dangerouslySetInnerHTML={renderedHtml == null ? undefined : { __html: renderedHtml }}
+          >{renderedHtml == null ? latex : null}</div>
         </div>
         <div
           className="shrink-0 text-[9.5pt] text-slate-900 tabular-nums pl-2"
@@ -150,9 +158,7 @@ export const AcademicEquationNode = Node.create({
 
   addAttributes() {
     return {
-      latex: {
-        default: 'f(x) = \\int_{-\\infty}^{\\infty} \\hat{f}(\\xi)\\,e^{2 \\pi i \\xi x}\\,d\\xi',
-      },
+      latex: { default: '' },
     };
   },
 
@@ -177,7 +183,7 @@ const InlineEquationComponent: React.FC<NodeViewProps> = ({
 }) => {
   const { selectedBlockId, isViewMode, setSelectedBlockId, onEditEquation } =
     usePaperEditorContext();
-  const latex = String(node.attrs.latex || 'x');
+  const latex = String(node.attrs.latex ?? '');
   const pos = typeof getPos === 'function' ? getPos() : 0;
   const blockKey = `inline-eq-${typeof pos === 'number' ? pos : ''}`;
   const isSelected =
@@ -191,7 +197,7 @@ const InlineEquationComponent: React.FC<NodeViewProps> = ({
         strict: false,
       });
     } catch {
-      return latex;
+      return null;
     }
   }, [latex]);
 
@@ -216,7 +222,7 @@ const InlineEquationComponent: React.FC<NodeViewProps> = ({
       data-tooltip={isViewMode ? undefined : 'Double-click to edit inline math'}
       data-shortcut={isViewMode ? undefined : getShortcutLabel('editBlock')}
     >
-      <span dangerouslySetInnerHTML={{ __html: renderedHtml }} />
+      {renderedHtml == null ? latex : <span dangerouslySetInnerHTML={{ __html: renderedHtml }} />}
     </NodeViewWrapper>
   );
 };
@@ -228,9 +234,13 @@ export const InlineEquationNode = Node.create({
   atom: true,
   selectable: true,
 
+  addProseMirrorPlugins() {
+    return [equationInput()];
+  },
+
   addAttributes() {
     return {
-      latex: { default: 'x_i' },
+      latex: { default: '' },
     };
   },
 

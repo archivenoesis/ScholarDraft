@@ -222,6 +222,73 @@ test('typing latency and manuscript tools on production builds',async t=>{
      await settle();
      assert.equal(await checkPages(),editedPages);
    }
+
+   // Text before a table can move rows, repeated headers and citations
+   // across many pages. The observer must not restart pagination for each.
+   await prose.evaluate(el=>{
+     const text='We compared the results with those of previous studies. ';
+     const content=Array.from({length:120},(_,i)=>{
+       if(i%12===8)return {type:'academicTable',attrs:{id:'results-'+i,title:'Results',span:'column',
+         rows:Array.from({length:8},(_,j)=>['Row '+j,'Measurement','Value'])}};
+       if(i%12===9)return {type:'academicEquation',attrs:{id:'formula-'+i,
+         latex:Array.from({length:8+i%7},(_,j)=>'x_{'+j+'}^2').join(' + ')}};
+       return {type:'paragraph',content:[
+         {type:'text',text:text.repeat(3)},
+         {type:'crossReference',attrs:{kind:'academicTable',targetId:'results-8'}},
+         {type:'text',text:' '+text.repeat(3)},
+       ]};
+     });
+     el.editor.commands.setContent({type:'doc',content});
+     el.editor.commands.focus(81);
+   });
+   await settle();
+   // A rounded width after zoom must not make the formula repeatedly
+   // resize itself, or even an idle document will keep repaginating.
+   const fits=await prose.evaluate(async el=>{
+     const formulas=[...el.querySelectorAll('.katex-display-block')];
+     const widths=formulas.map(n=>n.style.zoom);
+     let changes=0;
+     const observer=new MutationObserver(records=>changes+=records.length);
+     formulas.forEach(n=>observer.observe(n,{attributes:true,attributeFilter:['style']}));
+     for(let i=0;i<8;i++)await new Promise(requestAnimationFrame);
+     observer.disconnect();
+     return {changes,scaled:widths.some(z=>z && Number(z)<1),
+       overflow:formulas.some(n=>n.getBoundingClientRect().width>n.parentElement.getBoundingClientRect().width+1)};
+   });
+   assert.deepEqual(fits,{changes:0,scaled:true,overflow:false});
+   const geometry=()=>prose.evaluate(el=>{
+     const top=el.getBoundingClientRect().top;
+     return [...el.querySelectorAll(':scope > p,[data-table-part],tbody tr,.pagination-page-break')].map(block=>{
+       const rect=block.getBoundingClientRect();
+       return [rect.left,rect.top-top,rect.height];
+     });
+   });
+   const original=await prose.evaluate(el=>el.editor.state.doc.textContent);
+   const paste='Pasted study results. '.repeat(12);
+   for(const action of ['paste','delete']){
+     await page.evaluate(()=>{window.passes=0;});
+     if(action==='paste'){
+       await prose.evaluate((el,text)=>{
+         const data=new DataTransfer();
+         data.setData('text/plain',text+'\n\n'+text);
+         el.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+       },paste);
+     }else{
+       await prose.evaluate(el=>el.editor.commands.setTextSelection({from:81,to:el.editor.state.selection.head}));
+       await page.keyboard.press('Delete');
+     }
+     await settle();
+     assert.equal(await page.evaluate(()=>window.passes),0,action+' should reuse unaffected table measurements');
+     const expected=action==='paste'?original.slice(0,80)+paste+paste+original.slice(80):original;
+     assert.equal(await prose.evaluate(el=>el.editor.state.doc.textContent),expected);
+     const edited=await geometry();
+     await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+     await settle();
+     const fresh=await geometry();
+     assert.equal(edited.length,fresh.length);
+     edited.forEach((rect,i)=>assert.ok(rect.every((v,j)=>Math.abs(v-fresh[i][j])<0.5),
+       action+' changed block '+i+' on a fresh layout'));
+   }
  }
  assert.deepEqual(errors,[]);
 });

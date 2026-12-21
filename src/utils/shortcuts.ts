@@ -215,9 +215,9 @@ export const SHORTCUTS: Record<ShortcutId, ShortcutDefinition> = {
   insertEquation: {
     id: 'insertEquation',
     mac: '⌘⌥E',
-    win: 'Alt+Shift+E',
+    win: 'Ctrl+=',
     macCombo: { code: 'KeyE', meta: true, alt: true },
-    winCombo: { code: 'KeyE', alt: true, shift: true },
+    winCombo: { code: 'Equal', ctrl: true },
   },
   pasteLatex: {
     id: 'pasteLatex',
@@ -362,6 +362,11 @@ export function getShortcutLabel(id: ShortcutId): string {
 
 export function matchesShortcut(e: KeyboardEvent, id: ShortcutId): boolean {
   if (e.isComposing) return false;
+  if (!isMacOS()) {
+    // Keep the original equation shortcut and reserve Ctrl+Plus for zoom.
+    if (id === 'insertEquation' && e.code === 'KeyE' && e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) return true;
+    if (id === 'zoomIn' && e.code === 'Equal' && !e.shiftKey) return false;
+  }
   const def = SHORTCUTS[id];
   const combo = isMacOS() ? def.macCombo : def.winCombo;
   if (!combo) return false;

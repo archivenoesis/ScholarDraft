@@ -128,14 +128,16 @@ export const topics:Topic[]=[
       'To revise the chart later, double-click it, edit the data or design and choose *Update Chart*.',
     ],'The chart is a numbered figure. Data copied from a table can be edited independently.','If the table changes, update the chart data too. For supported error bars, enter a value such as 24.1 ± 1.8.','plot graph excel bar line pie'),
     question('write inline math or a numbered display equation',[
-      'Click within a sentence for inline math, or place the cursor where a displayed formula belongs. Choose *+ Insert → Equation*.',
+      'Place the cursor where the formula belongs. Choose *+ Insert → Equation* or press *Ctrl+=* on Windows.',
       'Choose *Inline Math* or *Display Equation*. Type an expression such as x^2 + y^2 = r^2 in *LaTeX Expression* or use a snippet.',
-      'Check *Live KaTeX Preview* and choose *Insert Equation*. Double-click an equation to edit it, then choose *Update Equation*.',
-    ],'Inline math stays in the sentence. A display equation has its own line and number.','Enter the expression alone. If it fails to render, check matching braces and try a simpler snippet.','formula mathematical symbols fractions latex equations'),
+      'Check *Live KaTeX Preview* and choose *Insert Equation* or press *Ctrl+=* again. Double-click an equation to edit it.',
+      'To move a display equation, select it and drag the grip or choose *Move up* or *Move down*.',
+    ],'Inline math stays in the sentence. A display equation has its own line and number.','In the paper, type $$ (x) $$ for inline math. For display math, type $$ on its own line, the expression on the next, then $$ on a third line.','formula mathematical symbols fractions latex equations'),
     question('insert an algorithm with numbered steps',[
       'Choose *+ Insert → Algorithm*. Enter a caption and any input and output descriptions.',
       'Under *Pseudocode*, type one step per line. Indent nested steps with spaces.',
       'Check the live preview and choose *Insert algorithm*.',
+      'To move the whole algorithm, select it and drag the grip or choose *Move up* or *Move down*.',
     ],'The paper shows a formatted algorithm with numbered steps.','Omit hand-typed line numbers so they stay correct when you add steps.','code pseudocode algorithm'),
     question('link to a figure, table, equation, algorithm or section',[
       'Insert the item or section heading first. Click in the sentence that should refer to it.',

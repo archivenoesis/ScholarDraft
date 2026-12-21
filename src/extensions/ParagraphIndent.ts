@@ -34,16 +34,21 @@ export const ParagraphIndent = Extension.create({
     return [new Plugin({
       props: {
         decorations({ doc }) {
-          // Use document siblings so page-break widgets cannot interrupt H2 + paragraph.
+          // Document siblings ignore page widgets and avoid asking the browser
+          // to restyle every block after a paragraph is inserted or removed.
           const decorations: Decoration[] = [];
-          let afterH2 = false;
-          doc.forEach((node, pos) => {
-            if (afterH2 && node.type.name === 'paragraph' && node.attrs.firstLineIndent == null) {
-              decorations.push(Decoration.node(pos, pos + node.nodeSize, {
-                class: doc.attrs.autoIndentH2 ? 'section-indent' : 'section-flush',
-              }));
+          doc.descendants((node, pos, parent, index) => {
+            if (node.type.name !== 'paragraph') return !node.isTextblock;
+            if (!index || !parent || node.attrs.firstLineIndent != null) return false;
+            const previous = parent.child(index - 1);
+            if (previous.type.name !== 'heading') return false;
+            const level = previous.attrs.level;
+            if (level === 3 || (parent === doc && level === 2)) {
+              const cls = level === 3 ? 'after-subheading' :
+                doc.attrs.autoIndentH2 ? 'section-indent' : 'section-flush';
+              decorations.push(Decoration.node(pos, pos + node.nodeSize, {class: cls}));
             }
-            afterH2 = node.type.name === 'heading' && node.attrs.level === 2;
+            return false;
           });
           return DecorationSet.create(doc, decorations);
         },

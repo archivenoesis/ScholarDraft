@@ -2,16 +2,17 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import type { NodeViewProps } from '@tiptap/react';
 import { NodeSelection } from '@tiptap/pm/state';
+import { closeHistory } from '@tiptap/pm/history';
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react';
 
 export function MoveBlock({editor,getPos}:Pick<NodeViewProps,'editor'|'getPos'>){
   const marker=React.useRef<HTMLDivElement>(null);
   function move(up:boolean,boundary?:number){
     const pos=getPos();
-    if(typeof pos!=='number')return;
+    if(typeof pos!=='number'||!editor.isEditable)return;
     const {doc,tr}=editor.state;
     const block=doc.nodeAt(pos);
-    if(!block)return;
+    if(!block?.isBlock)return;
     const adjacent=up?doc.resolve(pos).nodeBefore:doc.resolve(pos+block.nodeSize).nodeAfter;
     if(boundary===undefined){
       if(!adjacent || ['paperHeader','abstractBlock','referencesBlock'].includes(adjacent.type.name))return;
@@ -19,7 +20,7 @@ export function MoveBlock({editor,getPos}:Pick<NodeViewProps,'editor'|'getPos'>)
     }
     if(boundary>=pos && boundary<=pos+block.nodeSize)return;
     const target=boundary>pos?boundary-block.nodeSize:boundary;
-    tr.delete(pos,pos+block.nodeSize).insert(target,block);
+    closeHistory(tr).delete(pos,pos+block.nodeSize).insert(target,block);
     editor.view.dispatch(tr.setSelection(NodeSelection.create(tr.doc,target)).scrollIntoView());
     editor.view.focus();
   }
@@ -28,19 +29,22 @@ export function MoveBlock({editor,getPos}:Pick<NodeViewProps,'editor'|'getPos'>)
     line.hidden=true;
     const hit=document.elementFromPoint(e.clientX,e.clientY);
     if(!hit||!editor.view.dom.contains(hit))return;
-    let at:number|undefined;
-    editor.state.doc.forEach((node,pos)=>{
-      if(at!==undefined)return;
-      const el=editor.view.nodeDOM(pos);
-      if(!(el instanceof HTMLElement)||!el.contains(hit))return;
-      const box=el.getBoundingClientRect();
-      const after=node.type.name==='paperHeader'||node.type.name==='abstractBlock'||
-        (node.type.name!=='referencesBlock' && e.clientY>box.top+box.height/2);
-      at=after?pos+node.nodeSize:pos;
-      if(editor.state.doc.nodeAt(at)?.type.name==='abstractBlock'){at=undefined;return;}
-      Object.assign(line.style,{left:box.left+'px',top:(after?box.bottom:box.top)+'px',width:box.width+'px'});
-      line.hidden=false;
-    });
+    // Resolve the hit block once instead of looking up every preceding
+    // node view on every pixel of a drag through a long paper.
+    const root=editor.view.dom;
+    let el:Element|null=hit;
+    while(el && el.parentElement!==root)el=el.parentElement;
+    if(!el||el.classList.contains('ProseMirror-widget'))return;
+    const pos=editor.view.posAtDOM(root,Array.prototype.indexOf.call(root.childNodes,el));
+    const node=editor.state.doc.nodeAt(pos);
+    if(!node?.isBlock)return;
+    const box=el.getBoundingClientRect();
+    const after=node.type.name==='paperHeader'||node.type.name==='abstractBlock'||
+      (node.type.name!=='referencesBlock' && e.clientY>box.top+box.height/2);
+    const at=after?pos+node.nodeSize:pos;
+    if(editor.state.doc.nodeAt(at)?.type.name==='abstractBlock')return;
+    Object.assign(line.style,{left:box.left+'px',top:(after?box.bottom:box.top)+'px',width:box.width+'px'});
+    line.hidden=false;
     return at;
   }
   return <>

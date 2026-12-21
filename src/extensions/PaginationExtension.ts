@@ -9,7 +9,7 @@ import { RefPaginationPlan } from '../context/PaperContext';
 import { TemplateId } from '../types/paper';
 import { measureTable, updateTableLayout } from './tablePagination';
 import {
-  editedFlow, editHeightAttr, heightAttr, ParagraphProbe, setFlowHeight, simpleParagraph,
+  changedParagraphs, editedFlow, editHeightAttr, heightAttr, measurableParagraph, ParagraphProbe, setFlowHeight,
   sizeTypingFragment, typingFragment,
   type FlowItem, type MeasuredFlow, type ParagraphCut,
 } from './paragraphFlow';
@@ -93,7 +93,7 @@ function checkContainedHeight(prose: HTMLElement, block: HTMLElement, scale: num
 }
 
 
-function sameFragments(element: HTMLElement) {
+export function sameFragments(element: HTMLElement) {
   const before = flowSizes.get(element);
   if (!before) return false;
   const now = element.getClientRects();
@@ -133,16 +133,10 @@ function singleEditedBlock(view: EditorView, before: PaperNode) {
   }
   const previous = old.parent;
   if (!at.parent.sameMarkup(previous)) return;
-  // Inserting or deleting a footnote changes the page's reserved space
-  // even if the paragraph itself stays on the same line.
-  if (previous.content.content.some(n => n.type.name === 'paperNote') ||
-      at.parent.content.content.some(n => n.type.name === 'paperNote')) return;
   const end = before.content.findDiffEnd(doc.content);
   if (!end || end.b > at.end() || end.a > at.start() + previous.content.size) return;
-  // Pasting a passage or replacing a selection can move several pages.
-  if(end.a-start>8||end.b-start>8)return;
   const element = view.nodeDOM(at.before());
-  if (at.parent.type.name !== 'codeBlock' && (!simpleParagraph(at.parent) || !simpleParagraph(previous))) return;
+  if (at.parent.type.name !== 'codeBlock' && (!measurableParagraph(at.parent) || !measurableParagraph(previous))) return;
   return element instanceof HTMLElement ? element : undefined;
 }
 
@@ -153,6 +147,18 @@ function getStorage(editor: Editor) {
 
 export function pendingParagraphWrap(editor:Editor){
   return getStorage(editor)?.wrapStarted!=null;
+}
+
+// While mapped breaks are still on screen, removing several lines can
+// temporarily shift the first fragment of a table into another column.
+// Its rows remain valid for the pending pass if only prose changed.
+export function tableMovedDuringWrap(editor: Editor, element: HTMLElement) {
+  const storage = getStorage(editor);
+  if (storage?.wrapStarted == null || !storage.flow) return false;
+  const width = flowSizes.get(element)?.[0]?.width;
+  const boxes = element.getClientRects();
+  return !!width && boxes.length > 0 && [...boxes].every(box => Math.abs(box.width - width) < 0.05) &&
+    !!changedParagraphs(storage.flow.doc, editor.state.doc);
 }
 
 // Index the direct children once. Repeated nodeDOM(pos) calls for every
@@ -644,6 +650,10 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
       flowSizes.set(element, [...element.getClientRects()]);
     }
   }
+  // A bibliography is measured entry by entry, but observed as one block.
+  for (const block of prose.querySelectorAll<HTMLElement>('[data-references-block]')) {
+    flowSizes.set(block, [...block.getClientRects()]);
+  }
   if (followCaret && view.hasFocus() && view.state.selection.eq(selection) && !visible()) {
     view.dispatch(view.state.tr.scrollIntoView().setMeta('addToHistory', false));
   }
@@ -714,7 +724,12 @@ function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: Pa
   const signature = JSON.stringify(plan.breaks);
   if (paginationPluginKey.getState(editor.state)?.signature !== signature) {
     const rules = plan.breaks.map(breakDecoration);
-    for (const {line, pos} of plan.breaks) {
+    for (const {line, pos, nodeSize, pageGap} of plan.breaks) {
+      // Mark the block directly. A sibling selector after the spacer makes
+      // Chromium restyle the entire editor when a paragraph is added or removed.
+      if (nodeSize && pageGap !== undefined) {
+        rules.push(Decoration.node(pos, pos + nodeSize, {class: 'pagination-page-start'}));
+      }
       if (!line) continue;
       rules.push(Decoration.inline(line.from, line.to, {
         class: 'continuation-line', style: `--continuation-spacing:${line.spacing}px`,
@@ -742,7 +757,7 @@ function applyPagination(editor: Editor, metrics: PaginationMetrics, storage: Pa
     if (item.node.type.name !== 'paragraph' && item.node.type.name !== 'heading') continue;
     if (element.hasAttribute(editHeightAttr)) element.removeAttribute(editHeightAttr);
     const whole = contain && item.height > 0 && item.height < metrics.pageHeightPx / 2 &&
-      simpleParagraph(item.node) && !element.querySelector('[data-pagination-spacer]');
+      measurableParagraph(item.node) && !element.querySelector('[data-pagination-spacer]');
     setFlowHeight(element, whole ? item.height : undefined);
   }
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
@@ -771,6 +786,18 @@ export function schedulePaginationPass(
   // measurements, even when they arrive during a queued document edit.
   if (storage) storage.flow = undefined;
   queuePagination(editor, metrics, delayMs);
+}
+
+// Let focused text edits paint with the mapped breaks first. Reflow after a
+// pause, or after four seconds if continuous input keeps changing the height.
+function settleParagraphs(editor: Editor, storage: PaginationStorage, wrap: boolean) {
+  const now = performance.now();
+  if (wrap) storage.wrapStarted ??= now;
+  const wait = storage.wrapStarted == null ? 250 : Math.min(220, Math.max(0, storage.wrapStarted + 4000 - now));
+  window.clearTimeout(storage.settleId);
+  storage.settleId = window.setTimeout(() => {
+    if (storage.metrics) queuePagination(editor, storage.metrics);
+  }, wait);
 }
 
 function queuePagination(
@@ -818,19 +845,10 @@ function queuePagination(
             fits = checkContainedHeight(prose, block, scale) && fits;
           }
           const paragraph=block.matches('p,h1,h2,h3,h4,pre');
-          // Reflowing a long paper can take several frames. During a burst
-          // keep the mapped page breaks and let the browser paint the new
-          // text first. Recheck on pause or after 4 s of continuous input.
           const wrap=paragraph&&!fits&&editor.state.doc.childCount>=60&&editor.view.hasFocus();
           const justify=paragraph&&fits&&block.querySelector('[data-pagination-spacer]');
           if(paragraph&&(wrap||storage.wrapStarted!=null||justify)){
-            const now=performance.now();
-            if(wrap)storage.wrapStarted??=now;
-            const wait=storage.wrapStarted==null?250:Math.min(220,Math.max(0,storage.wrapStarted+4000-now));
-            window.clearTimeout(storage.settleId);
-            storage.settleId=window.setTimeout(()=>{
-              if(storage.metrics)queuePagination(editor,storage.metrics);
-            },wait);
+            settleParagraphs(editor, storage, wrap);
             return;
           }
           if(fits)return;
@@ -968,8 +986,15 @@ export const PaginationExtension = Extension.create<Record<string, never>, Pagin
             update: (_view, prevState) => {
               if (!editor || editor.isDestroyed) return;
               if (_view.state.doc !== prevState.doc && extensionStorage.metrics) {
-                const paragraph = singleEditedBlock(_view, prevState.doc);
-                queuePagination(editor, extensionStorage.metrics, 0, paragraph);
+                const block = singleEditedBlock(_view, prevState.doc);
+                // A paste or join can replace several paragraphs. Only defer
+                // if the previous layout is still valid outside that run.
+                if (!block && extensionStorage.flow && _view.state.doc.childCount >= 60 &&
+                    _view.hasFocus() && changedParagraphs(extensionStorage.flow.doc, _view.state.doc)) {
+                  settleParagraphs(editor, extensionStorage, true);
+                } else {
+                  queuePagination(editor, extensionStorage.metrics, 0, block);
+                }
               }
             },
             destroy: () => {

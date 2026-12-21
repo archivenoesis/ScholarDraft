@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import katex from 'katex';
 import { X, Sigma } from 'lucide-react';
-import { getShortcutLabel } from '../../utils/shortcuts';
+import { getShortcutLabel, matchesShortcut } from '../../utils/shortcuts';
 
 interface EquationModalProps {
   isOpen: boolean;
@@ -9,6 +9,7 @@ interface EquationModalProps {
   initialLatex?: string;
   initialIsInline?: boolean;
   inlineOnly?: boolean;
+  displayOnly?: boolean;
   isEditing?: boolean;
   onClose: () => void;
   onConfirm: (latex: string, isInline: boolean) => void;
@@ -28,9 +29,9 @@ const SNIPPETS: Array<{ label: string; tex: string }> = [
 export const EquationModal: React.FC<EquationModalProps> = ({
   isOpen,
   nextEquationNumber,
-  initialLatex = '\\mathcal{L}(\\theta) = \\frac{1}{N} \\sum_{i=1}^{N} \\| y_i - \\hat{y}_i \\|_2^2',
+  initialLatex = '',
   initialIsInline = false,
-  inlineOnly, isEditing = false,
+  inlineOnly, displayOnly, isEditing = false,
   onClose,
   onConfirm,
 }) => {
@@ -45,8 +46,9 @@ export const EquationModal: React.FC<EquationModalProps> = ({
   }, [isOpen, initialLatex, initialIsInline]);
 
   const previewHtml = useMemo(() => {
+    if (!latex.trim()) return '';
     try {
-      return katex.renderToString(latex || ' ', {
+      return katex.renderToString(latex, {
         displayMode: !isInline,
         throwOnError: false,
         strict: false,
@@ -84,8 +86,13 @@ export const EquationModal: React.FC<EquationModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          {!isEditing && !inlineOnly && (
+        <form onSubmit={handleSubmit} className="p-5 space-y-4" onKeyDown={e => {
+          if (!matchesShortcut(e.nativeEvent, 'insertEquation')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) e.currentTarget.requestSubmit();
+        }}>
+          {!isEditing && !inlineOnly && !displayOnly && (
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -108,7 +115,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
-                Inline Math ($...$)
+                Inline Math ($$...$$)
                 <kbd className="block mt-1 text-[11px] opacity-80">{getShortcutLabel('insertInlineEquation')}</kbd>
               </button>
             </div>
@@ -143,7 +150,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
               value={latex}
               onChange={(e) => setLatex(e.target.value)}
               className="w-full px-3 py-2 text-xs font-mono-tabular border border-slate-200 rounded-md outline-none focus:border-blue-900 bg-slate-50"
-              placeholder="e.g., E = mc^2"
+              aria-label="LaTeX Expression"
             />
           </div>
 
@@ -157,7 +164,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
                 className="flex-1 text-center overflow-x-auto"
                 dangerouslySetInnerHTML={{ __html: previewHtml }}
               />
-              {!isInline && (
+              {!isInline && latex.trim() && (
                 <span className="text-sm font-serif text-slate-800 tabular-nums pl-3">
                   ({nextEquationNumber})
                 </span>
@@ -175,10 +182,12 @@ export const EquationModal: React.FC<EquationModalProps> = ({
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-900 hover:bg-blue-800 rounded"
+              disabled={!latex.trim()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-900 hover:bg-blue-800 rounded disabled:opacity-50"
             >
               <Sigma className="w-3.5 h-3.5" />
               {isEditing ? 'Update Equation' : 'Insert Equation'}
+              <kbd aria-hidden="true" className="text-[11px] opacity-80">{getShortcutLabel('insertEquation')}</kbd>
             </button>
           </div>
         </form>

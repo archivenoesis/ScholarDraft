@@ -165,3 +165,35 @@ test('editing inside node fields, typing bursts and returning to a paper', async
   }
   assert.deepEqual(errors, []);
 });
+
+test('a minute of uninterrupted editing defers draft writes and automatic snapshots until idle', async t => {
+  const server = express().use(express.static('dist')).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const browser = await chromium.launch({channel: process.env.BROWSER_CHANNEL || 'chrome'});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('https://**/*', route => route.abort());
+  const start = Date.now();
+  await page.clock.install({time: new Date(start)});
+  await page.clock.pauseAt(new Date(start + 60000));
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?template=blank');
+  await page.locator('.paper-prose').evaluate(el => {
+    const editor = el.editor;
+    const read = editor.getJSON.bind(editor);
+    window.snapshots = 0;
+    editor.getJSON = () => { window.snapshots++; return read(); };
+    window.edit = () => editor.commands.insertContent('x');
+  });
+  for (let i = 0; i < 250; i++) {
+    await page.evaluate(() => window.edit());
+    await page.clock.fastForward(250);
+  }
+  const saved = () => page.evaluate(() => localStorage.getItem('scholardraft_active_doc_v4'));
+  assert.equal(await page.evaluate(() => window.snapshots), 0);
+  assert.equal(await saved(), null);
+  await page.clock.fastForward(4749);
+  assert.equal(await saved(), null);
+  await page.clock.fastForward(1);
+  assert.ok((await saved())?.includes('x'.repeat(250)), 'The idle save contains every edit');
+});

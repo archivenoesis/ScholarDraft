@@ -215,7 +215,7 @@
 }
 
 .paper-prose > p.section-flush:not([data-indent]),
-.paper-template-ieee .paper-prose h3 + p {
+.paper-template-ieee .paper-prose p.after-subheading {
   text-indent: 0;
 }
 
@@ -493,6 +493,16 @@
   .paper-prose [data-table-part] {
     break-inside: avoid;
   }
+  /* Give indivisible blocks their own column context. Otherwise Chromium
+     fragments every table cell and KaTeX span again when prose wraps.
+     Keep the outer table free to split between parts and span pages. */
+  .paper-template-ieee .paper-prose :is(
+    [data-table-part], [data-ref-item-idx],
+    .node-academicEquation > [data-node-view-wrapper],
+    .node-academicFigure > [data-node-view-wrapper]
+  ) {
+    column-count: 1;
+  }
   [data-pagination-spacer] {
     display: block;
     pointer-events: none;
@@ -505,8 +515,8 @@
     break-before: column;
     -webkit-column-break-before: always;
   }
-  .paper-prose:not([data-measuring]) > :is(.pagination-col-break, .pagination-page-break + *),
-  .paper-prose:not([data-measuring]) > :is(.pagination-col-break, .pagination-page-break + *) > [data-node-view-wrapper] {
+  .paper-prose:not([data-measuring]) > :is(.pagination-col-break, .pagination-page-start),
+  .paper-prose:not([data-measuring]) > :is(.pagination-col-break, .pagination-page-start) > [data-node-view-wrapper] {
     margin-top: 0;
   }
   .paper-prose [data-ref-item-idx] {
@@ -1035,3 +1045,13 @@
 .rich-cell:focus-within { box-shadow: 0 0 0 1px #60a5fa; }
 .rich-cell:empty::before { content: attr(data-placeholder); opacity: .42; }
 .rich-cell [data-type=inline-equation] { cursor: pointer; }
+
+/* KaTeX supplies its own struts for fractions and scripts. Avoid adding
+   its default 121% font and a second line box to ordinary inline math. */
+.paper-prose :is(.node-inlineEquation, [data-type=inline-equation]) .katex {
+  font-size: 1em;
+  line-height: 0;
+}
+.paper-prose .katex-display-block .katex-display {
+  margin: 0;
+}

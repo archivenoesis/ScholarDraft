@@ -8,7 +8,9 @@ import {
   PAGE_GAP_PX,
   PaginationMetrics,
   pendingParagraphWrap,
+  sameFragments,
   schedulePaginationPass,
+  tableMovedDuringWrap,
 } from '../extensions/PaginationExtension';
 import { PaperSize, TemplateId } from '../types/paper';
 
@@ -195,15 +197,30 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       pageGapPx: PAGE_GAP_PX,
       onPageCountChange: handlePaginationPages,
       onRefPaginationChange: handleRefPagination,
-      onLayout:()=>{laidOutHeight=contentEl.offsetHeight;},
+      onLayout:()=>{
+        laidOutHeight=contentEl.offsetHeight;
+        // Consume synchronous row moves before the mutation observer treats
+        // them as another edit. Still track newly mounted node views.
+        observeChanges(mo.takeRecords(), true);
+      },
     };
 
     schedulePaginationPass(editor, metrics, 0);
 
     let width=0;
     const ro = new ResizeObserver(entries => {
-      const content=entries.find(entry=>entry.target===contentEl);
-      const heightOnly=entries.length===1 && content && (!width || content.contentRect.width===width);
+      // Moving rows and bibliography entries changes the observed wrapper
+      // sizes. The completed pass already recorded those final fragments.
+      const changes = entries.filter(({target}) => {
+        if (!(target instanceof HTMLElement)) return true;
+        if (target.matches('.node-academicTable > [data-node-view-wrapper]')) {
+          return !sameFragments(target) && !tableMovedDuringWrap(editor, target);
+        }
+        return !target.matches('[data-references-block]') || !sameFragments(target);
+      });
+      if (!changes.length) return;
+      const content=changes.find(entry=>entry.target===contentEl);
+      const heightOnly=changes.length===1 && content && (!width || content.contentRect.width===width);
       if(content)width=content.contentRect.width;
       // A wrapping line already has a scheduled layout. The resulting
       // height change must not force a second pass while the user types.
@@ -212,8 +229,15 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     });
 
     const wrapper = '[data-node-view-wrapper]';
+    // Inline labels report a 0 x 0 box even when they wrap. Reattaching
+    // one on paste would otherwise invalidate the entire layout cache.
+    const observeWrapper = (el: Element) => {
+      if (el instanceof HTMLSpanElement) return;
+      if (contentEl.contains(el)) ro.observe(el);
+      else ro.unobserve(el);
+    };
     ro.observe(contentEl);
-    contentEl.querySelectorAll(wrapper).forEach(el => ro.observe(el));
+    contentEl.querySelectorAll(wrapper).forEach(observeWrapper);
 
     const handleMediaLoad = (e: Event) => {
       const target = e.target as HTMLElement | null;
@@ -228,26 +252,26 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     // (including continuation lines) must not trigger a second measurement.
     // Watch React's independently rendered fields, and only visit changed
     // subtrees so removed figures and tables aren't retained by the observer.
-    const observeWrapper = (el: Element) => {
-      if (contentEl.contains(el)) ro.observe(el);
-      else ro.unobserve(el);
-    };
-    const mo = new MutationObserver(mutations => {
+    const observeChanges = (mutations: MutationRecord[], paginating = false) => {
       let changed = false;
       for (const {target, addedNodes, removedNodes} of mutations) {
+        // Renumbering a reference can change its width without a paper edit.
+        if (target instanceof Text && target.parentElement?.closest('span[data-node-view-wrapper]')) changed = true;
         if (!(target instanceof Element) || target instanceof HTMLTextAreaElement ||
             target.hasAttribute('data-pagination-spacer')) continue;
         const inField = target.closest(wrapper);
         for (const node of [...addedNodes, ...removedNodes]) {
           if (!(node instanceof Element) || node.hasAttribute('data-pagination-spacer')) continue;
-          if (inField && !target.closest('.rich-cell')) changed = true;
+          if (inField && !target.closest('.rich-cell') &&
+              !(paginating && target.closest('[data-table-layout]'))) changed = true;
           if (node.matches(wrapper)) observeWrapper(node);
           if (node.childElementCount) node.querySelectorAll(wrapper).forEach(observeWrapper);
         }
       }
       if (changed) schedulePaginationPass(editor, metrics, 24);
-    });
-    mo.observe(contentEl, { childList: true, subtree: true });
+    };
+    const mo = new MutationObserver(records => observeChanges(records));
+    mo.observe(contentEl, { childList: true, characterData: true, subtree: true });
 
     const onFontLoad = () => schedulePaginationPass(editor, metrics);
     document.fonts?.addEventListener('loadingdone', onFontLoad);

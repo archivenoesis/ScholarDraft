@@ -87,9 +87,13 @@ export function setFlowHeight(element: HTMLElement, height?: number) {
   else element.setAttribute(heightAttr, value);
 }
 
-export function simpleParagraph(node: PaperNode) {
+// Rendered labels and math occupy one document position each. A footnote
+// and other unfamiliar nodes still require the live pagination pass.
+const inlineAtoms = ['citationNode', 'crossReference', 'inlineEquation'];
+export function measurableParagraph(node: PaperNode) {
   return (node.type.name === 'paragraph' || node.type.name === 'heading') &&
-    node.content.content.every(child => child.isText || child.type.name === 'hardBreak');
+    node.content.content.every(child => child.isText || child.type.name === 'hardBreak' ||
+      inlineAtoms.includes(child.type.name));
 }
 
 // A short-lived ruler, outside EditorContent. Reuse the linear measurement
@@ -118,39 +122,51 @@ export class ParagraphProbe {
         copy.style.marginRight = '0';
         copy.style.textIndent = '0';
       }
-      // h3 + p is a sibling selector in the IEEE template.
-      if (block.previousElementSibling?.tagName === 'H3') copy.style.textIndent = getComputedStyle(block).textIndent;
       this.root.append(copy);
       this.copies.set(block, copy);
     }
     return copy;
   }
 
-  // Only text has a one-to-one mapping between UTF-16 offsets and document
-  // positions. Leave atoms, bidi runs and hard breaks to ProseMirror.
+  // Count each rendered atom once, skipping its label or KaTeX subtree.
+  // Check its position against the model before using any measurements.
   coordinates(item: FlowItem) {
-    if (item.node.content.content.some(n => !n.isText || /[\u0590-\u08ff]/.test(n.text!))) return;
+    if (!measurableParagraph(item.node) || /[\u0590-\u08ff]/.test(item.node.textContent)) return;
     const copy = this.copy(item.element);
-    const walker = document.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
-    const runs: {text: Text; start: number}[] = [];
+    const runs: {dom: Text | HTMLElement; start: number}[] = [];
     let size = 0;
-    while (walker.nextNode()) {
-      const text = walker.currentNode as Text;
-      if (!text.length) continue;
-      runs.push({text, start: size});
-      size += text.length;
+    function collect(parent: HTMLElement): boolean {
+      for (const dom of parent.childNodes) {
+        if (dom instanceof Text) {
+          if (!dom.length) continue;
+          runs.push({dom, start: size});
+          size += dom.length;
+        } else if (dom instanceof HTMLElement) {
+          if (dom.matches('.ProseMirror-widget,.ProseMirror-trailingBreak,.ProseMirror-separator')) continue;
+          const atom = dom.tagName === 'BR' ? 'hardBreak' :
+            inlineAtoms.find(name => dom.classList.contains('node-' + name));
+          if (atom) {
+            if (size >= item.node.content.size || item.node.nodeAt(size)?.type.name !== atom) return false;
+            runs.push({dom, start: size++});
+          } else if (!collect(dom)) return false;
+        }
+      }
+      return true;
     }
-    if (!size || size !== item.node.content.size) return;
+    if (!collect(copy) || !size || size !== item.node.content.size) return;
     const range = document.createRange();
     return (offset: number, side: number) => {
       const char = Math.min(size - 1, Math.max(0, side < 0 ? offset - 1 : offset));
       let index = runs.length - 1;
       while (index && runs[index].start > char) index--;
-      const {text, start} = runs[index];
-      range.setStart(text, char - start);
-      range.setEnd(text, char - start + 1);
-      const boxes = range.getClientRects();
-      return boxes[side < 0 ? boxes.length - 1 : 0] ?? range.getBoundingClientRect();
+      const {dom, start} = runs[index];
+      if (dom instanceof Text) {
+        range.setStart(dom, char - start);
+        range.setEnd(dom, char - start + 1);
+      }
+      const target = dom instanceof Text ? range : dom;
+      const boxes = target.getClientRects();
+      return boxes[side < 0 ? boxes.length - 1 : 0] ?? target.getBoundingClientRect();
     };
   }
 
@@ -159,12 +175,7 @@ export class ParagraphProbe {
   }
 }
 
-// Edits within a run of text paragraphs leave the margins on either side
-// intact. Preserve every unaffected natural measurement, even if an Enter,
-// paste, merge or undo changes positions throughout the rest of the paper.
-export function editedFlow(view: EditorView, previous: MeasuredFlow, probe: ParagraphProbe, scale: number) {
-  const {doc, items} = previous;
-  const next = view.state.doc;
+export function changedParagraphs(doc: PaperNode, next: PaperNode) {
   if (doc === next || !doc.sameMarkup(next)) return;
   let start = 0, oldEnd = doc.childCount, end = next.childCount;
   while (start < oldEnd && start < end && doc.child(start) === next.child(start)) start++;
@@ -184,8 +195,20 @@ export function editedFlow(view: EditorView, previous: MeasuredFlow, probe: Para
   const heading = oldEnd === start + 1 && end === oldEnd &&
     doc.child(start).type.name === 'heading' && doc.child(start).sameMarkup(next.child(start));
   const expected = heading ? 'heading' : 'paragraph';
-  for (let i = start; i < oldEnd; i++) if (doc.child(i).type.name !== expected || !simpleParagraph(doc.child(i))) return;
-  for (let i = start; i < end; i++) if (next.child(i).type.name !== expected || !simpleParagraph(next.child(i))) return;
+  for (let i = start; i < oldEnd; i++) if (doc.child(i).type.name !== expected || !measurableParagraph(doc.child(i))) return;
+  for (let i = start; i < end; i++) if (next.child(i).type.name !== expected || !measurableParagraph(next.child(i))) return;
+  return {start, oldEnd, end};
+}
+
+// Edits within a run of text paragraphs leave the margins on either side
+// intact. Preserve every unaffected natural measurement, even if an Enter,
+// paste, merge or undo changes positions throughout the rest of the paper.
+export function editedFlow(view: EditorView, previous: MeasuredFlow, probe: ParagraphProbe, scale: number) {
+  const {doc, items} = previous;
+  const next = view.state.doc;
+  const change = changedParagraphs(doc, next);
+  if (!change) return;
+  const {start, oldEnd, end} = change;
   let pos = 0;
   for (let i = 0; i < start; i++) pos += next.child(i).nodeSize;
   const first = items.findIndex(item => item.pos === pos);

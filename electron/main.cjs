@@ -443,7 +443,7 @@ function createApplicationMenu(win) {
         },
         {
           label: 'Zoom In Paper',
-          accelerator: 'CmdOrCtrl+=',
+          accelerator: process.platform === 'darwin' ? 'Cmd+=' : 'Ctrl+Shift+=',
           click: () => sendCmd('scholardraft:menu-zoom-in'),
         },
         {
