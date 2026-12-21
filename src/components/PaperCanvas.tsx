@@ -7,6 +7,8 @@ import { RefPaginationPlan } from '../context/PaperContext';
 import {
   PAGE_GAP_PX,
   PaginationMetrics,
+  markChangedLabel,
+  pendingInsert,
   pendingParagraphWrap,
   sameFragments,
   schedulePaginationPass,
@@ -213,10 +215,9 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       // sizes. The completed pass already recorded those final fragments.
       const changes = entries.filter(({target}) => {
         if (!(target instanceof HTMLElement)) return true;
-        if (target.matches('.node-academicTable > [data-node-view-wrapper]')) {
-          return !sameFragments(target) && !tableMovedDuringWrap(editor, target);
-        }
-        return !target.matches('[data-references-block]') || !sameFragments(target);
+        if (pendingInsert(editor,target) || sameFragments(target)) return false;
+        return !target.matches('.node-academicTable > [data-node-view-wrapper]') ||
+          !tableMovedDuringWrap(editor, target);
       });
       if (!changes.length) return;
       const content=changes.find(entry=>entry.target===contentEl);
@@ -228,7 +229,9 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       schedulePaginationPass(editor, metrics, 16);
     });
 
-    const wrapper = '[data-node-view-wrapper]';
+    // Algorithm captions use a CSS counter. Crossing 9/10 can wrap the
+    // caption without a text mutation in that algorithm's DOM.
+    const wrapper = '[data-node-view-wrapper], .sd-algorithm';
     // Inline labels report a 0 x 0 box even when they wrap. Reattaching
     // one on paste would otherwise invalidate the entire layout cache.
     const observeWrapper = (el: Element) => {
@@ -242,6 +245,8 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
     const handleMediaLoad = (e: Event) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'IMG' || target.tagName === 'SVG')) {
+        const block = target.closest<HTMLElement>(wrapper);
+        if (block && pendingInsert(editor,block)) return;
         schedulePaginationPass(editor, metrics, 16);
       }
     };
@@ -256,14 +261,17 @@ export const PaperCanvas: React.FC<PaperCanvasProps> = ({
       let changed = false;
       for (const {target, addedNodes, removedNodes} of mutations) {
         // Renumbering a reference can change its width without a paper edit.
-        if (target instanceof Text && target.parentElement?.closest('span[data-node-view-wrapper]')) changed = true;
+        if (target instanceof Text) {
+          const label = target.parentElement?.closest<HTMLElement>('span[data-node-view-wrapper]');
+          if (label && !markChangedLabel(editor,label)) changed = true;
+        }
         if (!(target instanceof Element) || target instanceof HTMLTextAreaElement ||
             target.hasAttribute('data-pagination-spacer')) continue;
         const inField = target.closest(wrapper);
         for (const node of [...addedNodes, ...removedNodes]) {
           if (!(node instanceof Element) || node.hasAttribute('data-pagination-spacer')) continue;
-          if (inField && !target.closest('.rich-cell') &&
-              !(paginating && target.closest('[data-table-layout]'))) changed = true;
+          if (inField instanceof HTMLElement && !target.closest('.rich-cell') &&
+              !(paginating && target.closest('[data-table-layout]')) && !pendingInsert(editor,inField)) changed = true;
           if (node.matches(wrapper)) observeWrapper(node);
           if (node.childElementCount) node.querySelectorAll(wrapper).forEach(observeWrapper);
         }

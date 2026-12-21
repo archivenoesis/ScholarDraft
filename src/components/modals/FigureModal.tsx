@@ -75,7 +75,7 @@ function FigureEditor({initialData,files,isEditing,onClose,onConfirm,nextFigureN
       const items=await Promise.all(batch.map(readPanel));
       if(task.current!==id)return;
       if(action==='replace'&&grid){
-        changeGrid({...grid,items:grid.items.map((p,i)=>i===selected?{...items[0],...(p.placement?{placement:p.placement}:{})}:p)});
+        changeGrid({...grid,items:grid.items.map((p,i)=>i===selected?{...items[0],id:p.id,placement:p.placement}:p)});
       }else if(action==='new'&&items.length===1){
         setGrid(null);select(0);
         setImage({src:items[0].src,originalSrc:null,adjustment:null});

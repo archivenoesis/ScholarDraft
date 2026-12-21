@@ -5,7 +5,7 @@ import {auditReferences} from '../utils/referenceAudit';
 import {checkWriting,type Location} from '../utils/writingChecks';
 import {readSettings} from './WritingChecks';
 import {toRoman} from '../utils/academicHelpers';
-import {assetLabel,type AssetKind} from '../utils/crossReferences';
+import {assetLabel,panelTargets,type AssetKind} from '../utils/crossReferences';
 
 type Issue={message:string;pos?:number;refId?:string;target?:Location};
 type Props={editor:Editor;paper:Pick<PaperDocumentState,'references'|'citationStyle'|'templateId'>;project:string;stats:DocumentStats;close:()=>void;references:(id?:string)=>void};
@@ -28,7 +28,8 @@ export function Readiness({editor,paper,project,stats,close,references}:Props){
     const structure=rule('Manuscript structure'),place=rule('Placeholders'),caption=rule('Captions and titles');
     const links=rule('Cross-references'),mention=rule('Figure and table mentions'),terms=rule('Terminology'),abbr=rule('Abbreviations');
     const assets:{kind:AssetKind;pos:number;id:string;label:string}[]=[];
-    const calls:{key:string;pos:number}[]=[];
+    const calls:{key:string;pos:number;panelId?:string}[]=[];
+    const panels=new Map<string,ReturnType<typeof panelTargets>>();
     const headings:string[]=[],texts:{text:string;pos:number}[]=[];
     const counts={academicTable:0,academicFigure:0};
     const numbering=rule('Numbering');
@@ -40,11 +41,12 @@ export function Readiness({editor,paper,project,stats,close,references}:Props){
       if(kind==='academicFigure'||kind==='academicTable'){
         const label=assetLabel(kind,++counts[kind],template);
         assets.push({kind,pos,id:a.id,label});
+        if(kind==='academicFigure')panels.set(kind+':'+a.id,panelTargets(a.panels));
         const text=String((kind==='academicFigure'?a.caption:a.title)||'').trim();
         if(!text)caption(label+' needs a caption or title',{pos});
         else texts.push({text,pos});
       }
-      if(kind==='crossReference')calls.push({key:a.kind+':'+a.targetId,pos});
+      if(kind==='crossReference')calls.push({key:a.kind+':'+a.targetId,pos,panelId:a.panelId});
       if(kind==='paragraph')body.push({text:node.textContent,pos});
       if(kind==='heading'){
         headings.push(node.textContent);
@@ -96,7 +98,9 @@ export function Readiness({editor,paper,project,stats,close,references}:Props){
         keys.add(node.type.name+':'+node.attrs.id);
       return !node.isTextblock;
     });
-    for(const call of calls)if(!keys.has(call.key))links('Broken cross-reference',{pos:call.pos});
+    for(const {key,pos,panelId} of calls){
+      if(!keys.has(key)||panelId&&!panels.get(key)?.some(p=>p.id===panelId))links('Broken cross-reference',{pos});
+    }
     const seen=new Set<string>();
     for(const {text,pos} of texts){
       const marker=text.match(/\b(?:TODO|FIXME|TBD|XXX)\b|\[insert[^\]]*\]|lorem ipsum/i);

@@ -1,4 +1,5 @@
 import {AlgorithmPreview} from './AlgorithmPreview';
+import {FittedEquation} from './FittedEquation';
 import type {AlgorithmData} from '../extensions/Algorithm';
 import katex from 'katex';
 import { buildBodyGridMap, getHeaderColCount } from '../utils/tableHelpers';
@@ -7,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { NodeSelection } from '@tiptap/pm/state';
 import { Library, X } from 'lucide-react';
-import { paperAssets, storedAssets } from '../extensions/PaperAssets';
+import { forgetAsset, paperAssets, storedAssets } from '../extensions/PaperAssets';
 import type { TableHeaderCell } from '../types/paper';
 
 export function AssetLibrary({editor}:{editor:Editor}) {
@@ -45,7 +46,7 @@ function LibraryDialog({editor,close}:{editor:Editor;close:()=>void}){
     return ()=>dialog.close();
   },[]);
   const doc=useEditorState({editor,selector:({editor})=>editor.state.doc,equalityFn:Object.is});
-  const stored=storedAssets(doc);
+  const stored=useEditorState({editor,selector:({editor})=>storedAssets(editor.state),equalityFn:Object.is});
   const items=[
     ...paperAssets(doc,true).map(({node,pos})=>({block:node.toJSON(),pos})),
     ...stored.filter(block=>block.type!=='inlineEquation').map(block=>({block,pos:-1}))
@@ -89,9 +90,9 @@ function LibraryDialog({editor,close}:{editor:Editor;close:()=>void}){
           </div>
           {algorithm?<div className="max-h-72 overflow-auto text-sm">
             <AlgorithmPreview data={attrs as AlgorithmData}/>
-          </div>:equation?<div className="text-center overflow-auto p-2" dangerouslySetInnerHTML={{__html:
+          </div>:equation?<div className="p-2"><FittedEquation html={
             katex.renderToString(String(attrs.latex??''),{displayMode:true,throwOnError:false,trust:false})
-          }}/>:table?<div className="max-h-72 overflow-auto"><table className="text-xs w-full text-left">
+          }/></div>:table?<div className="max-h-72 overflow-auto"><table className="text-xs w-full text-left">
             <thead>{attrs.headerRows?.map((row:TableHeaderCell[],r:number)=><tr key={r}>{row.map((cell,c)=>
               <th className="bg-slate-100 p-2 border" key={c} rowSpan={cell.rowSpan} colSpan={cell.colSpan}>{cell.text}</th>)}</tr>)}</thead>
             <tbody>{attrs.rows?.map((row:string[],r:number)=><tr key={r}>{row.map((cell,c)=>{
@@ -107,8 +108,7 @@ function LibraryDialog({editor,close}:{editor:Editor;close:()=>void}){
             }}>Show in paper</button>:<>
               <button className={action+' text-red-700'} onClick={()=>{
                 if(!confirm('Permanently delete this item from project storage?'))return;
-                const next=stored.filter(item=>item!==block);
-                editor.view.dispatch(editor.state.tr.setDocAttribute('storedAssets',next.length?next:null).setMeta('addToHistory',false));
+                forgetAsset(editor,block);
               }}>Delete from storage</button>
               <button className={action+' text-blue-900'} onClick={()=>{
                 const sel=editor.state.selection;

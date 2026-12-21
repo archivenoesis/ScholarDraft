@@ -137,12 +137,13 @@ export type FigureCrop = {left:number;top:number;right:number;bottom:number};
 export type FigureAdjustment = FigureCrop & {width:number;height:number;locked?:boolean};
 export type PicturePlacement = {x:number;y:number;w:number;h:number};
 export type FigurePanel = {
+  id?:string;
   src:string; name:string; width:number; height:number;
   fit:'contain'|'cover'; zoom:number; x:number; y:number; rotation:number;
   placement?:PicturePlacement;
 };
 export type FigureGrid = {
-  columns:number; ratio:number; gap:number; labels:boolean; items:FigurePanel[];
+  columns:number; ratio:number|'hug'; gap:number; labels:boolean; items:FigurePanel[];
   canvas?:{active:boolean;width:number;height:number};
 };
 

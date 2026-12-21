@@ -42,11 +42,14 @@ export function insertTableLine(axis:'row'|'col', at:number, rows:string[][], he
 
 export function shiftCells<T>(axis:'row'|'col', at:number, values:Record<string,T>){
   const result:Record<string,T>={};
+  let changed=false;
   for(const [key,value] of Object.entries(values)){
     const [section,r,c]=key.split(':');
     const row=axis==='row'&&section==='body'&&+r>=at?+r+1:r;
     const col=axis==='col'&&+c>=at?+c+1:c;
-    result[[section,row,col].join(':')]=value;
+    const next=[section,row,col].join(':');
+    if(next!==key)changed=true;
+    result[next]=value;
   }
-  return result;
+  return changed?result:values;
 }

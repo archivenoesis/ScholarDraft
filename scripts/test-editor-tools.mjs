@@ -208,6 +208,62 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   assert.equal(group.headerRows[1][2].text,'Last');
   assert.equal(group.bodyMerges[0].rowSpan,3);
   assert.equal(group.rows[2][3],'9');
+  const remove=page.locator('.block-tools-dock').getByLabel('Delete row or column');
+  await cell(2,3).click();
+  await remove.selectOption({label:'Row 2'});
+  assert.deepEqual((await get('academicTable')).rows,[['A','5','','7'],['B','8','','9']]);
+  assert.equal((await get('academicTable')).bodyMerges[0].rowSpan,2);
+  await cell(1,3).click();
+  await remove.selectOption({label:'Column 3'});
+  const compact=await get('academicTable');
+  assert.equal(compact.headerRows[0][1].colSpan,2);
+  assert.deepEqual(compact.headerRows[1].map(c=>c.text),['First','Last']);
+  assert.deepEqual(compact.rows,[['A','5','7'],['B','8','9']]);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await get('academicTable'),group);
+  await header.click({position:{x:12,y:8}});
+  await remove.selectOption({label:'Header row 1'});
+  const oneTier=await get('academicTable');
+  assert.deepEqual(oneTier.headerRows,[[{text:'Metric'},{text:'First'},{text:'Column 3'},{text:'Last'}]]);
+  assert.deepEqual(oneTier.rows,group.rows);
+  assert.ok(await remove.locator('option[value="row"]').isDisabled());
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await get('academicTable'),group);
+
+  await prose.evaluate((el,src)=>{
+    el.editor.commands.setContent({type:'doc',content:[{type:'paragraph'},
+      {type:'academicTable',attrs:{id:'middle',headerRows:[[{text:'Name'},{text:'Results',colSpan:2},{text:'Value'}]],
+        rows:[['A','B','C','D'],['E','Merged','','H'],['I','','','L'],['M','N','O','P']],
+        bodyMerges:[{row:1,col:1,rowSpan:2,colSpan:2}],columnWidths:[10,20,30,40],
+        cellContent:{'body:1:1':[{type:'text',text:'Merged',marks:[{type:'bold'}]}]},
+        cellAlignments:{'header:0:1':'left','body:1:1':'center','body:3:3':'right'},
+        separators:{row:[1,2,3],col:[1,2,3],weights:{'row:2':3,'col:3':2.25}},
+        cellImages:[{section:'body',row:3,col:3,src,alt:'Last cell'}]}},{type:'paragraph'}]});
+  },data);
+  await cell(2,1).click();
+  await remove.selectOption('row');
+  await cell(1,2).click();
+  await remove.selectOption('col');
+  const reduced=await get('academicTable');
+  assert.deepEqual(reduced.rows,[['A','C','D'],['I','Merged','L'],['M','O','P']]);
+  assert.deepEqual(reduced.bodyMerges,[]);
+  assert.equal(reduced.headerRows[0][1].text,'Results');
+  assert.deepEqual(reduced.columnWidths,[12.5,37.5,50]);
+  assert.deepEqual(reduced.separators,{row:[1,2],col:[1,2],weights:{'row:1':3,'col:2':2.25}});
+  assert.deepEqual(reduced.cellAlignments,{'header:0:1':'left','body:1:1':'center','body:2:2':'right'});
+  assert.equal(reduced.cellContent['body:1:1'][0].marks[0].type,'bold');
+  assert.deepEqual(reduced.cellImages.map(i=>[i.row,i.col]),[[2,2]]);
+  await cell(2,1).click();
+  await cell(3,1).click({modifiers:['Shift']});
+  await remove.selectOption({label:'Rows 2–3'});
+  assert.deepEqual((await get('academicTable')).rows,[['A','C','D']]);
+  assert.ok(await remove.locator('option[value="row"]').isDisabled());
+  await cell(1,2).click();
+  await cell(1,3).click({modifiers:['Shift']});
+  await remove.selectOption({label:'Columns 2–3'});
+  assert.deepEqual((await get('academicTable')).rows,[['A']]);
+  assert.ok(await remove.locator('option[value="col"]').isDisabled());
   await prose.evaluate(el=>{
     el.editor.commands.setContent({type:'doc',content:[
       {type:'paragraph'},
@@ -235,6 +291,45 @@ test('live cross-references, grid editing and figure adjustments',async t=>{
   assert.deepEqual(await refs.allInnerTexts(),['Eq. (2)','Algorithm 2','Eq. (2)','Eq. (2)','Algorithm 2','Eq. (2)']);
   await refs.nth(1).click();
   assert.equal(await prose.evaluate(el=>el.editor.state.selection.node?.attrs.id),'sort');
+  // Legacy grids have no panel IDs. Typing, pasting and the picker all
+  // link to the same pictures even if the figure or panel order changes.
+  await prose.evaluate((el,src)=>{
+    const items=['Overview','Detail'].map(name=>({name,src,width:240,height:120,
+      fit:'contain',zoom:100,x:50,y:50,rotation:0}));
+    const panels={columns:2,ratio:'hug',gap:3,labels:true,items};
+    el.editor.commands.setContent({type:'doc',content:[{type:'paragraph'},
+      {type:'academicFigure',attrs:{id:'multi',src,panels,caption:'Study'}},{type:'paragraph'}]});
+    el.editor.chain().focus().setTextSelection(1).run();
+  },data);
+  await button('Cross-reference').click();
+  await picker.getByLabel('Search reference targets').fill('fig 1b');
+  await picker.getByRole('button',{name:/Fig\. 1b Detail/}).click();
+  await page.keyboard.type(' and fig 1a');
+  await page.keyboard.press('Tab');
+  await prose.evaluate(el=>el.editor.view.pasteText(' See Figure 1B and Fig. 1c.'));
+  await refs.nth(2).waitFor();
+  assert.deepEqual(await refs.allInnerTexts(),['Fig. 1b','Fig. 1a','Fig. 1b']);
+  assert.match(await prose.innerText(),/Fig\. 1c/);
+  await prose.evaluate(el=>{
+    const ed=el.editor;
+    ed.commands.setContent(ed.getHTML());
+    ed.commands.insertContentAt(0,{type:'academicFigure',attrs:{id:'intro',caption:'Overview'}});
+  });
+  assert.deepEqual(await refs.allInnerTexts(),['Fig. 2b','Fig. 2a','Fig. 2b']);
+  await refs.first().click();
+  assert.equal(await prose.evaluate(el=>el.editor.state.selection.node?.attrs.id),'multi');
+  await prose.evaluate(el=>{
+    const {state,view}=el.editor;
+    const {node,from}=state.selection;
+    const {panels}=node.attrs;
+    view.dispatch(state.tr.setNodeAttribute(from,'panels',{...panels,items:[panels.items[1]],columns:1}));
+  });
+  assert.deepEqual(await refs.allInnerTexts(),['Fig. 2a','[Missing panel]','Fig. 2a']);
+  const labels=await prose.evaluate(async el=>{
+    const {exportContent}=await import('/src/utils/crossReferences.ts');
+    return exportContent(el.editor.getJSON().content,'ieee').find(n=>n.type==='paragraph').content.map(n=>n.text).join('');
+  });
+  assert.equal(labels,'Fig. 2a and [Missing panel] See Fig. 2a and Fig. 1c.');
   for (const template of ['ieee','apa','imrad','slr','blank']) {
     if(template!=='ieee')await page.goto(server.resolvedUrls.local[0]+'?template='+template);
     await prose.evaluate(el=>{

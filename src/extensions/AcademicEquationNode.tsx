@@ -1,5 +1,6 @@
 import {useAssetNumber} from './CrossReference';
 import { BlockTools } from '../components/BlockTools';
+import { FittedEquation } from '../components/FittedEquation';
 import { MoveBlock } from './MoveBlock';
 import { equationInput } from './equationInput';
 import { mergeAttributes, Node } from '@tiptap/core';
@@ -39,43 +40,6 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
       return null;
     }
   }, [latex]);
-
-  const formula = React.useRef<HTMLDivElement>(null);
-  React.useLayoutEffect(() => {
-    const math = formula.current!;
-    const column = math.parentElement!;
-    // Measure in layout pixels so the editor's own zoom cancels out.
-    // Keep the equation number outside the scaled area.
-    const fit = () => {
-      const width = column.clientWidth;
-      const natural = math.offsetWidth;
-      if (width > 1 && natural) {
-        // Chromium rounds offsetWidth again after applying zoom. Refitting
-        // for each fraction of a pixel can alternate two sizes forever,
-        // triggering pagination on every frame. Keep the existing fit while
-        // it is within one pixel of the target and still fits the column.
-        const current = Number(math.style.zoom) || 1;
-        const overflow = natural * current > width;
-        const zoom = natural > width ? 0.98 * width / natural : 1;
-        if (!overflow && Math.abs(zoom - current) * natural <= 1) return;
-        if (zoom === 1 && current < 1 && natural >= width - 1) return;
-        math.style.zoom = zoom < 1 ? String(zoom) : '';
-      }
-    };
-    fit();
-    // Scaling changes the row height. Defer writes until after resize delivery.
-    let frame = 0;
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(fit);
-    });
-    observer.observe(column);
-    observer.observe(math);
-    return () => {
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [renderedHtml]);
 
   const handleOpenEdit = () => {
     if (typeof pos === 'number') {
@@ -131,13 +95,7 @@ const AcademicEquationComponent: React.FC<NodeViewProps> = ({
         data-tooltip={isViewMode ? undefined : 'Double-click or press Enter to edit LaTeX'}
         data-shortcut={isViewMode ? undefined : getShortcutLabel('editBlock')}
       >
-        <div className="flex-1 overflow-x-auto text-center">
-          <div
-            ref={formula}
-            className="katex-display-block w-max mx-auto text-[9.5pt]"
-            dangerouslySetInnerHTML={renderedHtml == null ? undefined : { __html: renderedHtml }}
-          >{renderedHtml == null ? latex : null}</div>
-        </div>
+        <FittedEquation html={renderedHtml} fallback={latex} className="text-[9.5pt]" />
         <div
           className="shrink-0 text-[9.5pt] text-slate-900 tabular-nums pl-2"
           style={{ fontFamily: '"Times New Roman", "Source Serif 4", Georgia, serif' }}

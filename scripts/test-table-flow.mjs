@@ -68,8 +68,8 @@ test('long tables continue across pages with one editable grid and repeatable he
       let idle=0;
       for(let i=0;i<50&&idle<4;i++){
         await new Promise(resolve=>requestAnimationFrame(resolve));
-        const {rafId,timerId}=el.editor.storage.academicPagination;
-        idle=rafId==null&&timerId==null?idle+1:0;
+        const {rafId,timerId,settleId}=el.editor.storage.academicPagination;
+        idle=rafId==null&&timerId==null&&settleId==null?idle+1:0;
       }
       if(idle<4)throw Error('Table pagination did not settle');
     });
@@ -135,6 +135,65 @@ test('long tables continue across pages with one editable grid and repeatable he
     assert.equal(await prose.locator('[data-table-part]').count(),1);
     assert.equal(await page.locator('[data-page-card]').count(),1);
   }
+  await t.test('row additions focus immediately and only measure the edited table',async()=>{
+    await prose.evaluate(el=>{
+      const p=text=>({type:'paragraph',content:[{type:'text',text}]});
+      const table=(id,n)=>({type:'academicTable',attrs:{id,title:'Study results',span:'column',
+        rows:Array.from({length:n},(_,j)=>['A'+j,'B'+j,'C'+j])}});
+      el.editor.commands.setContent({type:'doc',content:[p('Study results'),table('extend',75),
+        ...Array.from({length:60},(_,i)=>i===7?table('other',5):p(i+' Examples from the study. '.repeat(5)))]});
+    });
+    await settle();
+    const table=prose.locator('.node-academicTable').first();
+    assert.ok(await table.locator('[data-table-part]').count()>1);
+    const field=n=>table.getByLabel('Row '+n+', column 2',{exact:true});
+    await field(75).click();
+    await settle();
+    await prose.evaluate(el=>{
+      window.untouched=el.querySelectorAll('[data-table-layout]')[1];
+      window.fullPasses=0;
+      window.rowObserver=new MutationObserver(rs=>window.fullPasses+=rs.length/2);
+      window.rowObserver.observe(el,{attributeFilter:['data-measuring']});
+    });
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Added');
+    await settle();
+    assert.equal(await field(76).innerText(),'Added');
+    assert.ok(await field(76).evaluate(el=>el.contains(document.activeElement)));
+    await page.locator('.block-tools-dock [data-tooltip="Add Row"]').click();
+    await page.keyboard.type('Next');
+    await settle();
+    assert.ok(await field(77).evaluate(el=>el.contains(document.activeElement)));
+    assert.equal(await page.evaluate(()=>{window.rowObserver.disconnect();return window.fullPasses}),0);
+    // An unchanged row must still write into the latest copy of the grid.
+    await field(1).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('!');
+    const rows=await prose.evaluate(el=>el.editor.getJSON().content[1].attrs.rows);
+    assert.equal(rows[0][1],'B0!');
+    assert.deepEqual(rows.slice(-3).map(r=>r[1]),['B74','Added','Next']);
+    assert.ok(await prose.evaluate(el=>el.contains(window.untouched)));
+    await settle();
+    const breaks=()=>table.locator('[data-table-part]').evaluateAll(parts=>parts.map(p=>p.dataset.tablePart));
+    const edited=await breaks();
+    await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+    await settle();
+    assert.deepEqual(await breaks(),edited);
+    await field(38).click();
+    await settle();
+    const remove=page.getByLabel('Delete row or column',{exact:true});
+    await remove.selectOption({label:'Row 38'});
+    await settle();
+    assert.equal(await field(38).innerText(),'B38');
+    assert.ok(await field(38).evaluate(el=>el.contains(document.activeElement)));
+    await remove.selectOption({label:'Column 2'});
+    await settle();
+    assert.equal(await field(38).innerText(),'C38');
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await settle();
+    assert.deepEqual(await prose.evaluate(el=>el.editor.getJSON().content[1].attrs.rows),rows);
+  });
   await t.test('an edit before several full-width tables settles in a single pagination cycle',async()=>{
     await page.getByLabel('Paper Zoom Percentage').fill('85');
     await page.getByLabel('Paper Zoom Percentage').press('Enter');

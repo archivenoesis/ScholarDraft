@@ -13,9 +13,10 @@ type Props={
 export function FigurePanels({grid,selected,select,change,replace,crop}:Props){
   const layout=gridLayout(grid);
   const free=grid.canvas?.active;
+  const hug=!free&&grid.ratio==='hug';
   const canvas=useRef<HTMLDivElement>(null);
   const item=grid.items[selected];
-  const box=panelBox(grid,selected);
+  const box=panelBox(grid,selected,layout);
   const maxWidth=Math.min(layout.width,(layout.height-layout.label)*box.w/box.h);
   const drag=useRef<{id:number;index:number;clientX:number;clientY:number;x:number;y:number;dx:number;dy:number}|null>(null);
   const placing=useRef<{id:number;index:number;rect:PicturePlacement;corner?:Corner;bounds:DOMRect;x:number;y:number}|null>(null);
@@ -39,7 +40,7 @@ export function FigurePanels({grid,selected,select,change,replace,crop}:Props){
       const unit=layout.width/400;
       patch({placement:movePicture(grid,p.placement!,x*unit,y*unit,corner)},index);
     }else{
-      const b=panelBox(grid,index);
+      const b=panelBox(grid,index,layout);
       patch({x:clamp(p.x+Math.sign(b.slackX)*x,0,100),y:clamp(p.y+Math.sign(b.slackY)*y,0,100)},index);
     }
   }
@@ -86,7 +87,8 @@ export function FigurePanels({grid,selected,select,change,replace,crop}:Props){
           {[1,2,3,4].filter(n=>n<=grid.items.length).map(n=><option key={n}>{n}</option>)}
         </select></label>
         <label>Frame <select aria-label="Panel shape" value={grid.ratio} className={control}
-          onChange={e=>change({...grid,ratio:Number(e.target.value)})}>
+          onChange={e=>change({...grid,ratio:e.target.value==='hug'?'hug':Number(e.target.value)})}>
+          <option value="hug">Hug</option>
           <option value={4/3}>4:3</option><option value={1}>Square</option><option value={16/9}>16:9</option><option value={.75}>3:4</option>
         </select></label>
         <label className="flex items-center gap-1.5">Gap<input aria-label="Panel spacing" type="range" min="0" max="10" value={grid.gap}
@@ -115,15 +117,15 @@ export function FigurePanels({grid,selected,select,change,replace,crop}:Props){
           onLostPointerCapture={()=>{placing.current=null}}
           className="relative bg-white mx-auto shadow-sm">
           {grid.items.map((p,i)=>{
-            const b=panelBox(grid,i);
+            const b=panelBox(grid,i,layout);
             return <React.Fragment key={i}>
               <button type="button" aria-label={'Select picture '+(i+1)} aria-pressed={i===selected}
-                className="absolute overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing hover:outline hover:outline-blue-400 focus-visible:outline-2 focus-visible:outline-blue-700 outline-offset-[-2px]"
+                className={'absolute overflow-hidden select-none hover:outline hover:outline-blue-400 focus-visible:outline-2 focus-visible:outline-blue-700 outline-offset-[-2px] '+(hug?'cursor-pointer':'touch-none cursor-grab active:cursor-grabbing')}
                 style={{left:b.x*100/layout.width+'%',top:b.y*100/layout.height+'%',width:b.w*100/layout.width+'%',height:b.h*100/layout.height+'%'}}
                 onClick={()=>select(i)}
                 onPointerDown={e=>{
                   if(free)return start(e,i);
-                  if(e.button!==0||!e.isPrimary)return;
+                  if(hug||e.button!==0||!e.isPrimary)return;
                   select(i);
                   const rect=e.currentTarget.getBoundingClientRect();
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -163,7 +165,9 @@ export function FigurePanels({grid,selected,select,change,replace,crop}:Props){
           </div>}
         </div>
       </div>
-      <p className="text-slate-600">{free?'Drag a picture to move it. Drag a corner to resize it. Arrow keys make small adjustments. Later pictures appear on top.':'Select a picture. Drag inside its frame to position it. Use Fill or zoom in to crop.'}</p>
+      <p className="text-slate-600">{free?'Drag a picture to move it. Drag a corner to resize it. Arrow keys make small adjustments. Later pictures appear on top.':
+        hug?'Each frame follows the full picture. Choose a fixed frame to crop or zoom.':
+        'Select a picture. Drag inside its frame to position it. Use Fill or zoom in to crop.'}</p>
     </div>
     <div className="rounded-xl border border-slate-200 p-3.5 space-y-3 min-w-0">
       <div className="flex justify-between items-center gap-2">
@@ -183,14 +187,14 @@ export function FigurePanels({grid,selected,select,change,replace,crop}:Props){
       </label>}
       {free&&<p className="border-t border-slate-200 pt-3 text-slate-600">Zoom to crop. Use the sliders to shift the image inside the crop.</p>}
       <div className="flex items-center gap-1">
-        {(['contain','cover'] as const).map(fit=><button type="button" key={fit} aria-pressed={item.fit===fit}
+        {!hug&&(['contain','cover'] as const).map(fit=><button type="button" key={fit} aria-pressed={item.fit===fit}
           className={control+' flex-1 aria-pressed:bg-blue-950 aria-pressed:text-white'}
           onClick={()=>patch({fit,zoom:100,x:50,y:50})}>{fit==='contain'?'Fit':'Fill'}</button>)}
         <button type="button" aria-label="Rotate picture" title="Rotate 90°" className={control}
-          onClick={rotate}><RotateCw size={16}/></button>
+          onClick={rotate}><RotateCw size={16}/>{hug&&'Rotate picture'}</button>
       </div>
-      {slider('Zoom','zoom')}
-      <div className="flex gap-3">{slider('Horizontal','x',Math.abs(box.slackX)<.1)}{slider('Vertical','y',Math.abs(box.slackY)<.1)}</div>
+      {!hug&&slider('Zoom','zoom')}
+      {!hug&&<div className="flex gap-3">{slider('Horizontal','x',Math.abs(box.slackX)<.1)}{slider('Vertical','y',Math.abs(box.slackY)<.1)}</div>}
       <div className="border-t border-slate-200 pt-3 grid grid-cols-2 gap-1.5">
         <button type="button" className={control} disabled={!selected} onClick={()=>move(selected-1)}><ArrowLeft size={14}/>Earlier</button>
         <button type="button" className={control} disabled={selected===grid.items.length-1} onClick={()=>move(selected+1)}>Later<ArrowRight size={14}/></button>

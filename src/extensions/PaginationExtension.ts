@@ -9,7 +9,7 @@ import { RefPaginationPlan } from '../context/PaperContext';
 import { TemplateId } from '../types/paper';
 import { measureTable, updateTableLayout } from './tablePagination';
 import {
-  changedParagraphs, editedFlow, editHeightAttr, heightAttr, measurableParagraph, ParagraphProbe, setFlowHeight,
+  changedFlow, editedFlow, editHeightAttr, heightAttr, isList, listBlocks, measurableParagraph, ParagraphProbe, setFlowHeight,
   sizeTypingFragment, typingFragment,
   type FlowItem, type MeasuredFlow, type ParagraphCut,
 } from './paragraphFlow';
@@ -133,6 +133,10 @@ function singleEditedBlock(view: EditorView, before: PaperNode) {
   }
   const previous = old.parent;
   if (!at.parent.sameMarkup(previous)) return;
+  // A note may have changed or disappeared without changing the line
+  // height. Its reserved space at the foot of the page still needs updating.
+  if (previous.content.content.some(n => n.type.name === 'paperNote') ||
+      at.parent.content.content.some(n => n.type.name === 'paperNote')) return;
   const end = before.content.findDiffEnd(doc.content);
   if (!end || end.b > at.end() || end.a > at.start() + previous.content.size) return;
   const element = view.nodeDOM(at.before());
@@ -149,16 +153,54 @@ export function pendingParagraphWrap(editor:Editor){
   return getStorage(editor)?.wrapStarted!=null;
 }
 
+// Text inside an inline node view is rendered by React (or by the note
+// counter), outside the transaction that changed the target's numbering.
+export function markChangedLabel(editor: Editor, label: HTMLElement) {
+  const storage = getStorage(editor);
+  const flow = storage?.flow;
+  if (!flow || flow.doc === editor.state.doc) return false;
+  const block = label.closest<HTMLElement>('p,h1,h2,h3,h4');
+  if (!block || block.closest('[data-node-view-wrapper]')) return false;
+  if (storage.wrapStarted == null && label.matches('span') && storage.metrics) {
+    // A same-height edit of a heading can still wrap its reference.
+    settleParagraphs(editor, storage, true);
+  }
+  return true;
+}
+
+// A mounted insert reports its initial size before the delayed layout.
+// That pass will read its latest size. Existing blocks, fonts and changes
+// outside the pending edit must still invalidate the cached measurements.
+export function pendingInsert(editor: Editor, element: HTMLElement) {
+  const storage = getStorage(editor);
+  if (storage?.wrapStarted == null || !storage.flow) return false;
+  if (flowSizes.has(element)) {
+    // Adding/removing cells changes the size of an existing table. The
+    // pending edit already measures this table, including all row groups.
+    if (!element.matches('.node-academicTable > *')) return false;
+    const item = storage.flow.items.find(i=>i.element===element);
+    if (!item?.table || item.pos >= editor.state.doc.content.size) return false;
+    const node = editor.state.doc.nodeAt(item.pos);
+    return node !== item.node && node?.type === item.node.type && node.attrs.id === item.node.attrs.id;
+  }
+  return element.matches('.node-academicTable > *, .node-academicFigure > *, .node-academicEquation > *, .sd-algorithm, .node-paperHeader > *, .node-abstractBlock > *, [data-references-block]') &&
+    changedFlow(storage.flow.doc, editor.state.doc)?.structural;
+}
+
 // While mapped breaks are still on screen, removing several lines can
 // temporarily shift the first fragment of a table into another column.
 // Its rows remain valid for the pending pass if only prose changed.
 export function tableMovedDuringWrap(editor: Editor, element: HTMLElement) {
   const storage = getStorage(editor);
   if (storage?.wrapStarted == null || !storage.flow) return false;
-  const width = flowSizes.get(element)?.[0]?.width;
+  const previous = flowSizes.get(element);
+  const width = previous?.[0]?.width;
   const boxes = element.getClientRects();
+  // A whole table changing height can be a renumbered caption. Only
+  // discard the resize when a table actually occupied multiple fragments.
+  if (previous?.length === 1 && boxes.length === 1) return false;
   return !!width && boxes.length > 0 && [...boxes].every(box => Math.abs(box.width - width) < 0.05) &&
-    !!changedParagraphs(storage.flow.doc, editor.state.doc);
+    !!changedFlow(storage.flow.doc, editor.state.doc);
 }
 
 // Index the direct children once. Repeated nodeDOM(pos) calls for every
@@ -210,23 +252,14 @@ function collectFlowItems(editor: Editor, twoColumns: boolean, scale: number): F
       previousBottom = rect.bottom;
     };
 
-    if (node.type.name === 'orderedList' || node.type.name === 'bulletList') {
-      // Measure each paragraph and embedded block in place. Break before the
-      // item for its first paragraph so its marker travels with the text.
-      node.descendants((child, offset, parent, index) => {
-        if (['orderedList', 'bulletList', 'listItem'].includes(child.type.name)) return true;
-        const position = pos + 1 + offset;
+    if (isList(node)) {
+      for (const {node:child, pos:position, breakBefore} of listBlocks(node, pos)) {
         const dom = editor.view.nodeDOM(position);
         if (dom instanceof HTMLElement) {
           add(dom, child.type.name === 'heading', undefined, position, child);
-          if (!index && parent?.type.name === 'listItem') {
-            items[items.length - 1].breakBefore = offset === 1
-              ? { pos, nodeSize: node.nodeSize }
-              : { pos: position - 1, nodeSize: parent.nodeSize };
-          }
+          items[items.length - 1].breakBefore = breakBefore;
         }
-        return false;
-      });
+      }
       return;
     }
     if (node.type.name === 'referencesBlock') {
@@ -567,7 +600,11 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
   };
   const followCaret = visible();
   const notes=Array.from(prose.querySelectorAll<HTMLElement>('[data-paper-note]'));
-  notes.forEach((el,i)=>{if(el.textContent!==String(i+1))el.textContent=String(i+1)});
+  notes.forEach((el,i)=>{
+    if (el.textContent === String(i+1)) return;
+    el.textContent = String(i+1);
+    if (!markChangedLabel(editor,el)) storage.flow = undefined;
+  });
   sheet.querySelectorAll('.paper-notes').forEach(el=>el.remove());
   const stride = metrics.pageHeightPx + metrics.pageGapPx;
   // Reuse verified offsets so resize observers don't toggle the same breaks
@@ -575,9 +612,12 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
   window.clearTimeout(storage.settleId);
   storage.settleId = undefined;
   storage.wrapStarted=undefined;
-  if (notes.length) storage.flow = undefined;
   let result = applyPagination(editor, metrics, storage, scale, storage.balanced);
   storage.balanced = undefined;
+  // A second plan may reserve space for a footnote or balance columns.
+  // It can use the same natural heights while the measured views survive.
+  const reusable = () => result.items.every(item => item.element.isConnected && (!item.table || item.table.root.isConnected))
+    ? result.items : undefined;
   // Balancing above one full-width block can move the next block to a
   // different page or column. Recheck the new plan until the offsets agree,
   // bounded by the number of blocks that can propagate such a change.
@@ -602,11 +642,8 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
     storage.balanced = balanced;
     if (!changed) break;
     // Column balancing changes the available space, not the natural block
-    // sizes. Only remeasure when a table has actually moved its rows or
-    // a node view has been replaced during the previous pass.
-    const reuse = !result.tables.length && !notes.length && result.items.length >= 40 &&
-      result.items.every(item => item.element.isConnected && (!item.table || item.table.root.isConnected));
-    result = applyPagination(editor, metrics, storage, scale, balanced, reuse ? result.items : undefined);
+    // sizes. Only remeasure if a view was replaced in the previous pass.
+    result = applyPagination(editor, metrics, storage, scale, balanced, reusable());
   }
   if(notes.length){
     const heights:number[]=[];
@@ -637,15 +674,19 @@ export function runPaginationPass(editor: Editor, metrics: PaginationMetrics): v
         }
       }
       if(!reflow||pass===3)break;
-      result=applyPagination(editor,{...metrics,noteHeights:heights},storage,scale,storage.balanced);
+      result=applyPagination(editor,{...metrics,noteHeights:heights},storage,scale,storage.balanced,reusable());
     }
   }
   // Natural single-column heights are not comparable to the painted fragments
   // of a paragraph split by a page, a list or a balanced column set.
-  storage.flow = !notes.length && result.items.length >= 40
+  storage.flow = result.items.length >= 12 || result.items.some(item=>item.table)
     ? {doc: editor.state.doc, items: result.items, contain: result.contain} : undefined;
-  for (const { element, node } of result.items) {
-    if (node.isTextblock || element.hasAttribute('data-node-view-wrapper')) {
+  for (const item of result.items) {
+    const {element,node} = item;
+    if (node.isTextblock && node.content.content.some(n=>['paperNote','crossReference','citationNode'].includes(n.type.name))) {
+      item.labelText = element.textContent;
+    }
+    if (node.isTextblock || element.matches('[data-node-view-wrapper], .sd-algorithm')) {
       textHeights.delete(element);
       flowSizes.set(element, [...element.getClientRects()]);
     }
@@ -784,7 +825,12 @@ export function schedulePaginationPass(
   const storage = getStorage(editor);
   // External geometry changes (fonts, media, paper size, view mode) invalidate
   // measurements, even when they arrive during a queued document edit.
-  if (storage) storage.flow = undefined;
+  if (storage) {
+    storage.flow = undefined;
+    // A delayed edit already has a deadline. Fold media and resize events
+    // into it so an invalidation cannot force a full pass between keys.
+    if (delayMs > 0 && storage.wrapStarted != null && storage.settleId != null) return;
+  }
   queuePagination(editor, metrics, delayMs);
 }
 
@@ -811,7 +857,7 @@ function queuePagination(
   if (!storage) return;
 
   storage.metrics = metrics;
-  // Resize, font, media and structural changes always require a full pass.
+  // Combining events for different blocks rules out the single-block shortcut.
   if (storage.rafId === null && storage.timerId === null) storage.editedBlock = editedBlock;
   else if (storage.editedBlock !== editedBlock) storage.editedBlock = undefined;
 
@@ -987,10 +1033,14 @@ export const PaginationExtension = Extension.create<Record<string, never>, Pagin
               if (!editor || editor.isDestroyed) return;
               if (_view.state.doc !== prevState.doc && extensionStorage.metrics) {
                 const block = singleEditedBlock(_view, prevState.doc);
-                // A paste or join can replace several paragraphs. Only defer
-                // if the previous layout is still valid outside that run.
-                if (!block && extensionStorage.flow && _view.state.doc.childCount >= 60 &&
-                    _view.hasFocus() && changedParagraphs(extensionStorage.flow.doc, _view.state.doc)) {
+                // Let the edit paint before settling mapped breaks. A delete
+                // button can move focus away from the paper during the edit.
+                const change = !block && extensionStorage.flow &&
+                  changedFlow(extensionStorage.flow.doc, _view.state.doc);
+                const removing = !block && _view.state.doc.content.size < prevState.doc.content.size &&
+                  (_view.state.doc.firstChild === prevState.doc.firstChild || _view.state.doc.lastChild === prevState.doc.lastChild) &&
+                  (extensionStorage.flow || extensionStorage.wrapStarted != null);
+                if (removing || change && (change.structural || (_view.state.doc.childCount >= 60 && _view.hasFocus()))) {
                   settleParagraphs(editor, extensionStorage, true);
                 } else {
                   queuePagination(editor, extensionStorage.metrics, 0, block);

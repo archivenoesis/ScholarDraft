@@ -621,6 +621,7 @@ test('table selection, moving blocks and restoring stored items', async t => {
   page.once('dialog',d=>d.accept());
   await button('Delete from storage',dialog).first().click();
   assert.equal(await dialog.getByText('Stored only').count(),1);
+  assert.equal(await editor.evaluate(el=>el.editor.getJSON().attrs.storedAssets.length),1);
   await button('Close library').click();
   await editor.evaluate(el=>el.editor.commands.setContent({type:'doc',content:[
     {type:'paragraph',content:[{type:'inlineEquation',attrs:{latex:'x_i'}}]},

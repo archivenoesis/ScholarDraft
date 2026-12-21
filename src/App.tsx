@@ -8,7 +8,7 @@ import {Readiness} from './components/Readiness';
 import { DesktopUpdates, type UpdateControls } from './components/DesktopUpdates';
 import { GapCursor } from '@tiptap/pm/gapcursor';
 import { CrossReference, targets } from './extensions/CrossReference';
-import { PaperAssets, afterSelectedObject, isInlineEdit } from './extensions/PaperAssets';
+import { PaperAssets, afterSelectedObject, assetStorage, isInlineEdit } from './extensions/PaperAssets';
 import ResearchPanel, { desktopChecks } from './components/CheckEntry';
 import { resumeCheckExpiry, reviewHistory } from './research/history';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -356,6 +356,9 @@ export default function App() {
 
   const openingPaper = useRef<string | null>(null);
   const editor = useEditor({
+    // The editor styles in index.css scope hidden selections to editable
+    // text instead of invalidating every KaTeX glyph and table cell.
+    injectCSS: false,
     extensions: [
       PaperNote,PageBreak,PageHeaderFooter,ParagraphIndent,
       PaperAssets,
@@ -401,8 +404,8 @@ export default function App() {
       },
     },
     onUpdate: ({ editor: ed, transaction }) => {
-      if (!hasActivePaperRef.current || !transaction.docChanged) return;
-      if (transaction.before.childCount !== ed.state.doc.childCount || !isInlineEdit(transaction)) {
+      if (!hasActivePaperRef.current || (!transaction.docChanged && !transaction.getMeta(assetStorage))) return;
+      if (transaction.docChanged && (transaction.before.childCount !== ed.state.doc.childCount || !isInlineEdit(transaction))) {
         rememberRemovedParts(transaction.before, ed.state.doc, removedParts);
       }
       if (snapshotTimer.current !== null) window.clearTimeout(snapshotTimer.current);

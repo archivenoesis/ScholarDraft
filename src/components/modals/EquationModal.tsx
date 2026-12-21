@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import katex from 'katex';
+import { FittedEquation } from '../FittedEquation';
 import { X, Sigma } from 'lucide-react';
 import { getShortcutLabel, matchesShortcut } from '../../utils/shortcuts';
 
@@ -37,13 +38,24 @@ export const EquationModal: React.FC<EquationModalProps> = ({
 }) => {
   const [latex, setLatex] = useState(initialLatex);
   const [isInline, setIsInline] = useState(initialIsInline);
+  const dialog = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (isOpen) {
       setLatex(initialLatex);
       setIsInline(initialIsInline);
     }
   }, [isOpen, initialLatex, initialIsInline]);
+
+  useLayoutEffect(() => {
+    const modal = dialog.current;
+    if (!isOpen || !modal) return;
+    // Tiptap can still have a focus request queued for the next frame.
+    // A modal dialog keeps that request from stealing LaTeX keystrokes.
+    modal.showModal();
+    modal.querySelector('textarea')?.focus();
+    return () => modal.close();
+  }, [isOpen]);
 
   const previewHtml = useMemo(() => {
     if (!latex.trim()) return '';
@@ -63,15 +75,17 @@ export const EquationModal: React.FC<EquationModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!latex.trim()) return;
+    dialog.current?.close();
     onConfirm(latex.trim(), isInline);
     onClose();
   };
 
   return (
-    <div className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-[1px] p-4">
-      <div className="bg-white border border-slate-200 rounded-lg shadow-xl w-full max-w-lg overflow-hidden">
+    <dialog ref={dialog} onCancel={onClose} aria-labelledby="equation-title"
+      className="no-print m-auto w-[calc(100%-2rem)] max-w-lg max-h-[calc(100dvh-2rem)] rounded-lg shadow-xl p-0 backdrop:bg-slate-950/45 backdrop:backdrop-blur-[1px]">
+      <div className="bg-white border border-slate-200 rounded-lg">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
-          <h2 className="font-display text-sm font-semibold text-slate-900">
+          <h2 id="equation-title" className="font-display text-sm font-semibold text-slate-900">
             {isEditing ? 'Edit LaTeX Equation' : 'Insert Academic Equation'}
           </h2>
           <button
@@ -145,7 +159,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
             <label className="block text-xs font-medium text-slate-700 mb-1">
               LaTeX Expression
             </label>
-            <textarea autoFocus
+            <textarea
               rows={3}
               value={latex}
               onChange={(e) => setLatex(e.target.value)}
@@ -160,10 +174,7 @@ export const EquationModal: React.FC<EquationModalProps> = ({
               Live KaTeX Preview
             </label>
             <div className="border border-slate-200 rounded-md p-4 bg-white flex items-center justify-between min-h-[72px]">
-              <div
-                className="flex-1 text-center overflow-x-auto"
-                dangerouslySetInnerHTML={{ __html: previewHtml }}
-              />
+              <FittedEquation html={previewHtml} />
               {!isInline && latex.trim() && (
                 <span className="text-sm font-serif text-slate-800 tabular-nums pl-3">
                   ({nextEquationNumber})
@@ -192,6 +203,6 @@ export const EquationModal: React.FC<EquationModalProps> = ({
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 };

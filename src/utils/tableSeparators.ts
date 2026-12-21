@@ -37,6 +37,20 @@ export function tableSeparators(saved: TableSeparators | null | undefined, heade
     for (const [n, pt] of lines[axis]) moved.set(n > at ? n + 1 : n, pt);
     return serialize({ ...lines, [axis]: moved });
   }
+  // Header boundaries use negative indices relative to the first body row.
+  // At the new join keep the heavier of the two surviving outer rules.
+  function remove(axis: Axis, at: number, count: number) {
+    const header = axis === 'row' && at < 0;
+    const min = axis === 'row' ? -headers + (header ? count : 0) : 0;
+    const max = (axis === 'row' ? height : width) - (header ? 0 : count);
+    const moved = new Map<number, number>();
+    for (const [n, pt] of lines[axis]) {
+      if (at < n && n < at + count) continue;
+      const index = n - (n > at ? count : 0) + (header ? count : 0);
+      if (index > min && index < max) moved.set(index, Math.max(pt, moved.get(index) ?? 0));
+    }
+    return serialize({ ...lines, [axis]: moved });
+  }
   function setWeight(axis: Axis, at: number, pt: number) {
     const changed = new Map(lines[axis]);
     if (pt === 0) changed.delete(at);
@@ -64,5 +78,5 @@ export function tableSeparators(saved: TableSeparators | null | undefined, heade
       borderLeft: borders.left, borderRight: borders.right,
     };
   }
-  return { values: serialize(lines), valid, active, weight, setWeight, insert, edges, css };
+  return { values: serialize(lines), valid, active, weight, setWeight, insert, remove, edges, css };
 }

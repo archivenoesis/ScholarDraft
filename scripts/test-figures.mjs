@@ -52,10 +52,21 @@ test('drag crops, resize on paper, frame individual pictures, reopen and export'
   await drag(slot,-48,0);
   assert.ok(Number(await page.getByLabel('Horizontal',{exact:true}).inputValue())>50);
   await page.getByLabel('Zoom',{exact:true}).fill('140');
+  const shape=page.getByLabel('Panel shape');
+  await shape.selectOption('hug');
+  const checkFrame=async (frame,ratio)=>{
+    const bounds=await frame.boundingBox();
+    const image=await frame.locator('img').boundingBox();
+    assert.ok(Math.abs(bounds.width/bounds.height-ratio)<.01);
+    for(const key of ['x','y','width','height'])assert.ok(Math.abs(bounds[key]-image[key])<.5,key);
+  };
+  await checkFrame(slot,3);
+  await checkFrame(button('Select picture 2'),.6);
   await button('Select picture 2').click();
   await button('Rotate picture').click();
+  await checkFrame(button('Select picture 2'),1/.6);
+  await shape.selectOption('1');
   assert.equal(await page.getByLabel('Zoom',{exact:true}).inputValue(),'100');
-  await page.getByLabel('Panel shape').selectOption('1');
   await page.getByLabel('Figure Caption').fill('Study overview');
   if(process.env.FIGURE_SHOTS)await page.getByRole('dialog').screenshot({path:'output/grid-check.png'});
   await button('Insert Figure').click();
@@ -258,6 +269,44 @@ test('drag crops, resize on paper, frame individual pictures, reopen and export'
   for(const [i,rgb] of pdfSamples.entries()){
     assert.ok(rgb.every((c,j)=>Math.abs(c-samples[0][i][j])<12),'PDF color at sample '+i+' was '+rgb);
   }
+
+  await first.dblclick();
+  await button('Grid',edit).click();
+  await shape.selectOption('hug');
+  await button('Update Figure',edit).click();
+  await edit.waitFor({state:'hidden'});
+  const hug=await attrs();
+  assert.equal(hug.panels.ratio,'hug');
+  const sizeHug=await first.evaluate(async img=>{await img.decode();return [img.naturalWidth,img.naturalHeight]});
+  assert.deepEqual(sizeHug,[2400,Math.round(2400*(2000/3.6+90)/2030)]);
+  await editor.evaluate(el=>el.editor.chain().focus('end').run());
+  await page.keyboard.type(' See fig 1a and Figure 1b. ');
+  const links=editor.locator('.node-crossReference');
+  await links.nth(1).waitFor();
+  assert.deepEqual(await links.allInnerTexts(),['Figure 1a','Figure 1b']);
+  await first.dblclick();
+  assert.equal(await shape.inputValue(),'hug');
+  await button('Later',edit).click();
+  await button('Update Figure',edit).click();
+  await edit.waitFor({state:'hidden'});
+  assert.deepEqual(await links.allInnerTexts(),['Figure 1b','Figure 1a']);
+  await page.evaluate(()=>{window.saved=null});
+  await button('Save').click();
+  await page.waitForFunction(()=>!!window.saved);
+  await editor.evaluate(e=>e.editor.commands.setContent('<p>Temporary document</p>'));
+  await page.keyboard.press('Control+o');
+  await page.waitForFunction(()=>document.querySelector('.paper-prose')?.editor.getJSON().content.some(n=>n.attrs?.panels?.ratio==='hug'));
+  assert.deepEqual(await links.allInnerTexts(),['Figure 1b','Figure 1a']);
+  const print=getDocument({data:new Uint8Array(await page.pdf({format:'A4'})),verbosity:0,useSystemFonts:true});
+  try{
+    const doc=await print.promise;
+    let text='';
+    for(let i=1;i<=doc.numPages;i++){
+      const sheet=await doc.getPage(i);
+      text+=(await sheet.getTextContent()).items.map(item=>item.str).join('');
+    }
+    assert.match(text.replace(/\s/g,''),/Figure1bandFigure1a/);
+  }finally{await print.destroy()}
   assert.deepEqual(errors,[]);
 });
 

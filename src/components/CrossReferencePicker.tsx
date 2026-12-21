@@ -28,13 +28,18 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
     el.querySelector('input')?.focus();
     return ()=>el.close();
   },[]);
-  const items=targets(editor.state.doc);
+  // Expand only in the picker. A panel never advances the figure counter.
+  const items=targets(editor.state.doc).flatMap(item=>[
+    {...item,panelId:undefined,suffix:''},
+    ...(item.panels??[]).map(panel=>({...item,panelId:panel.id,suffix:panel.letter,title:panel.name})),
+  ]);
   const groups={academicFigure:'Figures',academicTable:'Tables',academicEquation:'Equations',academicAlgorithm:'Algorithms',heading:'Sections'};
-  const label=(item:typeof items[number])=>item.kind==='heading'?sectionLabel(item.title,item.parent):assetLabel(item.kind,item.number,template);
+  const label=(item:typeof items[number])=>item.kind==='heading'?sectionLabel(item.title,item.parent):assetLabel(item.kind,item.number,template,item.suffix);
   const matches=items.filter(item=>{
     const group=groups[item.kind];
     const short=item.kind==='academicFigure'?'Fig':item.kind==='academicEquation'?'Eq':item.kind==='academicAlgorithm'?'Alg':'';
-    const text=[label(item),group.slice(0,-1)+' '+item.number,short && short+' '+item.number,short && short+'. '+item.number,item.title].join(' ');
+    const number=item.number+item.suffix;
+    const text=[label(item),group.slice(0,-1)+' '+number,short && short+' '+number,short && short+'. '+number,item.title].join(' ');
     return (filter==='All'||filter===group)&&text.toLowerCase().includes(query.trim().toLowerCase());
   });
   const {from,to,$from}=editor.state.selection;
@@ -42,7 +47,7 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
   function insert(item:typeof items[number]){
     if(!valid||!item.id)return;
     close();
-    editor.chain().focus().insertContentAt({from,to},{type:'crossReference',attrs:{kind:item.kind,targetId:item.id}}).run();
+    editor.chain().focus().insertContentAt({from,to},{type:'crossReference',attrs:{kind:item.kind,targetId:item.id,panelId:item.panelId??null}}).run();
   }
   return <dialog ref={dialog} aria-label="Insert cross-reference" onCancel={close}
     onMouseDown={e=>e.stopPropagation()} onKeyDown={e=>e.stopPropagation()}
@@ -65,7 +70,7 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
       {!matches.length&&<p className="p-6 text-center text-sm text-slate-500">{items.length?'No matching items.':'Insert a section or numbered item first.'}</p>}
       {matches.map(item=>{
         const Icon={academicFigure:Image,academicTable:Table2,academicEquation:Sigma,academicAlgorithm:ListOrdered,heading:Heading}[item.kind];
-        return <button key={item.id} type="button" disabled={!valid||!item.id} onClick={()=>insert(item)}
+        return <button key={item.id+':'+item.suffix} type="button" disabled={!valid||!item.id} onClick={()=>insert(item)}
           className="group flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm enabled:hover:bg-slate-50 disabled:opacity-50">
           <Icon size={17} className="shrink-0 text-slate-500"/>
           <strong className="max-w-[60%] truncate font-semibold text-blue-900">{label(item)}</strong>
@@ -74,6 +79,6 @@ function Picker({editor,template,close}:{editor:Editor;template:TemplateId;close
         </button>;
       })}
     </div>
-    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Type “Fig. 1”, “Table 1”, “Eq. (1)” or “Algorithm 1” and press Space or Tab. Linked numbers update automatically.':'Place the cursor in a paragraph before inserting a reference.'}</p>
+    <p className="px-5 py-3 text-xs text-slate-600">{valid?'Type “Fig. 1”, “Fig. 1a”, “Table 1”, “Eq. (1)” or “Algorithm 1” and press Space or Tab. Turn on Panel labels to link a picture.':'Place the cursor in a paragraph before inserting a reference.'}</p>
   </dialog>;
 }

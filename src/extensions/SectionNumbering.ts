@@ -1,11 +1,25 @@
 import { Extension } from '@tiptap/core';
 import { Plugin } from '@tiptap/pm/state';
-import type { EditorState } from '@tiptap/pm/state';
+import type { EditorState, Transaction } from '@tiptap/pm/state';
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
 import { toRoman } from '../utils/academicHelpers';
 import { letters } from '../utils/crossReferences';
 import { newAssetId } from './PaperAssets';
+
+// ProseMirror matches a long unchanged suffix by node identity. If the
+// same update also renumbers distant headings, its short local search can
+// miss the suffix and rebuild every intervening table. Keep the already
+// computed state just before numbering for a two-stage view update.
+const beforeNumbering = new WeakMap<Transaction, EditorState>();
+function numberingChange(transactions: readonly Transaction[], state: EditorState, tr: Transaction) {
+  if (!tr.docChanged) return null;
+  const edit = transactions[0];
+  if (edit.before.childCount - state.doc.childCount >= 4 && !beforeNumbering.has(edit)) {
+    beforeNumbering.set(edit, state);
+  }
+  return tr;
+}
 
 // Headings are reference targets in every template, including unnumbered papers.
 const headingTargets = new Plugin({
@@ -30,7 +44,7 @@ const headingTargets = new Plugin({
         if (next !== match[1]) tr.insertText(next, from, from + match[1].length);
       }
     });
-    return tr.docChanged ? tr : null;
+    return numberingChange(transactions, state, tr);
   },
 });
 
@@ -58,6 +72,16 @@ function removeNumber(state: EditorState, template: TemplateId, backwards: boole
 
 export const SectionNumbering = Extension.create<{ template: () => TemplateId }>({
   name: 'sectionNumbering',
+
+  onBeforeCreate() {
+    this.editor.on('beforeTransaction', ({editor, transaction, nextState}) => {
+      const intermediate = beforeNumbering.get(transaction);
+      if (!intermediate || editor.state === nextState || editor.view.composing) return;
+      beforeNumbering.delete(transaction);
+      // No second dispatch, history entry, save or selection event.
+      editor.view.updateState(intermediate);
+    });
+  },
 
   addGlobalAttributes() {
     return [{ types: ['heading'], attributes: { id: { default: null, keepOnSplit: false } } }];
@@ -117,7 +141,7 @@ export const SectionNumbering = Extension.create<{ template: () => TemplateId }>
             tr.replaceWith(start, start + number.length, after.schema.text(next, node.firstChild?.marks));
           }
         });
-        return tr.docChanged ? tr : null;
+        return numberingChange(transactions, after, tr);
       },
     })];
   },

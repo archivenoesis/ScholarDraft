@@ -15,7 +15,8 @@ export const topics:Topic[]=[
     ],'A numbered figure appears with its caption underneath.','Leave the figure number out of your caption. ScholarDraft supplies it.','photo picture graph diagram jpeg upload import insert images'),
     question('put several pictures in one figure',[
       'Choose *+ Insert → Figure* and select several files together. To extend a figure, double-click it and choose *Add pictures*.',
-      'In *Grid*, set *Columns*, choose a *Frame* shape and adjust *Gap*. Turn on *Panel labels* for (a), (b) and so on.',
+      'In *Grid*, set *Columns* and adjust *Gap*. Choose *Frame → Hug* to fit each whole picture at its own aspect ratio, or pick a fixed shape for cropping.',
+      'Turn on *Panel labels* for (a), (b) and so on.',
       'Click a picture and use *Earlier* or *Later* to change the order.',
       'Describe all panels in one caption and choose *Insert Figure* or *Update Figure*.',
     ],'Up to 12 pictures share one figure number. Each picture occupies a panel you can edit separately.','If an old figure opens as one flattened image, its source panels are unavailable. Add the original files to rebuild it.','multiple multi panel photos images collage side by side group combined'),
@@ -32,7 +33,7 @@ export const topics:Topic[]=[
     ],'The picture order controls both stacking and the letters in the caption area.','Leave room below each image so the next picture does not cover its label.','layers behind arrange order select hidden'),
     question('crop or rotate just one panel',[
       'Double-click the figure or select it and choose *Edit panels*. Click the picture to change.',
-      'Choose *Fit* to show the whole picture or *Fill* to cover its panel. Use *Zoom* for a closer crop.',
+      'If the frame is set to *Hug*, choose a fixed shape first. Choose *Fit* to show the whole picture or *Fill* to cover its panel. Use *Zoom* for a closer crop.',
       'In *Grid*, drag inside the panel. In *Free placement*, use *Horizontal* and *Vertical* to shift the crop.',
       'Use the curved arrow to rotate 90 degrees. Choose *Update Figure*.',
     ],'The other panels keep their own settings.','A dimmed slider means there is no room to shift on that axis. Try zooming in. *Reset picture* restores that panel’s starting settings.','reframe tilt single image flip'),
@@ -109,6 +110,7 @@ export const topics:Topic[]=[
     ],'The numbered table has its own title above the data.','Count only data rows in Body Rows. For a long table, check the repeated headings and page breaks in print preview.','create matrix data spreadsheet'),
     question('add, remove or resize table rows and columns',[
       'Click a cell. In the selection tools, open *Insert…* and choose *Row above*, *Row below*, *Column left* or *Column right*.',
+      'To remove a row or column anywhere in the table, click a cell and open *Delete…*. Choose the row or column number. Drag across cells to remove several rows or columns together.',
       'Use the plus buttons to append a row or column. The minus buttons delete the last row or column.',
       'Drag a column divider to resize it. To start over, choose *Design → Make columns equal → Apply Table Design*.',
     ],'The cells reflow as their widths change. Row height follows the contents.','Check which data is in the last row or column before using a minus button. Use Undo if you removed the wrong data.','delete insert adjust width height'),
@@ -142,6 +144,7 @@ export const topics:Topic[]=[
     question('link to a figure, table, equation, algorithm or section',[
       'Insert the item or section heading first. Click in the sentence that should refer to it.',
       'Choose *Cross-reference* on the toolbar. Filter by type or search for a word in the target.',
+      'For a specific picture, turn on *Panel labels* in the figure editor. Pick its letter in *Cross-reference* or type Fig. 1b and press Space. The letter updates when you reorder pictures.',
       'Select the matching entry. Click the inserted reference to jump to its target.',
     ],'The label follows the target when you reorder numbered items.','Use *File → Manuscript Readiness* to find broken links after removing an item. Numbers typed as plain text cannot follow a target.','hyperlink cross reference automatic numbering captions'),
     question('reuse a removed table or figure from the Library',[

@@ -80,27 +80,41 @@ export function renderCrop(image:HTMLImageElement,src:string,frame:FigureAdjustm
 }
 
 // Shared logical coordinates keep the interactive grid and export identical.
-// Position is measured over the available slack, positive for letterboxing
-// and negative when the picture extends past the edges of the box.
 export function gridLayout(grid:FigureGrid){
-  const cellWidth=1000,cellHeight=cellWidth/grid.ratio;
   const gap=grid.gap*10,label=grid.labels?90:0;
-  const rows=Math.ceil(grid.items.length/grid.columns);
-  if(grid.canvas?.active)return {cellWidth,cellHeight,gap,label,width:grid.canvas.width,height:grid.canvas.height};
-  return {cellWidth,cellHeight,gap,label,
-    width:grid.columns*(cellWidth+gap)-gap,height:rows*(cellHeight+gap+label)-gap};
-}
-function gridCell(grid:FigureGrid,index:number):PicturePlacement{
-  const {cellWidth:w,cellHeight:h,gap,label}=gridLayout(grid);
-  const row=Math.floor(index/grid.columns);
-  const missing=grid.columns-Math.min(grid.columns,grid.items.length-row*grid.columns);
-  return {w,h,x:(index%grid.columns+missing/2)*(w+gap),y:row*(h+label+gap)};
+  const {columns,items,ratio,canvas}=grid;
+  if(canvas?.active)return {width:canvas.width,height:canvas.height,label,cells:items.map(item=>item.placement!)};
+  const width=columns*1000+(columns-1)*gap;
+  const cells:PicturePlacement[]=[];
+  let y=0;
+  for(let i=0;i<items.length;i+=columns){
+    // Hug gives the row a common height and each picture its own width.
+    // Centre a partial last row just as we do with fixed-size frames.
+    const ratios=items.slice(i,i+columns).map(p=>ratio==='hug'
+      ? p.rotation%180 ? p.height/p.width : p.width/p.height
+      : ratio);
+    const h=1000*ratios.length/ratios.reduce((a,b)=>a+b,0);
+    let x=(columns-ratios.length)*(1000+gap)/2;
+    for(const r of ratios){
+      const w=h*r;
+      cells.push({x,y,w,h});
+      x+=w+gap;
+    }
+    y+=h+label+gap;
+  }
+  return {width,height:y-gap,label,cells};
 }
 
-export function panelBox(grid:FigureGrid,index:number){
+// Position is measured over the available slack, positive for letterboxing
+// and negative when the picture extends past the edges of the box.
+export function panelBox(grid:FigureGrid,index:number,layout=gridLayout(grid)){
   const item=grid.items[index];
-  const {x,y,w,h}=grid.canvas?.active&&item.placement?item.placement:gridCell(grid,index);
+  const {x,y,w,h}=layout.cells[index];
   const turn=item.rotation%180!==0;
+  // Preserve any manual crop for switching back to a fixed frame.
+  if(grid.ratio==='hug'&&!grid.canvas?.active){
+    return {x,y,w,h,width:turn?h:w,height:turn?w:h,slackX:0,slackY:0,cx:w/2,cy:h/2};
+  }
   const fit=item.fit==='cover'?Math.max:Math.min;
   const scale=fit(w/(turn?item.height:item.width),h/(turn?item.width:item.height))*item.zoom/100;
   const width=item.width*scale,height=item.height*scale;
@@ -135,12 +149,13 @@ export function movePicture(grid:FigureGrid,rect:PicturePlacement,dx:number,dy:n
 
 export function freeLayout(grid:FigureGrid):FigureGrid{
   const base={...grid,canvas:undefined};
-  const {width,height}=gridLayout(base);
-  const canvas={...(grid.canvas??{width,height}),active:true};
+  const layout=gridLayout(base);
+  const {width,height}=layout;
+  const canvas={...(grid.canvas??{width,height:clamp(height,500,26200)}),active:true};
   const items=grid.items.map((item,i)=>{
     let rect=item.placement;
     if(!rect){
-      const b=panelBox(base,i);
+      const b=panelBox(base,i,layout);
       // Drop the empty margins around a fitted image. Keep intentional crops.
       const fitted=item.fit==='contain'&&item.zoom===100;
       const w=fitted?b.w-b.slackX:b.w,h=fitted?b.h-b.slackY:b.h;
@@ -188,7 +203,7 @@ export function isFigureGrid(value:unknown):value is FigureGrid{
   return !!grid&&Array.isArray(grid.items)&&grid.items.length>=1&&grid.items.length<=12&&
     (canvas===undefined||!!canvas&&typeof canvas.active==='boolean'&&valid(canvas.width,1000,4300)&&valid(canvas.height,500,26200))&&
     Number.isInteger(grid.columns)&&valid(grid.columns,1,Math.min(4,grid.items.length))&&
-    valid(grid.ratio,.5,2)&&valid(grid.gap,0,10)&&typeof grid.labels==='boolean'&&
+    (grid.ratio==='hug'||valid(grid.ratio,.5,2))&&valid(grid.gap,0,10)&&typeof grid.labels==='boolean'&&
     grid.items.every(p=>p&&typeof p.src==='string'&&/^data:image\/(png|jpeg|webp|svg\+xml)[;,]/i.test(p.src)&&
       typeof p.name==='string'&&valid(p.width,1,1e6)&&valid(p.height,1,1e6)&&
       ['contain','cover'].includes(p.fit)&&[0,90,180,270].includes(p.rotation)&&
@@ -196,7 +211,8 @@ export function isFigureGrid(value:unknown):value is FigureGrid{
 }
 
 export async function renderPanels(grid:FigureGrid){
-  const {width,height,label}=gridLayout(grid);
+  const layout=gridLayout(grid);
+  const {width,height,label}=layout;
   const scale=Math.min(2400/width,3600/height);
   const ctx=surface(width*scale,height*scale);
   ctx.scale(ctx.canvas.width/width,ctx.canvas.height/height);
@@ -207,7 +223,7 @@ export async function renderPanels(grid:FigureGrid){
   ctx.textAlign='center';
   for(const [index,item] of grid.items.entries()){
     const image=await loadFigure(item.src);
-    const box=panelBox(grid,index);
+    const box=panelBox(grid,index,layout);
     ctx.save();
     ctx.translate(box.x,box.y);
     ctx.beginPath();

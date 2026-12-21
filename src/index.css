@@ -56,6 +56,31 @@
   z-index: 0;
 }
 
+/* ProseMirror's editing layout. Keep hidden-selection rules off the
+   thousands of non-editable descendants of equations and tables. */
+.ProseMirror {
+  position: relative;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+}
+.ProseMirror [contenteditable="false"] { white-space: normal; }
+.ProseMirror [contenteditable="false"] [contenteditable="true"] { white-space: pre-wrap; }
+img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.ProseMirror-hideselection > :is(p,h1,h2,h3,h4,pre,blockquote,ol,ul) {
+  caret-color: transparent;
+}
+.ProseMirror-hideselection .ProseMirror-selectednode::selection {
+  background: transparent;
+}
+
 .paper-prose {
   outline: none;
   font-family: "Times New Roman", "Source Serif 4", Georgia, serif;
@@ -136,7 +161,8 @@
 .ProseMirror-gapcursor {
   display: none;
   pointer-events: none;
-  position: relative;
+  position: absolute;
+  margin: 0;
 }
 
 .ProseMirror-gapcursor::after {
@@ -476,6 +502,18 @@
   }
   .paper-prose[data-measuring] [data-pagination-spacer] {
     display: none;
+  }
+  /* Measure body rows as if the table were whole. A repeated header and
+     the booktabs rules at a previous cut add half their collapsed border
+     to adjacent rows, shifting subsequent breaks after a delete or undo. */
+  .paper-prose[data-measuring] [data-table-part]:not([data-table-part="0"]) thead {
+    display: none;
+  }
+  .paper-prose[data-measuring] [data-table-part]:not([data-table-part="0"]) > .border-t-2 {
+    border-top-width: 0;
+  }
+  .paper-prose[data-measuring] [data-table-continues] > .border-b-2 {
+    border-bottom-width: 0;
   }
   /* Measure natural word widths before a synthetic column or page break. */
   .paper-prose[data-measuring] p {
@@ -997,7 +1035,7 @@
 .sd-dialog .sd-algorithm {font:16px/1.45 "Times New Roman",serif;color:#141a24}
 .sd-caption {border-bottom:1px solid currentColor;padding:.25em 0;margin-bottom:.3em}
 .sd-auto:before {content:"Algorithm " counter(sd-algo) " "}
-.sd-step {display:grid;grid-template-columns:2.1em minmax(0,1fr)}
+.sd-step {display:grid;grid-template-columns:2.1em minmax(0,1fr);align-items:baseline}
 .sd-step>span {text-align:right;padding-right:.8em;font-size:.85em;font-variant-numeric:tabular-nums}
 .sd-step>div {white-space:pre-wrap}
 .sd-algorithm .sd-edit {position:absolute;right:0;top:0;background:#1e3a8a;color:white;
@@ -1052,6 +1090,6 @@
   font-size: 1em;
   line-height: 0;
 }
-.paper-prose .katex-display-block .katex-display {
+.katex-display-block .katex-display {
   margin: 0;
 }

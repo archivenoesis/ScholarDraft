@@ -109,6 +109,9 @@ test('move whole inserts and type equations without changing surrounding prose',
   await press('Control+Equal');
   assert.equal(await field.inputValue(),'');
   await field.and(page.locator(':focus')).waitFor();
+  // The editor may still have a delayed focus call from a previous edit.
+  await paper.evaluate(el=>el.editor.view.focus());
+  assert.ok(await field.evaluate(el=>el===document.activeElement));
   await press('Control+Equal');
   assert.equal(await field.isVisible(),true);
   await type('a^2+b^2=c^2');
@@ -127,6 +130,26 @@ test('move whole inserts and type equations without changing surrounding prose',
   await field.fill('b^2');
   await press('Control+Equal');
   assert.equal((await doc())[1].attrs.latex,'b^2');
+  // A KaTeX strut can extend past the line box even when the formula
+  // already fits horizontally. Chromium also prints native scrollbars.
+  await reset([p('Results'), ...['\\dfrac{1}{N}\\sum_{i=1}^N t_i',Array(36).fill('x_i^2').join('+')]
+    .map(latex=>({type:'academicEquation',attrs:{latex}})),p('End')]);
+  for(const media of ['screen','print']){
+    await page.emulateMedia({media});
+    const fits=await formula.locator('.katex-display-block').evaluateAll(async nodes=>{
+      await document.fonts.ready;
+      for(let i=0;i<3;i++)await new Promise(requestAnimationFrame);
+      return nodes.map(math=>{
+        const box=math.parentElement;
+        const {overflowX,overflowY}=getComputedStyle(box);
+        const rect=math.getBoundingClientRect(),column=box.getBoundingClientRect();
+        return {overflowX,overflowY,scaled:Number(math.style.zoom||1)<1,
+          fits:rect.width>0&&rect.left>=column.left-1&&rect.right<=column.right+1};
+      });
+    });
+    assert.deepEqual(fits,[false,true].map(scaled=>({overflowX:'visible',overflowY:'visible',scaled,fits:true})),media);
+  }
+  await page.emulateMedia({media:'screen'});
   for(const [node,selector] of [
     [{type:'academicEquation',attrs:{id:'eq',latex:'x_i'}},'.node-academicEquation .katex-display'],
     [{type:'academicAlgorithm',attrs:{id:'algo',caption:'Ordered',steps:'return a'}},'.sd-step'],

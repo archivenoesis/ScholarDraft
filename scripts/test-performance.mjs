@@ -258,11 +258,21 @@ test('typing latency and manuscript tools on production builds',async t=>{
    assert.deepEqual(fits,{changes:0,scaled:true,overflow:false});
    const geometry=()=>prose.evaluate(el=>{
      const top=el.getBoundingClientRect().top;
-     return [...el.querySelectorAll(':scope > p,[data-table-part],tbody tr,.pagination-page-break')].map(block=>{
+     return [...el.querySelectorAll(':scope > *,li p,[data-table-part],tbody tr,.pagination-page-break'),
+       ...el.closest('.paper-sheet').querySelectorAll('.paper-notes')].map(block=>{
        const rect=block.getBoundingClientRect();
        return [rect.left,rect.top-top,rect.height];
      });
    });
+   const compareFresh=async action=>{
+     const edited=await geometry();
+     await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+     await settle();
+     const fresh=await geometry();
+     assert.equal(edited.length,fresh.length);
+     edited.forEach((rect,i)=>assert.ok(rect.every((v,j)=>Math.abs(v-fresh[i][j])<0.5),
+       action+' changed block '+i+' on a fresh layout'));
+   };
    const original=await prose.evaluate(el=>el.editor.state.doc.textContent);
    const paste='Pasted study results. '.repeat(12);
    for(const action of ['paste','delete']){
@@ -281,13 +291,121 @@ test('typing latency and manuscript tools on production builds',async t=>{
      assert.equal(await page.evaluate(()=>window.passes),0,action+' should reuse unaffected table measurements');
      const expected=action==='paste'?original.slice(0,80)+paste+paste+original.slice(80):original;
      assert.equal(await prose.evaluate(el=>el.editor.state.doc.textContent),expected);
-     const edited=await geometry();
-     await page.evaluate(()=>document.fonts.dispatchEvent(new Event('loadingdone')));
+     await compareFresh(action);
+   }
+
+   // Deleting an insert must keep unrelated node views alive. A marker
+   // lift changes the block structure without changing the paper text.
+   await prose.evaluate(el=>{
+     const item=text=>({type:'listItem',content:[{type:'paragraph',content:[{type:'text',text}]}]});
+     const list=type=>({type,content:[item('First item'),item('Next item'),item('Final item')]});
+     const ed=el.editor;
+     const at=ed.state.doc.child(0).nodeSize+ed.state.doc.child(1).nodeSize+ed.state.doc.child(2).nodeSize;
+     ed.commands.insertContentAt(at,[list('orderedList'),list('bulletList'),
+       {type:'academicAlgorithm',attrs:{id:'remove-algo',caption:'Choose',steps:'return a'}},
+       {type:'academicEquation',attrs:{id:'remove-eq',latex:'x_i'}}]);
+     ed.commands.focus(1);
+   });
+   await settle();
+   for(const type of ['orderedList','bulletList','academicAlgorithm','academicEquation']){
+     const list=type.endsWith('List');
+     const before=await prose.evaluate((el,type)=>{
+       const ed=el.editor;
+       let position;
+       ed.state.doc.forEach((node,pos)=>{if(node.type.name===type)position??=pos});
+       if(type.endsWith('List'))ed.commands.setTextSelection(position+3);
+       else ed.commands.setNodeSelection(position);
+       window.originalTable=el.querySelector('[data-table-layout]');
+       return ed.state.doc.textContent;
+     },type);
      await settle();
-     const fresh=await geometry();
-     assert.equal(edited.length,fresh.length);
-     edited.forEach((rect,i)=>assert.ok(rect.every((v,j)=>Math.abs(v-fresh[i][j])<0.5),
-       action+' changed block '+i+' on a fresh layout'));
+     await page.evaluate(()=>{window.passes=0});
+     await page.keyboard.press(list?'Backspace':'Delete');
+     const result=await prose.evaluate(el=>{
+       const {doc,selection}=el.editor.state;
+       return {sameTable:el.contains(window.originalTable),text:doc.textContent,depth:selection.$from.depth,
+         stored:el.editor.getJSON().attrs.storedAssets?.map(item=>item.attrs.id)};
+     });
+     assert.ok(result.sameTable,type+' deletion remounted a table');
+     assert.equal(result.text,before);
+     if(list)assert.equal(result.depth,1,'Backspace should lift the first list item');
+     else assert.ok(result.stored.includes(type==='academicAlgorithm'?'remove-algo':'remove-eq'));
+     await settle();
+     if(list)assert.equal(await page.evaluate(()=>window.passes),0,type+' lift remeasured the paper');
+     await compareFresh('Remove '+type);
+   }
+   // Interposing a block also changes the automatic indent of the
+   // unchanged paragraph directly below a subheading. Insert into the
+   // live paper so the surrounding nodes keep their original identities.
+   await prose.evaluate(el=>{
+     const ed=el.editor;
+     ed.commands.insertContentAt(ed.state.doc.firstChild.nodeSize,[
+       {type:'heading',attrs:{level:3},content:[{type:'text',text:'Procedure'}]},
+       {type:'paragraph',content:[{type:'text',text:'Numbers and sentences to compare at page and column boundaries. '.repeat(4)}]},
+     ]);
+   });
+   await settle();
+   await prose.evaluate(el=>{
+     const ed=el.editor;
+     const at=ed.state.doc.child(0).nodeSize+ed.state.doc.child(1).nodeSize;
+     window.tablesBefore=[...el.querySelectorAll('[data-table-layout]')];
+     window.passes=0;
+     ed.commands.insertContentAt(at,{type:'academicAlgorithm',attrs:{id:'new-algo',caption:'Check',steps:'return b'}});
+   });
+   await settle();
+   assert.ok(await prose.evaluate(el=>window.tablesBefore.every(table=>el.contains(table))),
+     'Inserting an algorithm should keep existing table views');
+   assert.equal(await page.evaluate(()=>window.passes),0,'Insertion should reuse unaffected measurements');
+   await compareFresh('Insert under heading');
+
+   // Renumbering headings and notes after a range deletion must not
+   // replace the tables in the untouched suffix or leave stale note space.
+   await prose.evaluate(el=>{
+     const heading=i=>({type:'heading',attrs:{id:'heading-'+i,level:2},
+       content:[{type:'text',text:'I. Section '+i}]});
+     const p=text=>({type:'paragraph',content:[{type:'text',text}]});
+     const note=note=>({type:'paragraph',content:[{type:'text',text:'Source '},{type:'paperNote',attrs:{note}}]});
+     const content=[heading(0),p('Starting paragraph.'),note('First footnote'),heading(1),
+       ...Array.from({length:8},(_,i)=>p('Remove '+i)),p('Ending paragraph.'),note('Second footnote')];
+     for(let i=0;i<65;i++){
+       if(i%12===1)content.push({type:'academicTable',attrs:{id:'keep-'+i,title:'Results '+i,span:'column',
+         rows:Array.from({length:8},(_,j)=>['Row '+j,'Measurement','Value'])}});
+       else if(i%12===4)content.push(heading(i));
+       else content.push(p(i+' '+'The cited studies report a range of values. '.repeat(6)));
+     }
+     el.editor.commands.setContent({type:'doc',content});
+     el.editor.commands.focus(1);
+   });
+   await settle();
+   for(const action of ['number','range','note']){
+     await prose.evaluate((el,action)=>{
+       const ed=el.editor, doc=ed.state.doc;
+       window.originalContent=doc.toJSON().content;
+       window.tablesBefore=[...el.querySelectorAll('[data-table-layout]')];
+       let end,note;
+       doc.descendants((n,pos)=>{
+         if(n.isTextblock&&n.textContent==='Ending paragraph.')end=pos+4;
+         if(n.type.name==='paperNote')note??=pos;
+       });
+       if(action==='note')ed.commands.setNodeSelection(note);
+       else ed.commands.setTextSelection(action==='number'?4:{from:doc.firstChild.nodeSize+6,to:end});
+       ed.view.focus();
+     },action);
+     await settle();
+     await page.evaluate(()=>{window.passes=0});
+     await page.keyboard.press(action==='number'?'Backspace':'Delete');
+     await settle();
+     assert.ok(await prose.evaluate(el=>window.tablesBefore.length>4&&window.tablesBefore.every(t=>el.contains(t))),
+       action+' deletion rebuilt an unchanged table');
+     assert.equal(await prose.locator('[data-paper-note]').count(),action==='number'?2:1);
+     if(action==='number')assert.equal(await page.evaluate(()=>window.passes),0,'Renumbering remeasured the paper');
+     else assert.equal(await page.locator('.paper-notes').allTextContents().then(notes=>notes.join('')),'1. Second footnote');
+     await compareFresh('Delete '+action);
+     await page.keyboard.press('Control+z');
+     await settle();
+     assert.ok(await prose.evaluate(el=>JSON.stringify(window.originalContent)===JSON.stringify(el.editor.getJSON().content)),
+       action+' undo should restore the exact paper');
+     await compareFresh('Undo '+action);
    }
  }
  assert.deepEqual(errors,[]);

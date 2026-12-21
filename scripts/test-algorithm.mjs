@@ -33,10 +33,34 @@ try{
  await btn('Insert Algorithm').click();
  const dialog=page.getByRole('dialog');
  await dialog.getByLabel('Caption').fill('Select maximum');
+ const checkBaselines=async root=>{
+   // Inline boxes with zero height sit on the first text baseline, even
+   // when the step wraps or its number uses a smaller type size.
+   const offsets=await root.locator('.sd-step').evaluateAll(rows=>rows.map(row=>{
+     const copy=row.cloneNode(true);
+     copy.style.cssText='position:absolute;visibility:hidden;width:9em';
+     const markers=[...copy.children].map(cell=>{
+       const marker=document.createElement('i');
+       marker.style.display='inline-block';
+       cell.prepend(marker);
+       return marker;
+     });
+     row.after(copy);
+     const [number,step]=markers.map(el=>el.getBoundingClientRect().top);
+     copy.remove();
+     return Math.abs(number-step);
+   }));
+   assert.ok(offsets.length && offsets.every(d=>d<0.5),'Algorithm number baseline offsets '+offsets);
+ };
+ await checkBaselines(dialog);
  await btn('Insert algorithm',dialog).click();
  const block=paper.locator('.sd-algorithm');
  await block.waitFor();
  assert.equal(await block.locator('.sd-step').count(),7);
+ await checkBaselines(block);
+ await page.emulateMedia({media:'print'});
+ await checkBaselines(block);
+ await page.emulateMedia({media:'screen'});
  const id=await block.evaluate(el=>JSON.parse(el.dataset.algorithm).id);
  assert.ok(id);
  await btn('Edit algorithm',block).click();
@@ -49,6 +73,7 @@ try{
  const toggle=dialog.getByRole('switch',{name:'Algorithms'});
  assert.equal(await articles.count(),1);
  assert.equal(await articles.locator('.sd-step').count(),7);
+ await checkBaselines(articles);
  await toggle.click();
  assert.equal(await articles.count(),0);
  await btn('Close library').click();
