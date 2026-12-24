@@ -24,7 +24,7 @@ export function draftDetails(before:string[],after:string[]):{
 export function draftTerms(before:string[],after:string[]):ReturnType<typeof draftDetails>;
 export type PaperExample={index:number;third:number;without:number;reason:'wording'|'order'|'transition'|'combined'};
 export function tracePaperMatch(text:string,points:number,spans:{start:number;end:number}[],signal:AbortSignal):Promise<{tested:number;examples:PaperExample[]}|undefined>;
-type Part={kind:Kind;text:string};
+type Part={kind:Kind;text:string;blocks?:boolean[]};
 type Match='direct'|'edited'|'rewritten'|'ambiguous';
 type Comparison={match:Match|null;support:boolean;family?:string};
 type Effect={phrase:string;delta:number};
@@ -41,7 +41,7 @@ export interface Measurement {
 }
 export interface DocumentScore {
   score:number;standard?:number;deep?:number;whole:number;recurring?:number;
-  enhancedPaper?:Extra;sections:number;matches:number;
+  enhancedPaper?:Extra;sections:number;matches:number;regions?:3;
 }
 export const MIN_WORDS:number,paperShare:number,deepVersion:string,comparisonVersion:string;
 export const patterns:Record<Match|'combined',string>;
@@ -62,7 +62,8 @@ export function patternOf(row:Measurement):Match|'combined'|null;
 export function reviewBand(raw:Signal,comparison:Comparison,strict:boolean,before?:number,enhanced?:number):Signal;
 export function reviewInContext(row:PaperContext,paper?:DocumentScore):boolean;
 export function measure(text:string,kind:Kind,model?:Model,neural?:NeuralResult,enhanced?:boolean):Measurement|null;
-export function scoreDocument(parts:Part[],rows:Measurement[]):DocumentScore|undefined;
+/** Allow a comparison within one complete body only on a full scan in Sections mode. */
+export function scoreDocument(parts:Part[],rows:Measurement[],options?:{fullPaper:boolean}):DocumentScore|undefined;
 export function explainPaper(paper:DocumentScore,units:Part[],findings:(PaperContext & {result:Measurement|null})[],paragraphs:boolean,signal:AbortSignal):Promise<void>;
 export function summarize(rows:Measurement[],words:number,paper?:DocumentScore):{
   score:number;passageMean:number;standard:number;deep:number;words:number;flagged:number;

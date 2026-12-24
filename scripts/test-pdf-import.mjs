@@ -88,6 +88,8 @@ test('PDF import recovers paper blocks and supports either layout', async t=>{
       assert.doesNotMatch(direct[1][1],/across both groups/);
       assert.match(direct[2][1],/max\(0, h\) \+ R\(s\)/);
       assert.doesNotMatch(direct[2][1],/gathered/);
+      assert.deepEqual(direct.at(-1),['body','Additional data.']);
+      assert.doesNotMatch(direct.map(([,t])=>t).join(' '),/Test Author, Sample Study/);
     }
     assert.equal(nodes[0].attrs.data.title,'Recovery of Academic Manuscripts');
     const algorithm=nodes.find(n=>n.type==='academicAlgorithm').attrs;

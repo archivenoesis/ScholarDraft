@@ -2,6 +2,7 @@ import type { JSONContent } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import type { TemplateId } from '../types/paper';
 import { eligibleProse, groupableWords, MIN_WORDS, type Kind } from './offline.mjs';
+import {appendixHeading} from '../utils/appendixHeading';
 
 export interface Section {
   title: string;
@@ -127,7 +128,16 @@ export function reviewUnits(source:Section[],paragraphs:boolean,groupShort:boole
   const input=({kind,text}:Section)=>({kind,text:scoringText(text)});
   if(!paragraphs){
     const inputs=source.map(input);
-    return {units:source,inputs,parts:inputs};
+    // Retain the exact scored text. Only the whole-paper comparison needs
+    // the locations of non-prose blocks for its additional reading.
+    const parts=inputs.map((part,i)=>{
+      const section=source[i];
+      if(part.kind!=='body')return part;
+      const blocks=section.blockParagraphs??section.ranges.map(r=>!!r.block);
+      if(!blocks.some(Boolean)||(!section.blockParagraphs&&part.text.split('\n').length!==blocks.length))return part;
+      return {...part,blocks};
+    });
+    return {units:source,inputs,parts};
   }
   const rows=source.map(section=>paragraphsOf([section],groupShort));
   const inputs=rows.map(group=>group.map(input));
@@ -142,8 +152,8 @@ function headingName(raw: string) {
     .replace(/[.:]+$/, '').trim();
 }
 
-const backMatter = /^(?:references?|bibliography|works cited|literature cited|acknowledg[e]?ments?|appendi(?:x|ces)|supplementary (?:information|material)|funding|conflicts? of interest|author contributions?|data availability)\b/i;
-const standalone = /^(?:abstract|introduction|conclusions?|references?|bibliography|works cited|acknowledg[e]?ments?|methods?|results|discussion|related work|appendix)$/i;
+const backMatter = /^(?:references?|bibliography|works cited|literature cited|acknowledg[e]?ments?|supplementary (?:information|materials?)|funding|conflicts? of interest|author contributions?|data availability)\b/i;
+const standalone = /^(?:abstract|introduction|conclusions?|references?|bibliography|works cited|literature cited|acknowledg[e]?ments?|methods?|results|discussion|related work|supplementary (?:information|materials?))$/i;
 
 function kindFor(name: string): Kind {
   if (/^abstract$/i.test(name)) return 'abstract';
@@ -241,8 +251,9 @@ export function sectionsOf(doc: Node | JSONContent[], template: TemplateId, rang
       text=inline[2].trim();
     }
     const name = headingName(text);
-    if (type === 'heading' || (list==null && text.length < 64 && standalone.test(name))) {
-      if (type === 'heading' && attrs.level > 2 && !standalone.test(name) && !backMatter.test(name)) {
+    const appendix=list==null&&!inline&&(!!appendixHeading(text)||type==='heading'&&/^append(?:ix|ices)\b/i.test(name));
+    if (type === 'heading' || appendix || (list==null && text.length < 64 && standalone.test(name))) {
+      if (type === 'heading' && attrs.level > 2 && !appendix && !standalone.test(name) && !backMatter.test(name)) {
         if(splitSubsections){
           current=undefined;
           title=parentTitle+' / '+text;
@@ -253,7 +264,7 @@ export function sectionsOf(doc: Node | JSONContent[], template: TemplateId, rang
       current = undefined;
       excluded = backMatter.test(name);
       const repeatedTitle = apa && (text.toLowerCase() === paperTitle || text === 'Full Title of the Manuscript in Title Case');
-      kind = repeatedTitle ? 'introduction' : kindFor(name);
+      kind = appendix ? 'body' : repeatedTitle ? 'introduction' : kindFor(name);
       title = repeatedTitle ? 'Introduction' : name || text;
       parentTitle=title;
       return;

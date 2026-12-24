@@ -1,6 +1,6 @@
 import {probeSummary,skippedAdvice,revisionText} from './revisionAdvice';
 import {groupComparison,localFlags,scoreReason} from './passageHighlights';
-import {paperMatchNote,scoreGuide,signalNote} from './scoreGuide';
+import {paperMatchNote,paperMatchSummary,scoreGuide,signalNote} from './scoreGuide';
 import {reasonText,thirdName,trialNote,rewriteSummary,rewriteNote} from './paperEvidence';
 import {impactColors,impactColor,impactGuide,impactRuns,impactScope,type Impact} from './sentenceImpact';
 import pdfMake from 'pdfmake/build/pdfmake';
@@ -9,7 +9,7 @@ import type {Content, TDocumentDefinitions, TableCell} from 'pdfmake/interfaces'
 import type {Finding, Review} from '../components/ResearchResults';
 import {getDesktopBridge} from '../utils/desktopBridge';
 import {deepVersion, displayScore, patternOf, signalFor, summarize} from './offline.mjs';
-import {reviewedBand,styleSummary,styleNote,conflictNote} from './styleSummary';
+import {reviewedBand,styleSummary,styleNote,conflictNote,isolatedNote} from './styleSummary';
 import {patterns} from './offline.mjs';
 import {paperShare} from './offline.mjs';
 import {reviewInContext} from './offline.mjs';
@@ -150,7 +150,7 @@ function priorities(review:Review,s:Summary,strict:boolean,held:boolean):Content
     notes.push(note('Base paper score '+displayScore(review.paper.whole)+' ('+100*paperShare+'% weight)   /   Passage average '+
       displayScore(s.passageMean)+' ('+100*(1-paperShare)+'% weight). '+
       (Math.abs(diff)<.05?'The readings agree within 0.1 points.':'The overall score is '+Math.abs(diff).toFixed(1)+' points '+(diff>0?'above':'below')+' the passage average.')+
-      ' The base comparison found draft matches in '+review.paper.matches+' of '+review.paper.sections+' sections.'));
+      ' '+paperMatchSummary(review.paper)));
   }else notes.push(note('The overall score is the word-weighted passage average. '+(review.selected?
     'Selections do not use a whole-paper check.':'No whole-paper reading was available for this scan.')));
   if(review.mode==='hybrid'){
@@ -304,7 +304,7 @@ function detail(f:Finding,index:number,withText:boolean,strict:boolean,paper?:Re
     if(r.extra)stack.push(field('Enhanced draft check',r.extra.name+'. Signal before this comparison '+displayScore(r.extra.prior)+'/100. Edited human writing can also match.'+
       (r.extra.priorConflict?' Other comparisons disagreed. Stricter review marks this passage uncertain.':'')));
     const raw=signalFor(r.value);
-    if(raw!==r.signal)stack.push(field('Score band changed',r.extra?.conflict?conflictNote:raw==='lower'?
+    if(raw!==r.signal)stack.push(field('Score band changed',f.isolated?isolatedNote:r.extra?.conflict?conflictNote:raw==='lower'?
       'Lower to uncertain. The writing comparison and low score disagree.':
       r.extra&&r.extra.prior<75?'Higher to uncertain. Elevated only by the enhanced check.':
       r.beforeAgreement!=null&&r.beforeAgreement<75?'Higher to uncertain. Below 75 without the joint draft check.':

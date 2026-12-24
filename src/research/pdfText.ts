@@ -1,5 +1,6 @@
 import type {Section} from './sections';
 import {tokenCount} from './offline.mjs';
+import {appendixHeading} from '../utils/appendixHeading';
 
 export type PdfLine = {text:string;x:number;y:number;size:number;end?:number};
 export type PdfExclusions = Record<'tables'|'figures'|'equations'|'keywords'|'subheadings',number> & {algorithms?:number};
@@ -63,7 +64,8 @@ function columnOrder(lines:PdfLine[]){
   return ordered;
 }
 
-const heading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|(?:theoretical|conceptual) framework|experimental design|(?:related work|(?:review of )?related literature|literature review)(?: and (?:research gaps?|(?:conceptual|theoretical) framework))?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|acknowledg[e]?ments?|appendi(?:x|ces)(?: [a-z0-9])?(?:[.:—–-]\s*.+)?|supplementary material)\s*[:.]?$/i;
+const sectionHeading=/^(?:[ivxlcdm]+[.)]?\s+|\d+(?:\.\d+)*[.)]?\s+)?(abstract|introduction|(?:theoretical )?background|(?:theoretical|conceptual) framework|experimental design|(?:related work|(?:review of )?related literature|literature review)(?: and (?:research gaps?|(?:conceptual|theoretical) framework))?|materials and methods|methods?|methodology|results?(?: and discussion)?|discussion|limitations|conclusions?(?: and future work)?|references|bibliography|works cited|literature cited|acknowledg[e]?ments?|supplementary (?:information|materials?))\s*[:.]?$/i;
+const isHeading=(text:string)=>sectionHeading.test(text)||!!appendixHeading(text);
 
 // A scan includes another document inside a report. Identify the wrapper by
 // its layout and branding, independent of the file's name or reported result.
@@ -96,7 +98,7 @@ export function scanManuscript(pages:PdfLine[][]):PdfLine[][]|null|undefined {
       const before=i?page:previous;
       const marker=before?.[i?i-1:before.length-1]?.text;
       const line=page[i];
-      if(!before||!marker||!(/^[IVXLCDM]+\.$/.test(marker)&&heading.test(line.text)||
+      if(!before||!marker||!(/^[IVXLCDM]+\.$/.test(marker)&&isHeading(line.text)||
         /^[A-Z]\.$/.test(marker)&&subsection.test(marker+' '+line.text)))continue;
       page[i]={...line,text:marker+' '+line.text};
       if(i)page.splice(--i,1);
@@ -144,12 +146,12 @@ function excludedLines(lines:PdfLine[],body:number,sourceReport:boolean){
   };
   for(const [i,line] of lines.entries()){
     const {text,size}=line;
-    if(heading.test(text))continue;
+    if(isHeading(text))continue;
     if(table.test(text)){
       omit.set(i,'tables');
       for(let j=i+1;j<lines.length;j++){
         const next=lines[j],gap=lines[j-1].y-next.y;
-        if(heading.test(next.text)||table.test(next.text)||figure.test(next.text)||gap< -2*size)break;
+        if(isHeading(next.text)||table.test(next.text)||figure.test(next.text)||gap< -2*size)break;
         if(gap>4*size&&!(gap<7*size&&small(next)&&next.text.length<45&&!sentenceEnd.test(next.text)))break;
         if(!small(next)&&!grid(j)&&!(j===i+1&&lines[j+1]&&grid(j+1)&&!sentenceEnd.test(next.text)))break;
         omit.set(j,'tables');
@@ -160,13 +162,13 @@ function excludedLines(lines:PdfLine[],body:number,sourceReport:boolean){
       if(label==='figures'){
         // Chart legends and axes often precede the caption in content order.
         for(let j=i-1;j>=0&&lines[j].size<size*.95&&lines[j].text.length<48&&!omit.has(j);j--){
-          if(heading.test(lines[j].text)||sentenceEnd.test(lines[j].text))break;
+          if(isHeading(lines[j].text)||sentenceEnd.test(lines[j].text))break;
           omit.set(j,label);
         }
       }
       for(let j=i+1;j<lines.length;j++){
         const prev=lines[j-1],next=lines[j],gap=prev.y-next.y;
-        if(heading.test(next.text)||subsection.test(next.text)||figure.test(next.text)||table.test(next.text)||marker.test(next.text)||
+        if(isHeading(next.text)||subsection.test(next.text)||figure.test(next.text)||table.test(next.text)||marker.test(next.text)||
           gap<0||gap>(sourceReport?2:1.55)*size||Math.abs(next.size-size)>.08*size||next.x>prev.x+.8*size)break;
         if((label==='keywords'||!small(line))&&sentenceEnd.test(prev.text))break;
         if(label==='keywords'){
@@ -181,13 +183,13 @@ function excludedLines(lines:PdfLine[],body:number,sourceReport:boolean){
       omit.set(i,'subheadings');
       const next=lines[i+1];
       if(next&&text.length>=40&&next.text.length<=25&&Math.abs(next.x-line.x)<size*.5&&
-        !/[.!?]/.test(next.text)&&!heading.test(next.text))omit.set(i+1,'subheadings');
+        !/[.!?]/.test(next.text)&&!isHeading(next.text))omit.set(i+1,'subheadings');
     }else if(!omit.has(i)&&numbered.test(text)&&text.length<=80){
       // A numbered display may be emitted as many separate runs, including
       // superscripts. Stop at a prose line, even if it mentions Eq. (1).
       let start=i;
       while(start>0&&i-start<16&&!omit.has(start-1)&&Math.abs(lines[start-1].y-line.y)<size*3&&
-        !heading.test(lines[start-1].text)&&!sentenceEnd.test(lines[start-1].text)&&mathFragment(lines[start-1].text))start--;
+        !isHeading(lines[start-1].text)&&!sentenceEnd.test(lines[start-1].text)&&mathFragment(lines[start-1].text))start--;
       if(mathFragment(text)&&lines.slice(start,i+1).some(l=>math.test(l.text))){
         for(let j=start;j<=i;j++)omit.set(j,'equations');
       }
@@ -209,19 +211,31 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions(),sourceR
   const edges=new Map<string,number>();
   for(const lines of pages){
     for(const text of new Set([lines[0]?.text,lines.at(-1)?.text])){
-      if(text&&text.length<100&&!heading.test(text))edges.set(text,(edges.get(text)??0)+1);
+      if(text&&text.length<100&&!isHeading(text))edges.set(text,(edges.get(text)??0)+1);
     }
   }
   let title='Main text', kind:Section['kind']='body';
   let current:Section|undefined;
   let previous:PdfLine|undefined;
-  let started=false;
-  outer: for(const [index,lines] of pages.entries()){
+  let started=false,skipping=false;
+  for(const [index,lines] of pages.entries()){
     previous=undefined;
     const omit=excludedLines(lines,body,sourceReport);
     for(const [i,line] of lines.entries()){
       let text=line.text;
       if((i===0||i===lines.length-1)&&(edges.get(text)??0)>=2)continue;
+      // An appendix may follow the references on this page or a later one.
+      // Skip excluded material before processing tables or inline headings.
+      const appendix=appendixHeading(text);
+      if(skipping&&!appendix)continue;
+      const headingName=sectionHeading.exec(text)?.[1];
+      if(headingName&&/^(references|bibliography|works cited|literature cited|acknowledg|supplementary)/i.test(headingName)){
+        skipping=true;
+        current=undefined;
+        previous=undefined;
+        continue;
+      }
+      if(appendix)skipping=false;
       const label=omit.get(i);
       if(label==='tables'||label==='equations'){
         if(!current){
@@ -243,13 +257,12 @@ export function pdfSections(pages:PdfLine[][],excluded=emptyExclusions(),sourceR
         continue;
       }
       const inline=/^(abstract|introduction|conclusions?)\s*[:.—–-]\s*(.+)$/i.exec(text);
-      const name=inline?.[1]??heading.exec(text)?.[1];
+      const name=appendix??inline?.[1]??headingName;
       if(name){
-        if(/^(references|bibliography|works cited|acknowledg|appendi|supplementary)/i.test(name))break outer;
         // A short title and author block before an abstract is front matter.
         if(!started&&current&&/^abstract$/i.test(name)&&tokenCount(current.text)<80)sections.pop();
         started=true;
-        title=name[0].toUpperCase()+name.slice(1).toLowerCase();
+        title=appendix??(name[0].toUpperCase()+name.slice(1).toLowerCase());
         kind=/^abstract/i.test(name)?'abstract':/^introduction/i.test(name)?'introduction':/^conclusion/i.test(name)?'conclusion':'body';
         current=undefined;
         previous=undefined;

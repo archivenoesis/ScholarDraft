@@ -324,15 +324,15 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
         await new Promise(resolve=>setTimeout(resolve,0));
       }
       signal.throwIfAborted();
+      const fullPaper=index==null&&!selected&&!byParagraph;
       const paper=index!=null||selected?undefined:
-        scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]));
+        scoreDocument(parts,findings.flatMap(f=>f.result?[f.result]:[]),{fullPaper});
       if(paper?.enhancedPaper&&paper.score>=75){
         setBusy('Comparing sections with the full paper…');
-        await explainPaper(paper,inputs,findings,byParagraph,signal);
+        await explainPaper(paper,byParagraph?inputs:parts,findings,byParagraph,signal);
       }
       if(id===scan.current&&!signal.aborted){
-        const fullPaper=index==null&&!selected&&!byParagraph;
-        const rewrite=enhanced?checkRewriting(sections,findings.map(f=>f.result),doc,fullPaper):undefined;
+        const rewrite=enhanced&&!paper?.regions?checkRewriting(sections,findings.map(f=>f.result),doc,fullPaper):undefined;
         const report:Review={findings,words,selected,sectionOnly:index!=null,mode,paper,rewrite,pdf:!!pdf,pdfPages:pdf?.pages,emptyPages:pdf?.empty,excluded:index==null?pdf?.excluded:undefined,paragraphs:byParagraph,checkedAt:new Date().toISOString(),
         standardVersion:mode==='deep'?undefined:'v2'};
         setReview({report,texts:sections.map(s=>s.text)});
@@ -571,6 +571,8 @@ export default function ResearchPanel({editor,template,project,home,initialFile}
           <summary className="cursor-pointer font-semibold">How scores are calculated</summary>
           <div className="mt-2 space-y-2">
             <p>Passage scores are weighted by word count. With at least three eligible sections, the whole paper contributes {100*paperShare}% and the passage average contributes {100*(1-paperShare)}%.</p>
+            <p>For a complete draft pasted as one body, Enhanced can also compare three parts of the text in Sections mode. A strong whole-paper match can raise the overall score. Each passage keeps its own reading.</p>
+            <p>For a mixed paper with a high technical section, Enhanced can check the prose again after filtering recognized tables and formulas. Both the paper and its body text must score high for this comparison to raise the score.</p>
             <p>A strong draft match can raise the base score. Two matching checks can set a minimum. Enhanced comparisons can also raise the paper score without changing individual scores.</p>
             <p>Deep combines neural and wording evidence. Hybrid averages Standard and Deep. Open “Why this score?” to see the calculation for each passage.</p>
             <p>Coverage measures the share of extracted prose checked. Agreement counts passages where both models chose the same band.</p>

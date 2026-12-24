@@ -1,5 +1,5 @@
 import {passageDecision} from '../research/offline.mjs';
-import {paperMatchNote} from '../research/scoreGuide';
+import {paperMatchNote,paperMatchSummary} from '../research/scoreGuide';
 import {reviewInContext, type PaperContext} from '../research/offline.mjs';
 import React, {useEffect, useState} from 'react';
 import type {Editor} from '@tiptap/core';
@@ -13,7 +13,7 @@ import {researchMarks as marks} from '../extensions/ResearchHighlights';
 import {Decoration,DecorationSet} from '@tiptap/pm/view';
 import {patterns,reviewBand} from '../research/offline.mjs';
 import {saveCheckReport} from '../research/reportPdf';
-import {reviewedBand,styleSummary,styleNote,conflictNote} from '../research/styleSummary';
+import {reviewedBand,styleSummary,styleNote,conflictNote,isolatedSection,isolatedNote} from '../research/styleSummary';
 import {comparisonVersion} from '../research/offline.mjs';
 import {paperShare,type DocumentScore} from '../research/offline.mjs';
 
@@ -60,7 +60,7 @@ function markSections(editor:Editor,rows:{ranges:Section['ranges'];result:Measur
   if(marks.getState(editor.state)===next)return;
   editor.view.dispatch(tr.setMeta(marks,next).setMeta('addToHistory',false));
 }
-export type Finding = Omit<Section,'text'> & PaperContext & {result:Measurement|null; reason?:string; skippedWords?:number; excerpt?:string; highlights?:Highlight[]; revisions?:Revision[];probe?:Probe;technical?:TechnicalEvidence};
+export type Finding = Omit<Section,'text'> & PaperContext & {result:Measurement|null; isolated?:boolean;reason?:string; skippedWords?:number; excerpt?:string; highlights?:Highlight[]; revisions?:Revision[];probe?:Probe;technical?:TechnicalEvidence};
 
 function Excerpt({excerpt,result,highlights,strict}:Pick<Finding,'excerpt'|'result'|'highlights'>&{strict:boolean}){
   if(!excerpt||!result)return excerpt;
@@ -76,12 +76,20 @@ export type Review = {selected:boolean;sectionOnly?:boolean; pdf:boolean; pdfPag
 // Apply the same review setting to both sides of a comparison without
 // changing the saved measurements or requiring the original manuscript.
 function reviewedFindings(review:Review,strict:boolean){
-  return review.findings.map(row=>{
+  const findings=review.findings.map(row=>{
     if(!row.result)return row;
     const result=passageDecision(row.kind,row.result,strict);
     const signal=reviewBand(result.signal,result.comparison,strict,result.beforeAgreement,result.extra?.prior);
     return result===row.result&&signal===result.signal?row:{...row,result:{...result,signal}};
   });
+  if(!review.selected&&!review.sectionOnly&&!review.paragraphs){
+    const held=isolatedSection(findings.flatMap(f=>f.result?[f.result]:[]),review.paper);
+    if(held){
+      const i=findings.findIndex(f=>f.result===held);
+      findings[i]={...findings[i],isolated:true,result:{...held,signal:'uncertain'}};
+    }
+  }
+  return findings;
 }
 
 function PatternComparison({result}:{result:Measurement}){
@@ -148,6 +156,7 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Rewrite review examples':review.rewrite?.examples.map(e=>'Passage '+(e.unit+1)+', paragraph '+e.paragraph+
       (e.sentence?', sentence '+e.sentence:'')).join(' | ')??'',
     'Passage score range':result?reviewedBand(result.value,[result]).label:'',
+    'Isolated section review':findings[index].isolated?isolatedNote:'',
     'Overall interpretation at 75 or higher':style.label,
     'Passage interpretation at 75 or higher':result?styleSummary(result.value,[result]).label:'',
     'Flagged words without a style match (%)':style.unclassifiedShare.toFixed(1),
@@ -162,7 +171,9 @@ function exportScores(review:Review, summary:ReturnType<typeof summarize>,strict
     'Whole-paper weight (%)':review.paper?100*paperShare:0,
     'Passage average (0-100)':displayScore(summary.passageMean),
     'Sections in whole-paper check':review.paper?.sections??'',
-    'Sections with a draft match':review.paper?.matches??'',
+    'Sections with a draft match':review.paper?.regions?'':review.paper?.matches??'',
+    'Parts compared within a single body':review.paper?.regions??'',
+    'Parts with a draft match':review.paper?.regions?review.paper.matches:'',
     'Coverage (%)':summary.coverage.toFixed(1),
     'Checked words matching generated drafts (%)':summary.directShare.toFixed(1),
     'Checked words matching rewritten AI drafts (%)':summary.rewrittenShare.toFixed(1),
@@ -436,8 +447,9 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
         :'The score is low. Other writing checks disagree, so the result needs review.'}</p>
         :summary.score>=75&&!summary.flagged&&<p className="mt-1 text-amber-100">The paper scored high as a whole. No individual {unit} was flagged.</p>}
       <p className="mt-1 text-[11px] text-blue-100">{summary.words.toLocaleString()} of {review.words.toLocaleString()} words checked</p>
+      {review.paper?.regions&&<p className="mt-1 text-[11px] text-blue-100">Whole-paper match across three parts of one body of text. See the score breakdown for details.</p>}
       {!review.paper&&!selected&&!review.sectionOnly&&!paragraphs&&rows.length<3&&summary.words>=500&&
-        <p className="mt-1 text-[11px] text-blue-100">This score uses section results only. The whole-paper check needs at least three eligible sections.{!pdf&&!archived&&' If pasting removed your section headings, restore them and check again.'}</p>}
+        <p className="mt-1 text-[11px] text-blue-100">This score uses section results only. The standard whole-paper check needs at least three eligible sections.{!pdf&&!archived&&' If pasting removed your section headings, restore them and check again.'}</p>}
       <p className="mt-1 text-[11px] text-blue-100">{matchNote??'Scores measure similarity to AI writing. They cannot establish authorship.'}</p>
       <details className="mt-2 border-t border-white/20 pt-2 text-[11px]">
         <summary className="cursor-pointer font-semibold">Score breakdown</summary>
@@ -456,7 +468,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
               {!!evidence?.examples.length?<p>See the sentence examples below the score.</p>:matchNote&&!evidence?<p>See “Why the paper score rose” below for the optional sentence analysis.</p>:related.length?<p>Choose “Review paper match” to see the affected {unit}s.</p>:<p>This check did not isolate a specific sentence.</p>}
             </>:<p>The combined reading of {displayScore(review.paper.enhancedPaper.points)}/100 did not raise the weighted score.</p>}
           </div>}
-          <div className="col-span-2 text-blue-100">Draft matches in {review.paper.matches} of {review.paper.sections} sections</div>
+          <div className="col-span-2 text-blue-100">{paperMatchSummary(review.paper)}</div>
         </>}
         {mode==='hybrid'&&<>
           <div><dt className="text-blue-200">Standard</dt><dd className="font-semibold">{displayScore(summary.standard)}/100</dd></div>
@@ -714,6 +726,7 @@ export function ResearchResults({review,editor,history=[],archived=false,texts,m
           Previous score · {displayScore(result.extra.prior)}/100
           {result.extra.priorConflict&&' Other comparisons disagreed. Stricter review marks this passage uncertain.'}
         </p>}
+        {finding.isolated&&<p className="text-[11px] text-violet-900">{isolatedNote}</p>}
         {strict&&result?.extra&&result.value>=75&&result.extra.prior<75&&<p className="text-[11px]">Uncertain under stricter flags · below 75 without the enhanced check</p>}
         {strict&&result&&result.value>=75&&!result.comparison.support&&!(result.extra&&result.extra.prior<75)&&<p className="text-[11px]">Stricter flags · weak supporting patterns</p>}
         {strict&&result&&result.value>=75&&!(result.extra&&result.extra.prior<75)&&result.beforeAgreement!=null&&result.beforeAgreement<75&&<p className="text-[11px]">Stricter flags · below 75 without the joint draft check</p>}

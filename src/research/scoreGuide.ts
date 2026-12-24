@@ -12,6 +12,11 @@ export function scoreBand(score:number){
 export const scoreGuide=scoreBands.map(b=>b.range+' - '+b.label).join('. ')+'.';
 export const signalNote='The score measures writing patterns on a 0-100 scale. A passage marked uncertain stays unflagged even at 75 or above. The score cannot tell who wrote the text or how much AI was used.';
 
+export function paperMatchSummary(paper:{sections:number;matches:number;regions?:3}){
+  if(paper.regions)return 'The checker divided one body of text into three parts at sentence boundaries. The base comparison found draft matches in '+paper.matches+' of the three parts.';
+  return 'The base comparison found draft matches in '+paper.matches+' of '+paper.sections+' sections.';
+}
+
 export function paperMatchNote(paper?:{score:number;enhancedPaper?:{name:string;prior:number}}){
   const match=paper?.enhancedPaper;
   if(paper && match?.name==='Wording and sentence structure across thirds' && paper.score>match.prior)

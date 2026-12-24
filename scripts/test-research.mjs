@@ -58,6 +58,22 @@ test('section extraction respects hidden fields, subsections, ranges and non-pro
   assert.deepEqual(sections.map(x => [x.kind, x.text]), [['abstract','ordinary'], ['introduction','first\npreserve and join'],
     ['body','these results'], ['conclusion','ending']]);
   assert.equal(sectionsOf(doc, 'imrad')[0].text, 'structured');
+  const appendixBlocks=[
+    h('IV. Conclusion'),p('Appendix A shows the details.'),
+    h('Appendix A. Measurements'),p('First appendix.'),
+    {type:'referencesBlock'},p('Hidden bibliography.'),p('APPENDICES'),
+    h('Appendix B: Conclusions in context',3),p('Second appendix.'),
+    p('Bibliography'),p('More citations.'),p('Appendix 12'),p('Final appendix.')
+  ];
+  for(const input of [appendixBlocks,schema.nodeFromJSON(documentOf(...appendixBlocks))]){
+    const rows=sectionsOf(input,'ieee');
+    assert.deepEqual(rows.map(s=>[s.kind,s.text]),[
+      ['conclusion','Appendix A shows the details.'],['body','First appendix.'],
+      ['body','Second appendix.'],['body','Final appendix.']
+    ]);
+    assert.equal(rows[2].title,'Appendix B: Conclusions in context');
+    assert.equal(rows[3].title,'Appendix 12');
+  }
   const start = sections[1].pos + 2;
   assert.deepEqual(sectionsOf(doc, 'ieee', { from: start, to: start + 3 }).map(x => x.text), ['irs']);
   assert.deepEqual(sectionsOf(schema.nodeFromJSON(documentOf(h('Abstract'),p('test'),p('References'),p('hidden'))),

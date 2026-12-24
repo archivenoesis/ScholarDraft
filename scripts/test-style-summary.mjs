@@ -1,8 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reviewedBand,styleSummary} from '../src/research/styleSummary.ts';
+import {reviewedBand,styleSummary,isolatedSection} from '../src/research/styleSummary.ts';
+import {paperMatchSummary} from '../src/research/scoreGuide.ts';
+
+test('a comparison within one body keeps the section count separate',()=>{
+  const base={sections:1,matches:2,regions:3};
+  assert.match(paperMatchSummary(base),/one body.*2 of the three parts/);
+  assert.match(paperMatchSummary({sections:4,matches:2}),/2 of 4 sections/);
+});
 
 const row=(match,words=100,signal='higher',value=75)=>({comparison:{match},words,signal,value});
+test('only a solitary weakly supported short high in an otherwise low paper is held',()=>{
+  const low={...row(null,410,'lower',12),enhanced:true};
+  const hit={...row(null,180),enhanced:true,comparison:{match:null,support:false}};
+  const paper={whole:12,score:20,sections:3};
+  const check=(h=hit,l=low,p=paper)=>isolatedSection([low,h,l],p);
+  assert.equal(check(),hit);
+  assert.equal(hit.signal,'higher');
+  assert.equal(hit.value,75);
+  for(const patch of [{words:250},{words:179},{deep:45},{enhanced:false},{signal:'uncertain'},
+    {comparison:{match:null,support:true}},{comparison:{match:'rewritten',support:false}}])
+    assert.equal(check({...hit,...patch}),undefined);
+  for(const patch of [{value:40},{comparison:{match:'direct'}}])assert.equal(check(hit,{...low,...patch}),undefined);
+  for(const patch of [{score:40},{whole:40},{sections:4}])assert.equal(check(hit,low,{...paper,...patch}),undefined);
+  assert.equal(check(hit,hit),undefined);
+  assert.equal(isolatedSection([low,hit,low]),undefined);
+});
 test('interpret raw scores before rounding, including exactly 75',()=>{
   assert.equal(styleSummary(74.999,[row('rewritten')]).label,'');
   assert.equal(styleSummary(75,[row('rewritten')]).label,'Likely rewritten AI-generated style');

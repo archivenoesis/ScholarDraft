@@ -4,6 +4,18 @@ import {scoreBand} from './scoreGuide';
 const general='Likely AI-generated or rewritten style';
 export const styleNote='Style percentages count words in matching passages. A paper can score high even when neither style matches. Unedited AI drafts can also resemble rewrites.';
 
+// Use only in a complete Sections scan. Preserve the score and the
+// independent passage highlights, including when stricter flags are off.
+export function isolatedSection(rows:Measurement[],paper?:DocumentScore){
+  if(!paper||!(paper.score<40&&paper.whole<40)||rows.length<3||paper.sections!==rows.length||
+      rows.some(r=>!r.enhanced||r.deep!=null)||rows.reduce((sum,r)=>sum+r.words,0)<1000)return;
+  const hit=rows.find(r=>r.signal==='higher'&&r.value>=75);
+  if(!hit||hit.words>=250||hit.comparison.match!==null||hit.extra?.conflict||
+      (hit.comparison.support&&!(hit.extra&&hit.extra.prior<75)&&!(hit.beforeAgreement!=null&&hit.beforeAgreement<75)))return;
+  if(rows.every(r=>r===hit||(r.value<40&&r.comparison.match!=='direct'&&r.comparison.match!=='rewritten')))return hit;
+}
+export const isolatedNote='This short section scored high with limited support. The other sections and the paper scored below 40. The section stays uncertain and its score is unchanged.';
+
 // Keep the measured number visible. A high passage average can come entirely
 // from scores held for review. A separate whole-paper match still counts.
 export function reviewedBand(score:number,rows:Measurement[],paper?:DocumentScore,rewriteReview=false,technicalReview=false){

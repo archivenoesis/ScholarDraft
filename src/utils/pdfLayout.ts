@@ -1,6 +1,7 @@
 import {mathSymbols,recoverDisplays,type ReadBars} from './pdfEquations';
 import {recoverByline} from './pdfByline';
 import {linkPdfReferences} from './pdfLinks';
+import {appendixHeading} from './appendixHeading';
 import type {JSONContent} from '@tiptap/core';
 import {FONT_FAMILIES, FONT_SIZES} from './fontStyles';
 import {parseSingleCitationText, sanitizeFilenameForDownload, TEMPLATE_METADATA} from './academicHelpers';
@@ -355,7 +356,7 @@ export function parsePage(width:number,height:number,runs:Run[],images:Picture[]
       const isTitle=page===1&&side===0&&i<4&&r.y<height*.32&&r.size>=Math.max(14,body*1.26)&&!section.test(r.text);
       const numbered=/^(?:[IVXLCDM]+\.|\d+(?:\.\d+)*\.?|[A-Z]\.)\s+[A-Z]/.test(r.text);
       const standalone=i===0||r.y-rows[i-1].y>1.35*r.size;
-      const heading=isTitle||/^append(?:ix|ices)(?:\s+[A-Z0-9])?(?:[.:—–-]\s*.*)?$/i.test(r.text)||section.test(r.text)||
+      const heading=isTitle||!!appendixHeading(r.text)||section.test(r.text)||
         (!caption&&!title&&r.cells.length===1&&r.text.length<120&&!/[!?;.]$/.test(r.text)&&
           !/^(?:abstract|key\s*words|index terms)\b/i.test(r.text)&&
           (r.size>body*1.12&&r.size>=12||standalone&&r.size>=body*.98&&

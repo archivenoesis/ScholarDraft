@@ -481,6 +481,40 @@ test('scan wrapper is isolated from the paper regardless of verdict or title wra
   assert.equal(scanManuscript([[version,line('Research on AI Probability',760),line('GPTZero',730)]]),undefined);
 });
 
+test('appendices can precede or follow references, with exclusions and source pages preserved',()=>{
+  const page=(...texts)=>texts.map((text,i)=>({x:40,y:748-25*i,text,size:10}));
+  const pages=[
+    page('Conclusion','Appendix A describes the follow-up.','APPENDIX A.','First observation.',
+      'Acknowledgments','Hidden thanks.','REFERENCES','Table 1. Excluded material'),
+    page('Introduction: a cited title.','Appendix B is discussed here.','References continued.'),
+    page('VI. APPENDICES','APPENDIX B — Follow-up','Second observation.','Table 2. Details','More observations.'),
+    page('APPENDIX 12','Final observation.','Bibliography','Hidden source.')
+  ];
+  for(const report of [true,false]){
+    const rows=pdfSections(pages,undefined,report);
+    assert.deepEqual(rows.map(r=>[r.title,r.kind,r.page,r.text]),[
+      ['Conclusion','conclusion',1,'Appendix A describes the follow-up.'],
+      ['Appendix A','body',1,'First observation.'],
+      ['Appendix B — Follow-up','body',3,'Second observation.\nTable 2. Details\nMore observations.'],
+      ['Appendix 12','body',4,'Final observation.']
+    ]);
+    assert.deepEqual(rows[2].paragraphPages,[3,3,3]);
+    assert.equal(rows[2].blockParagraphs[1],true);
+  }
+});
+
+test('a full paper carries table locations separately from the original passage readings',()=>{
+  const section={kind:'body',pos:0,title:'Results',text:'Opening.\nA table\nEnding.',ranges:[]};
+  for(const source of [{...section,blockParagraphs:[false,true,false]},
+      {...section,ranges:[{},{block:true},{}]}]){
+    const {inputs,parts}=reviewUnits([source],false,false);
+    assert.deepEqual(inputs,[{kind:'body',text:section.text}]);
+    assert.deepEqual(parts,[{...inputs[0],blocks:[false,true,false]}]);
+    assert.equal(reviewUnits([source],true,false).parts[0].blocks,undefined);
+  }
+  assert.equal(reviewUnits([{...section,ranges:[{block:true}]}],false,false).parts[0].blocks,undefined);
+});
+
 test('technical review is advisory, honours exclusions and only holds low summaries',async()=>{
   const section={kind:'body',pos:0,ranges:[],text:sample.repeat(5)};
   const row={words:540,comparison:{match:null},enhanced:true};
